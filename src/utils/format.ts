@@ -33,3 +33,20 @@ export function longDate(date: Date = new Date()): string {
     month: "long",
   }).format(date);
 }
+
+/** "48 min", "1 hr 12 min" — totals for albums and playlists. */
+export function formatTotalDuration(ms: number): string {
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} hr` : `${hours} hr ${rest} min`;
+}
+
+/** Compact play counts, e.g. 1.2M. */
+export function formatPlays(value: number): string {
+  return new Intl.NumberFormat("en", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(Math.max(0, value));
+}

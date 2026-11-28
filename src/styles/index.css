@@ -1,26 +1,47 @@
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./base.css";
+@import "./type.css";
 
 /*
  * Tailwind theme bridge. Utilities such as `bg-canvas`, `text-ink-2` and
- * `border-line` resolve to the design tokens below; components never hardcode
+ * `border-line` resolve to the design tokens above; components never hardcode
  * a colour.
  */
 @theme inline {
   --color-canvas: var(--canvas);
+  --color-canvas-deep: var(--canvas-deep);
+  --color-surface: var(--surface);
   --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-nav-active: var(--nav-active);
+
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
+
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-accent: var(--accent);
-  --color-accent-2: var(--accent-2);
+  --color-accent-hover: var(--accent-hover);
   --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
 
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Instrument Serif", ui-serif, Georgia, serif;
 
-  --shadow-glass: 0 24px 64px -24px oklch(0% 0 0 / 0.72);
-  --shadow-lift: 0 8px 24px -8px oklch(0% 0 0 / 0.55);
+  /* layout rhythm, used as p-page / gap-gutter / mb-section */
+  --spacing-page: 2rem;
+  --spacing-gutter: 1.25rem;
+  --spacing-section: 2.5rem;
+  --spacing-card: 0.75rem;
+
+  --radius-card: 14px;
+
+  --shadow-artwork: 0 18px 40px -18px oklch(0% 0 0 / 0.85);
+  --shadow-float: 0 24px 64px -20px oklch(0% 0 0 / 0.8);
+  --shadow-menu: 0 16px 48px -12px oklch(0% 0 0 / 0.75);
 }

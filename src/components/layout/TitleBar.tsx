@@ -3,6 +3,7 @@ import { Copy, Minus, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 
+import { GlobalSearch } from "@/components/layout/GlobalSearch";
 import { isTauri } from "@/utils/env";
 
 const PAGE_TITLES: Record<string, string> = {
@@ -18,6 +19,7 @@ const PAGE_TITLES: Record<string, string> = {
   album: "Album",
   artist: "Artist",
   playlist: "Playlist",
+  queue: "Queue",
   settings: "Settings",
 };
 
@@ -72,10 +74,10 @@ function WindowControls({ maximized }: { maximized: boolean }) {
   };
 
   const buttonClass =
-    "grid h-8 w-8 place-items-center rounded-md text-ink-3 transition-colors hover:bg-white/[0.07] hover:text-ink";
+    "grid h-7 w-7 place-items-center rounded-md text-ink-3 transition-colors hover:bg-hover hover:text-ink";
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-0.5">
       <button
         type="button"
         aria-label="Minimise window"
@@ -83,7 +85,7 @@ function WindowControls({ maximized }: { maximized: boolean }) {
         className={buttonClass}
         onClick={withWindow((win) => win.minimize())}
       >
-        <Minus size={15} strokeWidth={2} aria-hidden />
+        <Minus size={14} strokeWidth={2} aria-hidden />
       </button>
       <button
         type="button"
@@ -93,19 +95,19 @@ function WindowControls({ maximized }: { maximized: boolean }) {
         onClick={withWindow((win) => win.toggleMaximize())}
       >
         {maximized ? (
-          <Copy size={13} strokeWidth={2} aria-hidden />
+          <Copy size={12} strokeWidth={2} aria-hidden />
         ) : (
-          <Square size={12} strokeWidth={2} aria-hidden />
+          <Square size={11} strokeWidth={2} aria-hidden />
         )}
       </button>
       <button
         type="button"
         aria-label="Close window"
         title="Close"
-        className="grid h-8 w-8 place-items-center rounded-md text-ink-3 transition-colors hover:bg-[#d93a3f] hover:text-white"
+        className="grid h-7 w-7 place-items-center rounded-md text-ink-3 transition-colors hover:bg-[#c4453f] hover:text-white"
         onClick={withWindow((win) => win.close())}
       >
-        <X size={15} strokeWidth={2} aria-hidden />
+        <X size={14} strokeWidth={2} aria-hidden />
       </button>
     </div>
   );
@@ -118,20 +120,21 @@ export function TitleBar() {
   return (
     <header
       data-tauri-drag-region
-      className="relative z-30 flex h-11 shrink-0 items-center justify-between pl-4 pr-2"
+      className="relative z-30 flex h-11 shrink-0 items-center justify-between gap-4 pl-4 pr-2"
     >
       <div
         data-tauri-drag-region
-        className="flex select-none items-center gap-2 text-[10.5px] uppercase tracking-[0.16em] text-ink-3"
+        className="flex min-w-0 select-none items-center gap-2 text-[10.5px] uppercase tracking-[0.16em] text-ink-3"
       >
-        <span className="h-1.5 w-1.5 rounded-full bg-accent/70" aria-hidden />
-        {title}
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent/80" aria-hidden />
+        <span className="truncate">{title}</span>
       </div>
 
       <div className="flex items-center gap-2">
+        <GlobalSearch />
         {!isTauri() && (
-          <span className="rounded-full border border-line px-2.5 py-1 text-[10.5px] uppercase tracking-[0.12em] text-ink-3">
-            Browser preview
+          <span className="hidden rounded-full border border-line px-2.5 py-0.5 text-[10px] uppercase tracking-[0.12em] text-ink-3 lg:inline">
+            Preview
           </span>
         )}
         <WindowControls maximized={maximized} />

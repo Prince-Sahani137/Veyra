@@ -2,35 +2,30 @@ import type { ReactNode } from "react";
 
 import { cn } from "@/utils/cn";
 
-export function Chip({
-  children,
-  muted = false,
-}: {
+interface ChipProps {
   children: ReactNode;
-  muted?: boolean;
-}) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px]",
-        muted
-          ? "border-line/70 text-ink-3"
-          : "border-line bg-white/[0.04] text-ink-2",
-      )}
-    >
-      {children}
-    </span>
-  );
+  active?: boolean;
+  onClick?: () => void;
+  className?: string;
 }
 
-export function StatusDot({ tone = "accent" }: { tone?: "accent" | "muted" }) {
-  return (
-    <span
-      className={cn(
-        "inline-block h-1.5 w-1.5 rounded-full",
-        tone === "accent" ? "bg-accent" : "bg-ink-3",
-      )}
-      aria-hidden
-    />
+/** Filter/suggestion pill. Renders a button only when it is interactive. */
+export function Chip({ children, active, onClick, className }: ChipProps) {
+  const classes = cn(
+    "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12px] transition-colors",
+    active
+      ? "border-transparent bg-ink text-[var(--canvas)]"
+      : "border-line bg-white/[0.035] text-ink-2 hover:bg-white/[0.07] hover:text-ink",
+    className,
   );
+
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} aria-pressed={active} className={classes}>
+        {children}
+      </button>
+    );
+  }
+
+  return <span className={classes}>{children}</span>;
 }

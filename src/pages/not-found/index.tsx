@@ -1,19 +1,28 @@
+import { Compass } from "lucide-react";
 import { Link } from "react-router-dom";
+
+import { EmptyState } from "@/components/common/EmptyState";
 
 export function NotFoundPage() {
   return (
     <div className="grid min-h-[60vh] place-items-center">
-      <div className="text-center">
-        <p className="font-display text-[88px] leading-none text-ink-3/30">404</p>
-        <h1 className="mt-2 font-display text-[34px] tracking-[-0.02em]">
-          This page does not exist.
-        </h1>
-        <Link
-          to="/"
-          className="mt-6 inline-flex h-9 items-center rounded-lg border border-line bg-white/[0.05] px-4 text-[12.5px] text-ink transition-colors hover:bg-white/[0.08]"
-        >
-          Back to Home
-        </Link>
+      <div className="w-full max-w-[560px]">
+        <p className="mb-4 text-center font-display text-[76px] leading-none text-ink-3/25" aria-hidden>
+          404
+        </p>
+        <EmptyState
+          icon={Compass}
+          title="This page does not exist"
+          description="The link may be out of date, or the screen moved somewhere else. Everything else is still where you left it."
+          action={
+            <Link
+              to="/"
+              className="inline-flex h-8 items-center rounded-full bg-accent px-4 text-[12px] font-medium text-on-accent transition-colors hover:bg-accent-hover"
+            >
+              Back to Home
+            </Link>
+          }
+        />
       </div>
     </div>
   );

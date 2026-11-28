@@ -1,167 +1,167 @@
-import { useQuery } from "@tanstack/react-query";
-import {
-  ArrowRight,
-  Compass,
-  Cpu,
-  LayoutDashboard,
-  Palette,
-  Plug,
-  Search,
-  Sparkles,
-  type LucideIcon,
-} from "lucide-react";
-import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { Chip, StatusDot } from "@/components/common/Chip";
-import { GlassPanel } from "@/components/common/GlassPanel";
-import { APP_IDENTITY } from "@/config/app";
-import { call } from "@/services/ipc";
+import { Artwork } from "@/components/artwork/Artwork";
+import { AlbumCard } from "@/components/cards/AlbumCard";
+import { ArtistCard } from "@/components/cards/ArtistCard";
+import { PlaylistCard } from "@/components/cards/PlaylistCard";
+import { SectionHeader } from "@/components/common/SectionHeader";
+import { ScrollRow } from "@/components/layout/ScrollRow";
+import { TrackList } from "@/components/track/TrackList";
+import {
+  ALBUMS,
+  ARTISTS,
+  FEATURED_PLAYLIST_ID,
+  PLAYLISTS,
+  RECENTLY_PLAYED,
+  getAlbum,
+  getArtist,
+  getPlaylist,
+  getTrack,
+} from "@/data/mock";
+import { useLibraryStore } from "@/stores/libraryStore";
 import { greeting, longDate } from "@/utils/format";
+import { playlistArtwork, songCount } from "@/utils/music";
+import type { Album, Playlist } from "@/types/music";
 
-function LiveCard({
-  icon: Icon,
-  title,
-  children,
+const JUMP_ALBUM_IDS = ["album-signal", "album-night-geometry", "album-paper-sun"] as const;
+
+function CompactPlaylist({
+  to,
+  name,
+  subtitle,
+  artworkUrl,
 }: {
-  icon: LucideIcon;
-  title: string;
-  children: ReactNode;
+  to: string;
+  name: string;
+  subtitle: string;
+  artworkUrl: string | null;
 }) {
   return (
-    <GlassPanel className="flex flex-col gap-3 p-5">
-      <div className="flex items-center justify-between">
-        <span className="grid h-9 w-9 place-items-center rounded-lg border border-line bg-white/[0.04] text-accent">
-          <Icon size={16} strokeWidth={1.75} aria-hidden />
-        </span>
-        <span className="inline-flex items-center gap-1.5 text-[10.5px] uppercase tracking-[0.14em] text-ink-3">
-          <StatusDot />
-          Live
-        </span>
-      </div>
-      <h3 className="text-[14px] font-medium">{title}</h3>
-      <div className="text-[12.5px] leading-relaxed text-ink-2">{children}</div>
-    </GlassPanel>
+    <Link
+      to={to}
+      className="group flex items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-hover"
+    >
+      <Artwork src={artworkUrl} alt="" className="h-10 w-10 shrink-0 rounded-[6px]" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[12.5px] font-medium text-ink">{name}</span>
+        <span className="block truncate text-[11.5px] text-ink-3">{subtitle}</span>
+      </span>
+    </Link>
   );
 }
-
-function DataRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4">
-      <span className="text-ink-3">{label}</span>
-      <span className="truncate font-mono text-[11px] text-ink-2">{value}</span>
-    </div>
-  );
-}
-
-const NEXT_UP: Array<{ label: string; detail: string; icon: LucideIcon }> = [
-  { label: "Home & Discover", detail: "Artwork-led rows from your library", icon: Sparkles },
-  { label: "Search", detail: "One field across every provider", icon: Search },
-  { label: "Library", detail: "Songs, albums, artists, folders", icon: LayoutDashboard },
-  { label: "Now Playing", detail: "Full-screen artwork and lyrics", icon: Compass },
-];
 
 export function HomePage() {
-  const { data: info } = useQuery({
-    queryKey: ["app-info"],
-    queryFn: () => call("app_info"),
-    staleTime: Infinity,
-    retry: false,
+  const userPlaylists = useLibraryStore((state) => state.userPlaylists);
+
+  const recentTracks = RECENTLY_PLAYED.slice(0, 6).flatMap((entry) => {
+    const track = getTrack(entry.trackId);
+    return track ? [track] : [];
   });
 
-  const version = info?.version ?? APP_IDENTITY.version;
-  const platform = info?.platform ?? "browser";
-  const identifier = info?.identifier ?? APP_IDENTITY.identifier;
+  const jumpAlbums = JUMP_ALBUM_IDS.map((id) => getAlbum(id)).filter(
+    (album): album is Album => Boolean(album),
+  );
+  const jumpPlaylists = [FEATURED_PLAYLIST_ID, "playlist-deep-focus"]
+    .map((id) => getPlaylist(id))
+    .filter((playlist): playlist is Playlist => Boolean(playlist));
+
+  const newReleases = [...ALBUMS]
+    .sort((a, b) => b.addedAt.localeCompare(a.addedAt))
+    .slice(0, 6);
+
+  const artists = ARTISTS.slice(0, 6);
 
   return (
-    <div className="pb-10">
-      <header className="mb-8 flex items-end justify-between gap-6">
-        <div>
-          <p className="text-[11px] uppercase tracking-[0.2em] text-ink-3">{longDate()}</p>
-          <h1 className="mt-1.5 font-display text-[46px] leading-none tracking-[-0.02em]">
-            {greeting()}
-          </h1>
-        </div>
-        <p className="hidden pb-1 text-[11.5px] tabular-nums text-ink-3 sm:block">
-          {APP_IDENTITY.name} {version}
-        </p>
+    <div>
+      <header className="mb-8">
+        <p className="t-micro text-ink-3">{longDate()}</p>
+        <h1 className="t-display mt-1.5 text-ink">{greeting()}</h1>
       </header>
 
-      <section className="relative overflow-hidden rounded-[28px] border border-line glass-3 glass-edge p-9 shadow-glass">
-        <div
-          className="pointer-events-none absolute -right-28 -top-32 h-[420px] w-[420px] rounded-full"
-          style={{
-            background: "radial-gradient(circle, var(--accent-soft) 0%, transparent 65%)",
-          }}
-          aria-hidden
+      <section className="mb-9">
+        <SectionHeader
+          title="Jump back in"
+          action={{ label: "Library", to: "/library" }}
         />
-        <p className="text-[11px] uppercase tracking-[0.2em] text-ink-3">
-          Milestone 1 · Foundation
-        </p>
-        <h2 className="mt-3 max-w-[620px] font-display text-[54px] leading-[1.03] tracking-[-0.02em]">
-          A quieter way to listen.
-        </h2>
-        <p className="mt-4 max-w-[540px] text-[14px] leading-relaxed text-ink-2">
-          Veyra is a native music player for Linux, built around a Rust audio engine, a
-          provider-agnostic library and an interface that gets out of the way.
-        </p>
-        <div className="mt-7 flex flex-wrap items-center gap-2">
-          <Chip>v{version}</Chip>
-          <Chip>{platform}</Chip>
-          <Chip>Rust · Tauri 2 · React 19</Chip>
-          <Chip muted>Playback engine · Milestone 4</Chip>
+        <ScrollRow>
+          {jumpAlbums.map((album, index) => {
+            const artist = getArtist(album.artistId);
+            return (
+              <div key={album.id} className="w-[158px] shrink-0 snap-start">
+                <AlbumCard
+                  album={album}
+                  artistName={artist?.name ?? "Unknown artist"}
+                  priority={index === 0}
+                />
+              </div>
+            );
+          })}
+          {jumpPlaylists.map((playlist) => (
+            <div key={playlist.id} className="w-[158px] shrink-0 snap-start">
+              <PlaylistCard
+                to={`/playlist/${playlist.id}`}
+                name={playlist.name}
+                subtitle={songCount(playlist.trackIds.length)}
+                artworkUrl={playlist.artworkUrl}
+              />
+            </div>
+          ))}
+        </ScrollRow>
+      </section>
+
+      <div className="mb-9 grid gap-x-8 gap-y-9 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+        <section className="min-w-0">
+          <SectionHeader title="Recently played" action={{ label: "See all", to: "/recent" }} />
+          <TrackList tracks={recentTracks} showArtwork />
+        </section>
+
+        <section className="min-w-0">
+          <SectionHeader title="Your playlists" action={{ label: "All", to: "/playlists" }} />
+          <div className="space-y-0.5">
+            {userPlaylists.slice(0, 4).map((playlist) => (
+              <CompactPlaylist
+                key={playlist.id}
+                to={`/playlist/${playlist.id}`}
+                name={playlist.name}
+                subtitle={songCount(playlist.trackIds.length)}
+                artworkUrl={playlistArtwork(playlist.trackIds)}
+              />
+            ))}
+            {PLAYLISTS.slice(0, 2).map((playlist) => (
+              <CompactPlaylist
+                key={playlist.id}
+                to={`/playlist/${playlist.id}`}
+                name={playlist.name}
+                subtitle={`By ${playlist.owner}`}
+                artworkUrl={playlist.artworkUrl}
+              />
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <section className="mb-9">
+        <SectionHeader title="New releases" action={{ label: "All albums", to: "/albums" }} />
+        <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+          {newReleases.map((album) => (
+            <AlbumCard
+              key={album.id}
+              album={album}
+              artistName={getArtist(album.artistId)?.name ?? "Unknown artist"}
+            />
+          ))}
         </div>
       </section>
 
-      <section className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <LiveCard icon={LayoutDashboard} title="Shell">
-          Frameless window with native controls, a collapsible sidebar and keyboard-friendly
-          navigation. The player bar is mounted once and never remounts.
-        </LiveCard>
-        <LiveCard icon={Palette} title="Design system">
-          OKLCH tokens, three glass surfaces, vendored Inter and Instrument Serif, and reduced
-          motion and transparency support.
-        </LiveCard>
-        <LiveCard icon={Plug} title="IPC bridge">
-          <div className="space-y-1.5">
-            <DataRow label="Version" value={version} />
-            <DataRow label="Identifier" value={identifier} />
-            <DataRow label="Platform" value={platform} />
-          </div>
-        </LiveCard>
-      </section>
-
-      <section className="mt-5">
-        <GlassPanel className="p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-[11px] uppercase tracking-[0.16em] text-ink-3">Next up</p>
-              <h2 className="mt-1 text-[17px] font-medium">Milestone 2 · Frontend design</h2>
+      <section>
+        <SectionHeader title="Artists for you" action={{ label: "All artists", to: "/artists" }} />
+        <ScrollRow>
+          {artists.map((artist) => (
+            <div key={artist.id} className="w-[138px] shrink-0 snap-start">
+              <ArtistCard artist={artist} />
             </div>
-            <Cpu size={18} strokeWidth={1.5} className="text-ink-3" aria-hidden />
-          </div>
-          <ul className="mt-5 grid gap-2 sm:grid-cols-2">
-            {NEXT_UP.map(({ label, detail, icon: Icon }) => (
-              <li
-                key={label}
-                className="flex items-center gap-3 rounded-xl border border-line/60 bg-white/[0.02] px-3.5 py-3"
-              >
-                <Icon size={15} strokeWidth={1.75} className="shrink-0 text-ink-3" aria-hidden />
-                <div className="min-w-0">
-                  <p className="truncate text-[12.5px] text-ink">{label}</p>
-                  <p className="truncate text-[11.5px] text-ink-3">{detail}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <Link
-            to="/library"
-            className="mt-5 inline-flex items-center gap-1.5 text-[12.5px] text-accent transition-opacity hover:opacity-80"
-          >
-            Explore the shell
-            <ArrowRight size={14} strokeWidth={2} aria-hidden />
-          </Link>
-        </GlassPanel>
+          ))}
+        </ScrollRow>
       </section>
     </div>
   );

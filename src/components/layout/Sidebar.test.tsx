@@ -55,7 +55,7 @@ describe("Sidebar", () => {
     renderAt("/");
 
     const home = screen.getByRole("link", { name: "Home" });
-    expect(home).toHaveAttribute("title", "Home");
+    expect(home).toHaveAttribute("aria-label", "Home");
     expect(screen.queryByText("Your Library")).not.toBeInTheDocument();
   });
 });

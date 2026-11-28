@@ -1,3 +1,20 @@
+/* Fonts — vendored, OFL licensed (see src/assets/fonts). No network fetch. */
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/InterVariable.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("../assets/fonts/InstrumentSerif-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 html,
 body,
 #root {
@@ -19,6 +36,12 @@ body {
   background: var(--accent-soft);
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 /* Scrollbars: present but quiet. */
 ::-webkit-scrollbar {
   width: 10px;
@@ -28,77 +51,51 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background-color: oklch(100% 0 0 / 0.1);
+  background-color: oklch(100% 0 0 / 0.09);
   border: 3px solid transparent;
   border-radius: 999px;
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background-color: oklch(100% 0 0 / 0.18);
+  background-color: oklch(100% 0 0 / 0.16);
+}
+
+[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background-color: oklch(0% 0 0 / 0.16);
 }
 
 @layer components {
   .glass-1 {
     background: var(--glass-1);
-    backdrop-filter: blur(18px) saturate(140%);
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    backdrop-filter: blur(10px) saturate(120%);
+    -webkit-backdrop-filter: blur(10px) saturate(120%);
   }
 
   .glass-2 {
     background: var(--glass-2);
-    backdrop-filter: blur(24px) saturate(160%);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(130%);
+    -webkit-backdrop-filter: blur(18px) saturate(130%);
   }
 
   .glass-3 {
     background: var(--glass-3);
-    backdrop-filter: blur(28px) saturate(170%);
-    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    backdrop-filter: blur(26px) saturate(140%);
+    -webkit-backdrop-filter: blur(26px) saturate(140%);
   }
 
   .glass-edge {
     box-shadow: inset 0 1px 0 var(--glass-highlight);
   }
 
-  /* Ambient light behind the whole app. Static, cheap, and gives the glass
-     something real to diffuse. */
-  .aurora {
+  /* Ambient wash. Static, cheap, and gives the glass something to diffuse. */
+  .ambient {
     position: fixed;
     inset: 0;
     z-index: 0;
-    overflow: hidden;
     pointer-events: none;
-  }
-
-  .aurora::before,
-  .aurora::after {
-    content: "";
-    position: absolute;
-    border-radius: 999px;
-  }
-
-  .aurora::before {
-    width: 70vw;
-    height: 70vw;
-    left: -20vw;
-    top: -36vw;
-    background: radial-gradient(
-      circle,
-      oklch(72% 0.17 300 / 0.22) 0%,
-      transparent 62%
-    );
-  }
-
-  .aurora::after {
-    width: 55vw;
-    height: 55vw;
-    right: -18vw;
-    top: -20vw;
-    background: radial-gradient(
-      circle,
-      oklch(78% 0.12 220 / 0.16) 0%,
-      transparent 60%
-    );
+    background:
+      radial-gradient(60% 45% at 50% -12%, oklch(81% 0.095 76 / 0.06) 0%, transparent 70%),
+      radial-gradient(40% 30% at 92% 4%, oklch(72% 0.04 200 / 0.045) 0%, transparent 70%);
   }
 
   .grain {
@@ -106,7 +103,7 @@ body {
     inset: 0;
     z-index: 1;
     pointer-events: none;
-    opacity: 0.028;
+    opacity: 0.022;
     background-image: url("../assets/noise.png");
     background-repeat: repeat;
     mix-blend-mode: soft-light;
@@ -119,6 +116,57 @@ body {
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+
+  .drag-region {
+    -webkit-app-region: drag;
+  }
+
+  /* Volume slider: thin track, thumb appears on hover or focus. */
+  .volume-range {
+    appearance: none;
+    -webkit-appearance: none;
+    height: 3px;
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      var(--ink-2) var(--pct, 80%),
+      oklch(100% 0 0 / 0.12) var(--pct, 80%)
+    );
+    cursor: pointer;
+  }
+
+  .volume-range::-webkit-slider-thumb {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--ink);
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+
+  .volume-range:hover::-webkit-slider-thumb,
+  .volume-range:focus-visible::-webkit-slider-thumb {
+    opacity: 1;
+  }
+
+  .volume-range::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--ink);
+  }
+}
+
+/* Artwork loads without a flash of layout shift. */
+.artwork-img {
+  opacity: 0;
+  transition: opacity var(--dur-slow) var(--ease-out);
+}
+.artwork-img[data-loaded="true"] {
+  opacity: 1;
 }
 
 /* Accessibility: users who ask for less transparency get opaque chrome. */
@@ -128,7 +176,16 @@ body {
   .glass-3 {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    background: var(--raised);
+    background: var(--surface);
+  }
+}
+
+/* Older WebKit builds without backdrop-filter still get readable chrome. */
+@supports not (backdrop-filter: blur(1px)) {
+  .glass-1,
+  .glass-2,
+  .glass-3 {
+    background: var(--surface);
   }
 }
 

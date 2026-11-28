@@ -14,6 +14,7 @@ import { LikedPage } from "@/pages/liked";
 import { NotFoundPage } from "@/pages/not-found";
 import { PlaylistPage } from "@/pages/playlist";
 import { PlaylistsPage } from "@/pages/playlists";
+import { QueuePage } from "@/pages/queue";
 import { RecentPage } from "@/pages/recent";
 import { SearchPage } from "@/pages/search";
 import { SettingsPage } from "@/pages/settings";
@@ -46,6 +47,7 @@ export function App() {
             <Route path="albums" element={<AlbumsPage />} />
             <Route path="artists" element={<ArtistsPage />} />
             <Route path="recent" element={<RecentPage />} />
+            <Route path="queue" element={<QueuePage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="album/:albumId" element={<AlbumPage />} />
             <Route path="artist/:artistId" element={<ArtistPage />} />
