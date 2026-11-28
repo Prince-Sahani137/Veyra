@@ -1,0 +1,80 @@
+/* Fonts — vendored, OFL licensed (see src/assets/fonts). No network fetch. */
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/InterVariable.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("../assets/fonts/InstrumentSerif-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/*
+ * Design tokens. Dark is the default; the light theme is already mapped so the
+ * appearance switch in Milestone 7 only needs to set `data-theme`.
+ */
+:root {
+  color-scheme: dark;
+
+  /* canvas */
+  --canvas: oklch(14% 0.012 275);
+  --canvas-deep: oklch(11% 0.01 275);
+  --raised: oklch(19% 0.014 275);
+
+  /* ink */
+  --ink: oklch(97% 0.004 275);
+  --ink-2: oklch(73% 0.01 275);
+  --ink-3: oklch(55% 0.012 275);
+
+  /* lines and glass */
+  --line: oklch(100% 0 0 / 0.08);
+  --glass-1: oklch(100% 0 0 / 0.04);
+  --glass-2: oklch(100% 0 0 / 0.06);
+  --glass-3: oklch(100% 0 0 / 0.085);
+  --glass-highlight: oklch(100% 0 0 / 0.14);
+
+  /* accent — replaced at runtime from artwork in Milestone 7 */
+  --accent: oklch(72% 0.17 300);
+  --accent-2: oklch(78% 0.12 220);
+  --accent-soft: oklch(72% 0.17 300 / 0.16);
+  --accent-ink: oklch(16% 0.03 300);
+
+  /* geometry */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-2xl: 32px;
+
+  /* motion */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --canvas: oklch(97% 0.004 275);
+  --canvas-deep: oklch(93% 0.006 275);
+  --raised: oklch(100% 0 0);
+
+  --ink: oklch(18% 0.012 275);
+  --ink-2: oklch(42% 0.012 275);
+  --ink-3: oklch(58% 0.012 275);
+
+  --line: oklch(0% 0 0 / 0.09);
+  --glass-1: oklch(100% 0 0 / 0.55);
+  --glass-2: oklch(100% 0 0 / 0.65);
+  --glass-3: oklch(100% 0 0 / 0.72);
+  --glass-highlight: oklch(100% 0 0 / 0.9);
+
+  --accent-soft: oklch(60% 0.17 300 / 0.14);
+}
