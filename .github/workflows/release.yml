@@ -1,3 +1,4 @@
+
 name: Build and publish release
 
 on:
@@ -17,27 +18,49 @@ jobs:
   linux:
     name: Linux packages (DEB + AppImage)
     runs-on: ubuntu-22.04
+
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
-      - name: Verify release version
-        shell: bash
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          TAURI_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          CARGO_VERSION=$(sed -n 's/^version = "\\([^"]*\\)"/\\1/p' src-tauri/Cargo.toml | head -n1)
-          test "$VERSION" = "$TAURI_VERSION"
-          test "$VERSION" = "$CARGO_VERSION"
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            test "v$VERSION" = "$GITHUB_REF_NAME"
-          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
+      - name: Verify release version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION=$(node -p "require('./package.json').version")
+          TAURI_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n1)
+
+          echo "package.json: $VERSION"
+          echo "tauri.conf.json: $TAURI_VERSION"
+          echo "Cargo.toml: $CARGO_VERSION"
+          echo "Git ref: $GITHUB_REF_NAME"
+
+          if [[ -z "$VERSION" || -z "$TAURI_VERSION" || -z "$CARGO_VERSION" ]]; then
+            echo "::error::Could not read all application versions"
+            exit 1
+          fi
+
+          if [[ "$VERSION" != "$TAURI_VERSION" || "$VERSION" != "$CARGO_VERSION" ]]; then
+            echo "::error::Application versions do not match"
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            REF_VERSION="${GITHUB_REF_NAME#v}"
+
+            if [[ "$VERSION" != "$REF_VERSION" ]]; then
+              echo "::error::Git tag does not match application version"
+              exit 1
+            fi
+          fi
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -62,13 +85,23 @@ jobs:
         run: npm run prepare:sidecars
 
       - name: Run release checks
+        shell: bash
         run: |
+          set -euo pipefail
+
           npm run lint
           npm run typecheck
           npm test
+
           cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+          cargo clippy \
+            --manifest-path src-tauri/Cargo.toml \
+            --all-targets --locked -- -D warnings
+
+          cargo test \
+            --manifest-path src-tauri/Cargo.toml \
+            --locked
 
       - name: Build Linux packages
         run: npm run tauri build -- --bundles deb,appimage
@@ -85,24 +118,50 @@ jobs:
   windows:
     name: Windows installer
     runs-on: windows-latest
+
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
-      - name: Verify release version
-        shell: pwsh
-        run: |
-          $package = (Get-Content package.json | ConvertFrom-Json).version
-          $tauri = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
-          $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
-          if ($package -ne $tauri -or $package -ne $cargo) { throw 'Version mismatch between package.json, tauri.conf.json and Cargo.toml' }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$package" -ne $env:GITHUB_REF_NAME) { throw 'Git tag must match the application version (v<version>)' }
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
+      - name: Verify release version
+        shell: pwsh
+        run: |
+          $package = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauri = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+
+          $cargoMatch = Select-String `
+            -Path src-tauri/Cargo.toml `
+            -Pattern '^version = "([^"]+)"' |
+            Select-Object -First 1
+
+          if (-not $cargoMatch) {
+            throw 'Could not read package version from Cargo.toml'
+          }
+
+          $cargo = $cargoMatch.Matches[0].Groups[1].Value
+
+          Write-Host "package.json: $package"
+          Write-Host "tauri.conf.json: $tauri"
+          Write-Host "Cargo.toml: $cargo"
+          Write-Host "Git ref: $env:GITHUB_REF_NAME"
+
+          if ($package -ne $tauri -or $package -ne $cargo) {
+            throw 'Version mismatch between package.json, tauri.conf.json and Cargo.toml'
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+
+            if ($package -ne $tagVersion) {
+              throw 'Git tag must match the application version (v<version>)'
+            }
+          }
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -121,11 +180,25 @@ jobs:
       - name: Run release checks
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+
           npm run lint
+          if ($LASTEXITCODE -ne 0) { throw 'ESLint failed' }
+
           npm run typecheck
+          if ($LASTEXITCODE -ne 0) { throw 'TypeScript check failed' }
+
           npm test
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
+
           cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw 'Rust formatting check failed' }
+
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'Rust Clippy failed' }
+
           cargo test --manifest-path src-tauri/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed' }
 
       - name: Build Windows installer
         run: npm run tauri build -- --bundles nsis
@@ -142,6 +215,7 @@ jobs:
     name: Publish GitHub Release
     needs: [linux, windows]
     runs-on: ubuntu-latest
+
     steps:
       - name: Download all platform packages
         uses: actions/download-artifact@v4
@@ -152,13 +226,28 @@ jobs:
       - name: Generate SHA-256 checksums
         shell: bash
         run: |
-          cd release-assets
-          find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          set -euo pipefail
 
-      - name: Publish release
+          cd release-assets
+
+          find . -type f ! -name 'SHA256SUMS.txt' -print0 |
+            sort -z |
+            xargs -0 sha256sum > SHA256SUMS.txt
+
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-release-assets
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: release-assets/**
+          files: release-assets/*
           fail_on_unmatched_files: true
