@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { Artwork } from "@/components/artwork/Artwork";
 import { ArtworkPlaceholder } from "@/components/artwork/ArtworkPlaceholder";
 import { PlayButton } from "@/components/cards/PlayButton";
-import { useImportedCover } from "@/components/playlist/importedItems";
+import { useImportedCover } from "@/components/playlist/importedItems.helpers";
 import { cn } from "@/utils/cn";
 
 interface PlaylistCardProps {

@@ -4,8 +4,8 @@ import { useState } from "react";
 
 import { Artwork } from "@/components/artwork/Artwork";
 import { Button } from "@/components/common/Button";
-import { importedArtwork } from "@/components/playlist/importedItems";
-import type { ImportedRow } from "@/components/playlist/importedItems";
+import { importedArtwork } from "@/components/playlist/importedItems.helpers";
+import type { ImportedRow } from "@/components/playlist/importedItems.helpers";
 import { importService } from "@/services/import";
 import { toIpcError } from "@/services/ipc";
 import { libraryKeys, useLibraryStore } from "@/stores/libraryStore";

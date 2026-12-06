@@ -170,6 +170,26 @@ const PREFETCH_MAX_RUNNING: usize = 3;
 
 static PREFETCH_RUNNING: AtomicUsize = AtomicUsize::new(0);
 
+/// Reserves one bounded prefetch slot without relying on APIs newer than the
+/// project's declared Rust 1.90 minimum.
+fn try_acquire_prefetch_slot() -> bool {
+    let mut running = PREFETCH_RUNNING.load(Ordering::SeqCst);
+    loop {
+        if running >= PREFETCH_MAX_RUNNING {
+            return false;
+        }
+        match PREFETCH_RUNNING.compare_exchange_weak(
+            running,
+            running + 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => return true,
+            Err(actual) => running = actual,
+        }
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
@@ -861,12 +881,7 @@ impl YtMusicProvider {
         if lock(inflight()).contains_key(video_id) {
             return;
         }
-        if PREFETCH_RUNNING
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |running| {
-                (running < PREFETCH_MAX_RUNNING).then_some(running + 1)
-            })
-            .is_err()
-        {
+        if !try_acquire_prefetch_slot() {
             return;
         }
         let provider = self.clone();

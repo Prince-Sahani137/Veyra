@@ -11,7 +11,7 @@ import { CollectionHeader } from "@/components/track/CollectionHeader";
 import { useTrackToolbar } from "@/components/track/useTrackToolbar";
 import { TrackList } from "@/components/track/TrackList";
 import { ImportedItems } from "@/components/playlist/ImportedItems";
-import { importedArtwork, useImportedRows } from "@/components/playlist/importedItems";
+import { importedArtwork, useImportedRows } from "@/components/playlist/importedItems.helpers";
 import type { LibraryTrack } from "@/types/library";
 import type { PlayRef } from "@/types/models";
 import { useLocalCatalogue } from "@/hooks/useLibraryData";

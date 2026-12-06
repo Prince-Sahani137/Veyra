@@ -2507,14 +2507,22 @@ mod tests {
 
     impl AudioBackend for FaultyBackend {
         fn configure(&mut self, device_id: Option<&str>) -> Result<OutputConfig, AppError> {
-            if self
-                .configure_failures
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |remaining| {
-                    remaining.checked_sub(1)
-                })
-                .is_ok()
-            {
-                return Err(AppError::audio_device("synthetic output is not ready yet"));
+            let mut remaining = self.configure_failures.load(Ordering::Acquire);
+            loop {
+                if remaining == 0 {
+                    break;
+                }
+                match self.configure_failures.compare_exchange_weak(
+                    remaining,
+                    remaining - 1,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => {
+                        return Err(AppError::audio_device("synthetic output is not ready yet"));
+                    }
+                    Err(actual) => remaining = actual,
+                }
             }
             self.inner.lock().expect("backend").configure(device_id)
         }
@@ -2813,13 +2821,14 @@ mod tests {
             second.position_ms
         );
         let deadline = Instant::now() + Duration::from_secs(5);
-        while plays.lock().expect("plays").len() < 2 && Instant::now() < deadline {
+        while plays.lock().expect("plays").is_empty() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(
-            plays.lock().expect("plays").as_slice(),
-            &["one".to_owned(), "two".to_owned()]
-        );
+        // The gapless transition happens only after track "one" finishes,
+        // so its report is recorded. Track "two" has just started and has not
+        // reached the short-track recent-play threshold yet.
+        let recorded = plays.lock().expect("plays").clone();
+        assert_eq!(recorded, vec!["one".to_owned()]);
     }
 
     fn start_sync_engine() -> EngineHandle {
@@ -2921,14 +2930,12 @@ mod tests {
         assert_eq!(next.track.expect("track").id, "two");
         assert_eq!(next.queue_index, Some(1));
         let deadline = Instant::now() + Duration::from_secs(5);
-        while plays.lock().expect("plays").len() < 2 && Instant::now() < deadline {
+        while plays.lock().expect("plays").is_empty() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(5));
         }
-        // Track "one" was skipped after approximately 50 ms,
-        // before reaching its 750 ms recent-play threshold.
-        // Only track "two" should be recorded.
+        // Track "one" was skipped before reaching its short-track recent-play
+        // threshold, so only the fully listened second track is recorded.
         let recorded = plays.lock().expect("plays").clone();
-
         assert_eq!(recorded, vec!["two".to_owned()]);
     }
 
