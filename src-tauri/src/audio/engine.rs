@@ -1402,12 +1402,20 @@ impl EngineWorker {
             && self.shared.started_generation.load(Ordering::Acquire) == self.generation
         {
             self.refresh_position();
+            // The engine polls on a 20 ms cadence, so the first callback can
+            // consume audio before this worker observes `started_generation`.
+            // Start from the generation's seek offset and advance using the
+            // callback's audible-frame counter; this includes every audible
+            // frame from the beginning (including very short tracks) without
+            // counting frames rendered while muted.
+            let listen_start_ms = self.shared.seek_offset_ms.load(Ordering::Acquire);
+            let listen_position_ms = self.shared.audible_position_ms(self.config.sample_rate);
             if !self.listen.active() {
                 if let Some(track) = &self.snapshot.track {
-                    self.listen.start(track, self.snapshot.position_ms);
+                    self.listen.start(track, listen_start_ms);
                 }
             }
-            if let Some(report) = self.listen.advance(self.snapshot.position_ms, true) {
+            if let Some(report) = self.listen.advance(listen_position_ms, true) {
                 self.emit_play(&report);
             }
         }
@@ -2640,7 +2648,9 @@ mod tests {
             .lock()
             .expect("errors")
             .iter()
-            .any(|error| error.contains(&format!("recovery failed after {RECOVERY_ATTEMPTS} attempts"))));
+            .any(|error| error.contains(&format!(
+                "recovery failed after {RECOVERY_ATTEMPTS} attempts"
+            ))));
         // A fresh play must still work once the output is healthy again.
         handle.play(vec![real_track("fresh")], 0).expect("play");
         wait_for(&handle, |snapshot| {
@@ -2914,10 +2924,12 @@ mod tests {
         while plays.lock().expect("plays").len() < 2 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(
-            plays.lock().expect("plays").as_slice(),
-            &["one".to_owned(), "two".to_owned()]
-        );
+        // Track "one" was skipped after approximately 50 ms,
+        // before reaching its 750 ms recent-play threshold.
+        // Only track "two" should be recorded.
+        let recorded = plays.lock().expect("plays").clone();
+
+        assert_eq!(recorded, vec!["two".to_owned()]);
     }
 
     #[test]

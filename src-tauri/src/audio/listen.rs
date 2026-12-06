@@ -91,7 +91,8 @@ impl ListenTracker {
 
         let needed = needed_ms(session.track.duration_ms);
         let becomes_counted = !session.counted && session.listened_ms >= needed;
-        let becomes_recent = !session.reported && session.listened_ms >= RECENT_AFTER_MS.min(needed);
+        let becomes_recent =
+            !session.reported && session.listened_ms >= RECENT_AFTER_MS.min(needed);
         if !becomes_counted && !becomes_recent {
             return None;
         }

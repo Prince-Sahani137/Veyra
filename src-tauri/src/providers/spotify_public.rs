@@ -14,8 +14,7 @@ use crate::providers::http::agent;
 use crate::util::error::AppError;
 
 const EMBED_URL: &str = "https://open.spotify.com/embed/playlist/";
-const BROWSER_UA: &str =
-    "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
+const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 const MAX_SHORT_LINK_HOPS: usize = 4;
 
 /// Playlist id from any form people paste: a web link (with or without a
@@ -63,8 +62,7 @@ pub fn resolve_playlist_id(input: &str) -> Result<String, AppError> {
     }
     let mut url = input.trim().to_owned();
     let is_short = |value: &str| {
-        value.starts_with("https://spotify.link/")
-            || value.starts_with("https://spotify.app.link/")
+        value.starts_with("https://spotify.link/") || value.starts_with("https://spotify.app.link/")
     };
     if !is_short(&url) {
         return Err(AppError::invalid_input(

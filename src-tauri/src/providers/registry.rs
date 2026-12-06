@@ -228,7 +228,10 @@ mod tests {
             .entry(ProviderId::YtMusic)
             .expect("YouTube Music lookup")
             .expect("migration should seed YouTube Music");
-        assert!(ytmusic.enabled, "YouTube Music should be enabled by default");
+        assert!(
+            ytmusic.enabled,
+            "YouTube Music should be enabled by default"
+        );
         assert!(registry.capabilities(ProviderId::YtMusic).is_some());
     }
 

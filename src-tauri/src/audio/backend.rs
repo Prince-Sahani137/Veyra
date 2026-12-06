@@ -117,6 +117,14 @@ impl StreamShared {
         let frames = self.consumed_frames.load(Ordering::Acquire);
         base.saturating_add(frames.saturating_mul(1_000) / u64::from(sample_rate.max(1)))
     }
+
+    /// Position advanced through audible output, excluding frames rendered
+    /// while muted. The seek offset is the baseline for the current generation.
+    pub fn audible_position_ms(&self, sample_rate: u32) -> u64 {
+        let base = self.seek_offset_ms.load(Ordering::Relaxed);
+        let frames = self.audible_frames.load(Ordering::Acquire);
+        base.saturating_add(frames.saturating_mul(1_000) / u64::from(sample_rate.max(1)))
+    }
 }
 
 struct CallbackState {
@@ -835,6 +843,18 @@ mod tests {
         render(&mut consumer, &mut output, 2, &shared, &mut state);
         assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 1);
         assert_eq!(shared.position_ms(1_000), 1);
+        assert_eq!(shared.audible_position_ms(1_000), 1);
+    }
+
+    #[test]
+    fn audible_position_excludes_muted_frames_and_preserves_seek_offset() {
+        let shared = StreamShared::new(1.0, false);
+        shared.seek_offset_ms.store(500, Ordering::Release);
+        shared.consumed_frames.store(48_000, Ordering::Release);
+        shared.audible_frames.store(12_000, Ordering::Release);
+
+        assert_eq!(shared.position_ms(48_000), 1_500);
+        assert_eq!(shared.audible_position_ms(48_000), 750);
     }
 
     #[test]

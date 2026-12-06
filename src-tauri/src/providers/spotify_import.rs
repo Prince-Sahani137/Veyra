@@ -233,10 +233,7 @@ impl<'a> SpotifyImportReader<'a> {
     /// Used for direct URL imports.
     pub fn read_playlist(&self, playlist_id: &str) -> Result<ImportPlaylist, AppError> {
         // First get playlist metadata
-        let meta = self.get(
-            &format!("/playlists/{playlist_id}"),
-            &[],
-        )?;
+        let meta = self.get(&format!("/playlists/{playlist_id}"), &[])?;
         let meta = meta.ok()?;
         let body = &meta.body;
         let name = body["name"]

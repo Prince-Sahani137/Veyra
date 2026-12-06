@@ -428,12 +428,13 @@ mod tests {
         upgraded
             .pragma_update(None, "user_version", 3)
             .expect("v3 version");
-        upgraded.execute(
-            "INSERT INTO providers(id, display_name, enabled, sort_order)
+        upgraded
+            .execute(
+                "INSERT INTO providers(id, display_name, enabled, sort_order)
              VALUES ('ytmusic', 'YouTube Music', 0, 2)",
-            [],
-        )
-        .expect("explicit opt-out");
+                [],
+            )
+            .expect("explicit opt-out");
         migrate(&mut upgraded).expect("upgrade migration");
         let preserved: i64 = upgraded
             .query_row(

@@ -2,8 +2,8 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::audio::engine::PlaybackTrack;
 use crate::commands::player::{blocking, playback_track, resolve_provider_playback};
-use crate::models::player::PlayRef;
 use crate::models::library::{PlayHistoryEntry, PlaybackQueue, SearchHistoryEntry};
+use crate::models::player::PlayRef;
 use crate::state::AppState;
 use crate::util::error::AppError;
 
@@ -14,7 +14,10 @@ fn sync_engine(state: &AppState, queue: &PlaybackQueue) {
     let Ok(engine) = state.player.engine() else {
         return;
     };
-    if !engine.snapshot().is_ok_and(|snapshot| snapshot.track.is_some()) {
+    if !engine
+        .snapshot()
+        .is_ok_and(|snapshot| snapshot.track.is_some())
+    {
         return;
     }
     let Ok(known) = engine.queued_ids() else {
@@ -64,10 +67,7 @@ pub fn queue_list(state: State<'_, AppState>) -> Result<PlaybackQueue, AppError>
 }
 
 #[tauri::command]
-pub async fn queue_add(
-    app: AppHandle,
-    track_ids: Vec<String>,
-) -> Result<PlaybackQueue, AppError> {
+pub async fn queue_add(app: AppHandle, track_ids: Vec<String>) -> Result<PlaybackQueue, AppError> {
     if track_ids.is_empty() || track_ids.iter().any(|id| id.trim().is_empty()) {
         return Err(AppError::invalid_input(
             "Queue additions need at least one track identifier",
@@ -77,10 +77,7 @@ pub async fn queue_add(
 }
 
 #[tauri::command]
-pub async fn queue_add_refs(
-    app: AppHandle,
-    refs: Vec<PlayRef>,
-) -> Result<PlaybackQueue, AppError> {
+pub async fn queue_add_refs(app: AppHandle, refs: Vec<PlayRef>) -> Result<PlaybackQueue, AppError> {
     if refs.is_empty() {
         return Err(AppError::invalid_input(
             "Queue additions need at least one track",
@@ -117,10 +114,7 @@ pub fn queue_replace(
 }
 
 #[tauri::command]
-pub async fn queue_remove_at(
-    app: AppHandle,
-    index: usize,
-) -> Result<PlaybackQueue, AppError> {
+pub async fn queue_remove_at(app: AppHandle, index: usize) -> Result<PlaybackQueue, AppError> {
     edit_queue(app, move |state| state.database.queue_remove(index)).await
 }
 
@@ -134,9 +128,7 @@ pub async fn queue_reorder(
 }
 
 #[tauri::command]
-pub async fn queue_shuffle(
-    app: AppHandle,
-) -> Result<PlaybackQueue, AppError> {
+pub async fn queue_shuffle(app: AppHandle) -> Result<PlaybackQueue, AppError> {
     edit_queue(app, move |state| state.database.queue_shuffle()).await
 }
 
@@ -149,9 +141,7 @@ pub fn queue_set_current(
 }
 
 #[tauri::command]
-pub async fn queue_clear(
-    app: AppHandle,
-) -> Result<PlaybackQueue, AppError> {
+pub async fn queue_clear(app: AppHandle) -> Result<PlaybackQueue, AppError> {
     edit_queue(app, move |state| state.database.queue_clear()).await
 }
 

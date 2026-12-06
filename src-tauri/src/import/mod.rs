@@ -32,7 +32,10 @@ struct WarmCache<'a> {
 
 impl ResolveCache for WarmCache<'_> {
     fn get(&self, key: &str) -> Option<Vec<ProviderTrack>> {
-        self.warm.get(key).cloned().or_else(|| self.database.get(key))
+        self.warm
+            .get(key)
+            .cloned()
+            .or_else(|| self.database.get(key))
     }
 
     fn put(&self, key: &str, provider: &str, tracks: &[ProviderTrack]) {

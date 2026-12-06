@@ -1,12 +1,12 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
+use crate::audio::listen::PlayReport;
 use crate::database::queries::{row_u64, timestamp, TRACK_COLUMNS};
 use crate::database::Database;
 use crate::models::library::{
     ArtistStat, LibraryTrack, PlayHistoryEntry, PlayStats, PlaybackQueue, QueueEntry,
     SearchHistoryEntry, SongStat,
 };
-use crate::audio::listen::PlayReport;
 use crate::models::player::{PlayRef, TrackSummary};
 use crate::providers::types::ProviderTrack;
 use crate::util::error::AppError;
@@ -610,7 +610,10 @@ fn validate_queue_index(index: Option<usize>, len: usize) -> Result<Option<usize
 
 /// JSON `PlayRef` that replays an online song straight from its history row.
 fn online_play_ref(track: &TrackSummary) -> String {
-    let id = track.id.split_once(':').map_or(track.id.as_str(), |(_, rest)| rest);
+    let id = track
+        .id
+        .split_once(':')
+        .map_or(track.id.as_str(), |(_, rest)| rest);
     serde_json::json!({
         "kind": "provider",
         "track": {
