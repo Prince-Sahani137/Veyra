@@ -59,7 +59,17 @@ mod tests {
     #[test]
     fn resolves_and_creates_directories() {
         let paths = AppPaths::resolve().expect("paths");
-        assert!(paths.config_dir.ends_with("veyra"));
+        let config_name = paths
+            .config_dir
+            .file_name()
+            .expect("config directory should have a name")
+            .to_string_lossy();
+
+        assert!(
+            config_name.eq_ignore_ascii_case("veyra"),
+            "unexpected config directory: {:?}",
+            paths.config_dir
+        );
         assert!(paths.data_dir.ends_with("veyra"));
         assert!(paths.cache_dir.ends_with("veyra"));
         assert!(paths.log_dir.ends_with("logs"));

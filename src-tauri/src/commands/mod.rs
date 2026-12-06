@@ -102,6 +102,6 @@ mod tests {
         let info = app_info();
         assert_eq!(info.name, crate::config::identity::APP_NAME);
         assert_eq!(info.identifier, crate::config::identity::APP_IDENTIFIER);
-        assert_eq!(info.platform, "linux");
+        assert_eq!(info.platform, std::env::consts::OS);
     }
 }
