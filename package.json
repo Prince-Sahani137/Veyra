@@ -13,7 +13,12 @@
     "lint": "eslint . --max-warnings 0",
     "tauri": "tauri",
     "bundle": "tauri build",
-    "prepare:sidecars": "node scripts/fetch-sidecars.mjs"
+    "prepare:sidecars": "node scripts/fetch-sidecars.mjs",
+    "predev": "node scripts/cleanup-legacy-playlist-imports.mjs",
+    "prebuild": "node scripts/cleanup-legacy-playlist-imports.mjs",
+    "pretypecheck": "node scripts/cleanup-legacy-playlist-imports.mjs",
+    "pretest": "node scripts/cleanup-legacy-playlist-imports.mjs",
+    "prelint": "node scripts/cleanup-legacy-playlist-imports.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.4",

@@ -10,7 +10,7 @@ import { Modal } from "@/components/common/Modal";
 import { CollectionHeader } from "@/components/track/CollectionHeader";
 import { useTrackToolbar } from "@/components/track/useTrackToolbar";
 import { TrackList } from "@/components/track/TrackList";
-import { ImportedItems } from "@/components/playlist/ImportedItems";
+import { ImportedItems } from "@/components/playlist/ImportedItemsList";
 import { importedArtwork, useImportedRows } from "@/components/playlist/importedItems.helpers";
 import type { LibraryTrack } from "@/types/library";
 import type { PlayRef } from "@/types/models";

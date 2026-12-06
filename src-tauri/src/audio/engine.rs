@@ -2519,7 +2519,9 @@ mod tests {
                     Ordering::Acquire,
                 ) {
                     Ok(_) => {
-                        return Err(AppError::audio_device("synthetic output is not ready yet"));
+                        return Err(AppError::audio_device(
+                            "synthetic output is not ready yet",
+                        ));
                     }
                     Err(actual) => remaining = actual,
                 }
