@@ -1,0 +1,190 @@
+//! Process-wide application state, managed by Tauri and injected into commands.
+
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
+
+use crate::audio::engine::EngineHandle;
+use crate::config::paths::AppPaths;
+use crate::credentials::{self, CredentialStore};
+use crate::database::Database;
+use crate::events::PlayerEventSink;
+use crate::models::audio::AudioSettings;
+use crate::models::player::PlayerSnapshot;
+use crate::scanner::ScanControl;
+
+pub struct AppState {
+    pub paths: AppPaths,
+    pub player: PlayerHandle,
+    pub database: Arc<Database>,
+    pub scan: ScanControl,
+    pub credentials: Arc<dyn CredentialStore>,
+    /// Guards against two simultaneous Spotify sign-ins.
+    pub spotify_auth_active: AtomicBool,
+    /// Guards against overlapping recommendation refreshes.
+    pub recommendations_refreshing: AtomicBool,
+    /// Set by `import_cancel`; the import worker checks it between rows.
+    pub import_cancelled: AtomicBool,
+    /// Guards against two simultaneous import jobs.
+    pub import_active: AtomicBool,
+    /// Present only when a Discord application ID is configured (desktop only).
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub discord: Option<crate::discord::DiscordPresence>,
+    /// OS media controls (MPRIS / SMTC); set once the window exists.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub media: OnceLock<crate::media::MediaIntegration>,
+}
+
+pub const DISCORD_ENABLED_KEY: &str = "discord.enabled";
+pub const AUDIO_SETTINGS_KEY: &str = "audio.settings";
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn start_discord(database: &Database) -> Option<crate::discord::DiscordPresence> {
+    use crate::config::identity;
+    use crate::discord::{ipc::SystemConnector, Config, DiscordPresence};
+    if !identity::discord_configured() {
+        return None;
+    }
+    // Opt-in: presence is off until the user turns it on.
+    let enabled = database
+        .setting(DISCORD_ENABLED_KEY)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("true");
+    Some(DiscordPresence::start(
+        Config::new(identity::DISCORD_APPLICATION_ID),
+        Arc::new(SystemConnector),
+        enabled,
+    ))
+}
+
+impl AppState {
+    pub fn new(paths: AppPaths) -> Self {
+        let database = Database::open(&paths.data_dir.join("library.sqlite3"))
+            .expect("failed to open local library database");
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        let discord = start_discord(&database);
+        Self {
+            paths,
+            player: PlayerHandle::new(),
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            discord,
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            media: OnceLock::new(),
+            database: Arc::new(database),
+            scan: ScanControl::default(),
+            credentials: credentials::default_store(),
+            spotify_auth_active: AtomicBool::new(false),
+            recommendations_refreshing: AtomicBool::new(false),
+            import_cancelled: AtomicBool::new(false),
+            import_active: AtomicBool::new(false),
+        }
+    }
+
+    /// Single fan-out point for player state changes. The audio event sink calls
+    /// this on state changes (not on position ticks) so Discord and the OS stay
+    /// in sync with the authoritative engine.
+    pub fn publish_player(&self, snapshot: &PlayerSnapshot) {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        {
+            if let Some(discord) = &self.discord {
+                discord.update(snapshot);
+            }
+            if let Some(media) = self.media.get() {
+                media.update(snapshot);
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        let _ = snapshot;
+    }
+
+    /// Clears Discord presence and closes its socket (called on exit).
+    pub fn shutdown_integrations(&self) {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        if let Some(discord) = &self.discord {
+            discord.shutdown();
+        }
+    }
+}
+
+/// Engine-backed playback service. Commands never mutate a separate UI snapshot.
+pub struct PlayerHandle {
+    engine: OnceLock<EngineHandle>,
+}
+
+impl PlayerHandle {
+    pub fn new() -> Self {
+        Self {
+            engine: OnceLock::new(),
+        }
+    }
+
+    pub fn initialize(
+        &self,
+        sink: Arc<dyn PlayerEventSink>,
+        database: Arc<Database>,
+    ) -> Result<(), crate::util::error::AppError> {
+        let preferred_device = database.setting("audio.output_device")?;
+        // Gapless defaults to on; only an explicit stored "false" disables it.
+        let gapless = database.setting("audio.gapless")?.as_deref() != Some("false");
+        let audio_settings = database
+            .setting(AUDIO_SETTINGS_KEY)?
+            .and_then(|raw| serde_json::from_str::<AudioSettings>(&raw).ok())
+            .unwrap_or_default();
+        let settings = Arc::clone(&database);
+        let engine = crate::audio::engine::AudioEngine::start_with_history_and_device(
+            sink,
+            Arc::new(move |report| {
+                if let Err(error) = database.record_listen(report) {
+                    tracing::warn!(%error, "could not record audible playback");
+                }
+            }),
+            preferred_device,
+            Some(Arc::new(move |device_id| {
+                settings.set_setting("audio.output_device", device_id.unwrap_or(""))
+            })),
+        )?;
+        engine.set_gapless(gapless)?;
+        engine.set_audio_settings(audio_settings)?;
+        self.engine.set(engine).map_err(|_| {
+            crate::util::error::AppError::internal("The playback engine was initialized twice")
+        })
+    }
+
+    pub fn engine(&self) -> Result<&EngineHandle, crate::util::error::AppError> {
+        self.engine.get().ok_or_else(|| {
+            crate::util::error::AppError::unavailable("The playback engine is not initialized")
+        })
+    }
+
+    pub fn snapshot(&self) -> PlayerSnapshot {
+        self.engine()
+            .and_then(EngineHandle::snapshot)
+            .unwrap_or_default()
+    }
+}
+
+impl Default for PlayerHandle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::player::PlaybackStatus;
+
+    #[test]
+    fn starts_idle() {
+        let handle = PlayerHandle::new();
+        assert_eq!(handle.snapshot().status, PlaybackStatus::Idle);
+    }
+
+    #[test]
+    fn unavailable_engine_does_not_fake_playback() {
+        let handle = PlayerHandle::new();
+        assert!(handle.engine().is_err());
+        assert!(handle.snapshot().is_idle());
+    }
+}

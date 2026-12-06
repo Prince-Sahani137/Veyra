@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 360" width="1240" height="360">
+  <rect width="1240" height="360" rx="40" fill="#000"/>
+  <g transform="translate(70 80) scale(0.6)">
+  <rect x="0" y="0" width="40" height="290" rx="20" fill="#fff"/>
+  <rect x="64" y="0" width="40" height="230" rx="20" fill="#fff"/>
+  <rect x="128" y="0" width="40" height="170" rx="20" fill="#fff"/>
+  <rect x="192" y="0" width="40" height="110" rx="20" fill="#fff"/>
+  <rect x="256" y="0" width="40" height="170" rx="20" fill="#fff"/>
+  <rect x="320" y="0" width="40" height="230" rx="20" fill="#fff"/>
+  <rect x="384" y="0" width="40" height="290" rx="20" fill="#fff"/>
+  </g>
+  <text x="520" y="228" fill="#fff" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="150" font-weight="700" letter-spacing="-4">veyra</text>
+</svg>

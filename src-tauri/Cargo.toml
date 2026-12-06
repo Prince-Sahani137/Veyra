@@ -1,0 +1,79 @@
+[package]
+name = "veyra"
+version = "0.1.0"
+description = "A premium desktop music player"
+authors = ["Prince Sahani"]
+edition = "2021"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+default = ["ytmusic"]
+# Embedded frontend assets for release builds. Without this the binary keeps
+# pointing at the dev server URL and shows "connection refused" outside `npm run
+# tauri dev`. `tauri build` enables the equivalent dependency feature itself;
+# the Flatpak script builds with plain cargo, so it is declared here too.
+custom-protocol = ["tauri/custom-protocol"]
+test-utils = []
+# YouTube Music provider. Enabled in every normal build; yt-dlp is bundled by Tauri.
+ytmusic = []
+
+# `staticlib`/`cdylib` are required for the future Android target;
+# `rlib` keeps desktop builds and integration tests working.
+[lib]
+name = "veyra_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+serde_json = "1"
+
+[dependencies]
+tauri = { version = "2.12", features = ["tray-icon"] }
+# Keep the plugin on the same minor version as the frontend package.
+tauri-plugin-dialog = "2.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+directories = "6.0"
+rusqlite = { version = "0.43", features = ["bundled"] }
+lofty = "0.25"
+walkdir = "2"
+sha2 = "0.10"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+tempfile = "3"
+cpal = "0.18"
+rtrb = "0.4"
+symphonia = { version = "0.6", features = ["aac", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "vorbis", "wav", "pcm"] }
+symphonia-adapter-libopus = "0.3"
+rubato = "0.16"
+rand = { version = "0.9", features = ["small_rng"] }
+crossbeam-queue = "0.3"
+ureq = { version = "3", features = ["json"] }
+url = "2"
+regex = "1"
+getrandom = "0.3.4"
+base64 = "0.22"
+
+# Secure credential storage. There is deliberately no plaintext fallback.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
+# Probes for the AppIndicator shared library before Tauri's tray builder loads
+# it; libappindicator-sys panics when the library is absent (for example in a
+# Flatpak runtime without the extension).
+libloading = "0.7"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+
+# MPRIS on Linux (pure-Rust D-Bus) and System Media Transport Controls on Windows.
+# This also receives hardware media keys through the desktop / Windows.
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+# Opens the Spotify sign-in page in the default browser.
+open = "5"
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }

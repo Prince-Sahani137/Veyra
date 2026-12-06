@@ -1,0 +1,1970 @@
+//! YouTube Music provider, backed by the bundled `yt-dlp` executable.
+//!
+//! This module is compiled into normal builds and enabled by default for new
+//! installs. It talks to YouTube through yt-dlp
+//! rather than a hard-coded Innertube implementation, so signature changes and
+//! PO-token rotation are handled by a tool that is updated independently.
+//!
+//! There is no sanctioned public API here. Personal use only; see the
+//! YouTube Music provider notes in README.md.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use super::innertube::InnerTube;
+use super::types::{
+    MusicProvider, ProviderCapabilities, ProviderId, ProviderShelf, ProviderTrack, SearchKinds,
+    SearchQuery, SearchResults,
+};
+use crate::util::error::AppError;
+
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(25);
+const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
+const DETECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Downloads include the full transfer, so this is deliberately generous.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// YouTube Music's "Songs" search filter. This only exists on the Music site;
+/// regular `youtube.com/results` silently ignores it. Encoded once, because the
+/// query string itself is URL-decoded by the server (matching yt-dlp's own
+/// tests for `music.youtube.com/search`).
+const MUSIC_FILTER: &str = "EgWKAQIIAWoKEAoQAxAEEAkQBQ%3D%3D";
+/// Format fallback chain. AAC-in-MP4 comes first (`140`, any m4a, any `mp4a`),
+/// then progressive MP4 `18`, then WebM/Opus (Symphonia's `mkv` feature plus the
+/// libopus adapter play it). Only plain HTTPS files are accepted: HLS/DASH
+/// manifests have no byte stream for the decoder to probe.
+const AUDIO_FORMAT: &str = "140/bestaudio[ext=m4a][protocol=https]/bestaudio[acodec^=mp4a][protocol=https]/18/bestaudio[protocol=https]/best[protocol=https]";
+/// Extra places to look when the process `PATH` is minimal (desktop launches).
+/// Covers distro packages, `pipx`/`pip --user`, snap and Homebrew installs.
+const FALLBACK_BINARIES: &[&str] = &[
+    "/usr/bin/yt-dlp",
+    "/usr/local/bin/yt-dlp",
+    "/snap/bin/yt-dlp",
+    "/opt/homebrew/bin/yt-dlp",
+];
+
+/// User-controlled yt-dlp settings (Settings -> Providers -> YouTube Music).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct YtdlpOptions {
+    /// A Netscape-format `cookies.txt` exported from a signed-in browser. This
+    /// is the reliable cure for "Sign in to confirm you're not a bot".
+    pub cookies_file: Option<PathBuf>,
+}
+
+fn options_lock() -> &'static RwLock<YtdlpOptions> {
+    static OPTIONS: OnceLock<RwLock<YtdlpOptions>> = OnceLock::new();
+    OPTIONS.get_or_init(Default::default)
+}
+
+/// Replaces the active yt-dlp options. Takes effect on the next request.
+pub fn set_options(options: YtdlpOptions) {
+    if let Ok(mut guard) = options_lock().write() {
+        *guard = options;
+    }
+    PREFERRED_SLOT.store(DEFAULT_SLOT, Ordering::Relaxed);
+    // A new cookies file can turn a bot check into a success, so a failure
+    // cached from the old configuration must not be served again.
+    lock(&STREAM_CACHE).clear();
+}
+
+pub fn options() -> YtdlpOptions {
+    options_lock()
+        .read()
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
+
+/// YouTube client identities tried, in order, after yt-dlp's own default hits
+/// the bot check. `android_vr` and `tv` need no PO token; yt-dlp skips clients
+/// that cannot use cookies, so the cookie list sticks to web clients.
+const CHAINS_ANONYMOUS: &[&str] = &["android_vr", "tv", "mweb", "web_safari"];
+const CHAINS_WITH_COOKIES: &[&str] = &["web_safari", "mweb", "tv"];
+/// Slot 0 is yt-dlp's default; slot `n` is `chains[n - 1]`. The last slot that
+/// worked is tried first next time, so the bot check costs one request once.
+///
+/// Slot 0 (yt-dlp's own client choice) has to solve a JavaScript challenge and
+/// takes 4-5 s per play, while `android_vr` answers in about a second and needs
+/// no PO token. Start on slot 1 and fall back to the rest only on a bot check.
+const DEFAULT_SLOT: usize = 1;
+static PREFERRED_SLOT: AtomicUsize = AtomicUsize::new(DEFAULT_SLOT);
+/// Total time the client chain may keep trying after rejections. Each slow
+/// client (`tv`, `mweb`, `web_safari`) costs 4-9 s to say no, so without a cap a
+/// video YouTube refuses everywhere would keep the user waiting for minutes.
+const CHAIN_BUDGET: Duration = Duration::from_secs(20);
+
+/// Order in which client slots are tried: the remembered one first, then the
+/// two cheap, usually-working slots (0 = yt-dlp default, 1 = `android_vr`),
+/// then the slow web/TV clients.
+fn slot_order(first: usize, slots: usize) -> Vec<usize> {
+    let mut order = vec![first];
+    for slot in [0, 1].into_iter().chain(2..slots) {
+        if slot < slots && !order.contains(&slot) {
+            order.push(slot);
+        }
+    }
+    order
+}
+
+/// The detected binary is remembered for the session. Detection spawns
+/// `yt-dlp --version`, and the old code paid that once per search, per result
+/// row and per play. A miss is still retried, so installing yt-dlp later works
+/// without restarting the app.
+static DETECTED_BINARY: OnceLock<PathBuf> = OnceLock::new();
+
+/// Search results are reused for a short window: the same query arrives again
+/// on retries, back/forward navigation and when two screens ask at once.
+const SEARCH_CACHE_TTL: Duration = Duration::from_secs(90);
+const SEARCH_CACHE_ENTRIES: usize = 24;
+
+struct SearchCacheEntry {
+    key: String,
+    stored: Instant,
+    results: SearchResults,
+}
+
+static SEARCH_CACHE: Mutex<Vec<SearchCacheEntry>> = Mutex::new(Vec::new());
+
+/// Resolved CDN URLs. One `yt-dlp -g` run costs several seconds, so a URL is
+/// kept for a while and handed straight to the player. A 403/410 refresh uses
+/// `stream_url_fresh`, which bypasses the entry instead of returning it again.
+const STREAM_CACHE_TTL: Duration = Duration::from_secs(20 * 60);
+/// Failed resolutions are remembered briefly so a click during a known failure
+/// (the YouTube bot check, for example) reports the real reason instead of
+/// repeating a 20-second retry chain.
+const STREAM_ERROR_TTL: Duration = Duration::from_secs(30);
+const STREAM_CACHE_ENTRIES: usize = 64;
+
+struct StreamCacheEntry {
+    video_id: String,
+    stored: Instant,
+    result: Result<String, String>,
+}
+
+static STREAM_CACHE: Mutex<Vec<StreamCacheEntry>> = Mutex::new(Vec::new());
+
+/// One in-flight resolution per video id, so a click that lands while a
+/// prefetch is running joins it instead of starting a second `yt-dlp` process.
+struct InflightStream {
+    result: Mutex<Option<Result<String, String>>>,
+    ready: Condvar,
+}
+
+static STREAM_INFLIGHT: OnceLock<Mutex<HashMap<String, Arc<InflightStream>>>> = OnceLock::new();
+
+fn inflight() -> &'static Mutex<HashMap<String, Arc<InflightStream>>> {
+    STREAM_INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Prefetching is best effort: cap the background work so a fast typist cannot
+/// pile up `yt-dlp` processes. Search warms the rows most likely to be clicked.
+const PREFETCH_SEARCH_ROWS: usize = 3;
+const PREFETCH_SHELF_ROWS: usize = 4;
+const PREFETCH_MAX_RUNNING: usize = 3;
+
+static PREFETCH_RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Decrements the prefetch counter even if the resolution panics.
+struct PrefetchSlot;
+
+impl Drop for PrefetchSlot {
+    fn drop(&mut self) {
+        PREFETCH_RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Releases an in-flight slot when the leader returns, including on unwind, so
+/// a follower never waits for a resolution that can no longer report back.
+struct ResolveLeader {
+    video_id: String,
+    slot: Arc<InflightStream>,
+}
+
+impl Drop for ResolveLeader {
+    fn drop(&mut self) {
+        {
+            let mut state = lock(&self.slot.result);
+            if state.is_none() {
+                *state = Some(Err("The provider stream could not be resolved.".to_owned()));
+            }
+        }
+        self.slot.ready.notify_all();
+        lock(inflight()).remove(&self.video_id);
+    }
+}
+
+fn search_cache_key(text: &str, limit: u32, kinds: SearchKinds) -> String {
+    format!(
+        "{}|{}|{}:{}:{}",
+        text.trim(),
+        limit,
+        u8::from(kinds.tracks),
+        u8::from(kinds.albums),
+        u8::from(kinds.artists)
+    )
+}
+
+fn cached_search(key: &str) -> Option<SearchResults> {
+    let mut cache = lock(&SEARCH_CACHE);
+    cache.retain(|entry| entry.stored.elapsed() < SEARCH_CACHE_TTL);
+    cache
+        .iter()
+        .find(|entry| entry.key == key)
+        .map(|entry| entry.results.clone())
+}
+
+fn store_search(key: String, results: &SearchResults) {
+    let mut cache = lock(&SEARCH_CACHE);
+    cache.retain(|entry| entry.key != key && entry.stored.elapsed() < SEARCH_CACHE_TTL);
+    if cache.len() >= SEARCH_CACHE_ENTRIES {
+        cache.remove(0);
+    }
+    cache.push(SearchCacheEntry {
+        key,
+        stored: Instant::now(),
+        results: results.clone(),
+    });
+}
+
+fn cached_stream(video_id: &str) -> Option<Result<String, String>> {
+    let mut cache = lock(&STREAM_CACHE);
+    cache.retain(|entry| {
+        let ttl = if entry.result.is_ok() {
+            STREAM_CACHE_TTL
+        } else {
+            STREAM_ERROR_TTL
+        };
+        entry.stored.elapsed() < ttl
+    });
+    cache
+        .iter()
+        .find(|entry| entry.video_id == video_id)
+        .map(|entry| entry.result.clone())
+}
+
+fn store_stream(video_id: &str, result: &Result<String, String>) {
+    let mut cache = lock(&STREAM_CACHE);
+    cache.retain(|entry| entry.video_id != video_id);
+    if cache.len() >= STREAM_CACHE_ENTRIES {
+        cache.remove(0);
+    }
+    cache.push(StreamCacheEntry {
+        video_id: video_id.to_owned(),
+        stored: Instant::now(),
+        result: result.clone(),
+    });
+}
+
+fn chains(has_cookies: bool) -> &'static [&'static str] {
+    if has_cookies {
+        CHAINS_WITH_COOKIES
+    } else {
+        CHAINS_ANONYMOUS
+    }
+}
+
+/// Builds the full yt-dlp argument list for one attempt.
+fn build_args(base: &[&str], options: &YtdlpOptions, slot: usize) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    if let Some(cookies) = &options.cookies_file {
+        args.push("--cookies".into());
+        args.push(cookies.to_string_lossy().into_owned());
+    }
+    if slot > 0 {
+        if let Some(client) = chains(options.cookies_file.is_some()).get(slot - 1) {
+            args.push("--extractor-args".into());
+            args.push(format!("youtube:player_client={client}"));
+        }
+    }
+    args.extend(base.iter().map(|arg| (*arg).to_owned()));
+    args
+}
+
+fn is_bot_check(error: &AppError) -> bool {
+    let message = error.to_string().to_lowercase();
+    message.contains("not a bot") || message.contains("sign in to confirm")
+}
+
+/// YouTube sometimes answers one client with "The page needs to be reloaded"
+/// (a stale or throttled session for that client). Another client, or the same
+/// one a moment later, normally works, so it must not abort the whole chain.
+fn is_reload_needed(error: &AppError) -> bool {
+    error
+        .to_string()
+        .to_lowercase()
+        .contains("page needs to be reloaded")
+}
+
+const UNPLAYABLE: &str = "YouTube returned a stream Veyra cannot read";
+
+fn is_unplayable(error: &AppError) -> bool {
+    error.to_string().starts_with(UNPLAYABLE)
+}
+
+/// True when the first bytes belong to a container the decoder can probe:
+/// MP4/M4A (`ftyp`), WebM/Matroska (EBML), Ogg, MP3, FLAC or WAV.
+#[cfg(not(test))]
+fn is_known_container(head: &[u8]) -> bool {
+    head.get(4..8) == Some(b"ftyp".as_slice())
+        || head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])
+        || head.starts_with(b"OggS")
+        || head.starts_with(b"ID3")
+        || head.starts_with(b"fLaC")
+        || head.starts_with(b"RIFF")
+        || (head.len() > 1 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0)
+}
+
+/// Redirects followed while probing a stream URL. googlevideo answers `302` when
+/// it hands a request to another cache node; that is a healthy stream, not an
+/// unplayable one.
+#[cfg(not(test))]
+const MAX_STREAM_REDIRECTS: usize = 4;
+
+/// Some YouTube clients hand out a URL that answers `403` for the first couple
+/// of seconds (yt-dlp itself "sleeps as required by the site" before it
+/// downloads). A probe fired the instant the URL is resolved would write off a
+/// perfectly good stream, so a `403` is retried a few times before it counts.
+#[cfg(not(test))]
+const FRESH_URL_RETRIES: usize = 6;
+#[cfg(not(test))]
+const FRESH_URL_RETRY_DELAY: Duration = Duration::from_millis(1_000);
+
+/// Fetches the first bytes of a resolved URL and returns the URL that actually
+/// serves them (after any redirect).
+///
+/// A client whose URL answers 403 or serves something that is not audio (a
+/// SABR/UMP stream, an error page) is skipped in favour of the next client
+/// instead of failing during playback. Redirects are followed by hand so each
+/// hop can be checked with `validate_stream_url` (https only, no credentials).
+/// Network trouble here is not held against the URL.
+#[cfg(not(test))]
+fn verify_stream(url: &str, headers: &[(String, String)]) -> Result<String, AppError> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(10)))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
+            .build(),
+    );
+    let mut current = url.to_owned();
+    let mut redirects = 0;
+    let mut forbidden = 0;
+    loop {
+        let mut request = agent
+            .get(&current)
+            .header("Range", "bytes=0-15")
+            .header("Accept-Encoding", "identity");
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let Ok(mut response) = request.call() else {
+            return Ok(current);
+        };
+        let status = response.status().as_u16();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let next = response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|location| url::Url::parse(&current).ok()?.join(location).ok())
+                .map(String::from)
+                .filter(|next| crate::audio::source::validate_stream_url(next).is_ok());
+            if let Some(next) = next {
+                redirects += 1;
+                if redirects > MAX_STREAM_REDIRECTS {
+                    return Err(AppError::network(format!(
+                        "{UNPLAYABLE} (too many redirects)."
+                    )));
+                }
+                current = next;
+                continue;
+            }
+        }
+        if status == 403 && forbidden < FRESH_URL_RETRIES {
+            forbidden += 1;
+            tracing::debug!(forbidden, "fresh YouTube stream answered 403, retrying");
+            std::thread::sleep(FRESH_URL_RETRY_DELAY);
+            continue;
+        }
+        let mut head = Vec::with_capacity(16);
+        let _ = response
+            .body_mut()
+            .as_reader()
+            .take(16)
+            .read_to_end(&mut head);
+        if matches!(status, 200 | 206) && is_known_container(&head) {
+            return Ok(current);
+        }
+        let bytes: Vec<String> = head.iter().map(|byte| format!("{byte:02x}")).collect();
+        tracing::warn!(status, head = %bytes.join(" "), "unplayable YouTube stream");
+        return Err(AppError::network(format!(
+            "{UNPLAYABLE} (HTTP {status}, starts with {}).",
+            bytes.join(" ")
+        )));
+    }
+}
+
+#[cfg(test)]
+fn verify_stream(url: &str, _headers: &[(String, String)]) -> Result<String, AppError> {
+    Ok(url.to_owned())
+}
+
+/// Reads the output of `--print %(url)s --print %(http_headers)j`: the first
+/// https line is the stream URL, the first JSON object line its request headers.
+fn parse_stream_output(stdout: &str) -> Option<(String, Vec<(String, String)>)> {
+    let mut lines = stdout.lines().map(str::trim);
+    let url = lines
+        .clone()
+        .find(|line| line.starts_with("https://"))?
+        .to_owned();
+    let headers =
+        lines
+            .find(|line| line.starts_with('{'))
+            .and_then(|line| serde_json::from_str::<Value>(line).ok())
+            .and_then(|value| {
+                value.as_object().map(|map| {
+                    crate::providers::stream_headers::sanitize(map.iter().filter_map(
+                        |(name, value)| Some((name.clone(), value.as_str()?.to_owned())),
+                    ))
+                })
+            })
+            .unwrap_or_default();
+    Some((url, headers))
+}
+
+fn is_format_unavailable(error: &AppError) -> bool {
+    error
+        .to_string()
+        .to_lowercase()
+        .contains("requested format is not available")
+}
+
+fn bot_check_help(has_cookies: bool) -> AppError {
+    AppError::network(if has_cookies {
+        "YouTube still asks for a sign-in check. Your cookies file may have expired: \
+         export a fresh cookies.txt from a browser where you are signed in to YouTube, \
+         and keep yt-dlp up to date (`yt-dlp -U` or your package manager)."
+    } else {
+        "YouTube is asking yt-dlp to confirm you are not a bot. In Settings \u{2192} Providers \
+         \u{2192} YouTube Music, choose a cookies.txt exported from a browser where you are \
+         signed in to YouTube. Updating yt-dlp (`yt-dlp -U`) can also help."
+    })
+}
+
+/// Adds an actionable hint to failures that are not the bot check.
+fn explain(error: AppError) -> AppError {
+    let message = error.to_string();
+    let lower = message.to_lowercase();
+    let hint = if lower.contains("javascript runtime")
+        || lower.contains("n challenge")
+        || lower.contains("nsig")
+    {
+        " yt-dlp needs a JavaScript runtime such as deno, or an update (`yt-dlp -U`)."
+    } else if lower.contains("page needs to be reloaded") {
+        " YouTube turned every client away for this video. Try again in a moment, update \
+         yt-dlp (`yt-dlp -U`), or export a fresh cookies.txt in Settings \u{2192} Providers."
+    } else if lower.contains("requested format is not available") {
+        " Every YouTube client refused the audio formats. Update yt-dlp (distro \
+         packages are often months old: use `pipx install -U yt-dlp` or `yt-dlp -U`) \
+         and install deno so it can solve YouTube's JavaScript challenge."
+    } else {
+        return error;
+    };
+    AppError::network(format!("{message}{hint}"))
+}
+
+#[derive(Clone)]
+pub struct YtMusicProvider {
+    binary: PathBuf,
+}
+
+impl YtMusicProvider {
+    /// Finds a working `yt-dlp` and checks that it answers `--version`.
+    ///
+    /// Order: `VEYRA_YTDLP`, then `PATH`, then the common absolute locations
+    /// above and `~/.local/bin`. The fallbacks matter because a desktop
+    /// launcher often starts the app with a shorter `PATH` than a shell. The
+    /// first hit is cached for the session.
+    pub fn detect() -> Option<Self> {
+        if let Some(binary) = DETECTED_BINARY.get() {
+            return Some(Self {
+                binary: binary.clone(),
+            });
+        }
+        let provider = detect_from(candidate_binaries())?;
+        let _ = DETECTED_BINARY.set(provider.binary.clone());
+        Some(provider)
+    }
+
+    #[cfg(test)]
+    fn with_binary(binary: impl Into<PathBuf>) -> Self {
+        Self {
+            binary: binary.into(),
+        }
+    }
+
+    pub fn is_available() -> bool {
+        Self::detect().is_some()
+    }
+
+    /// Runs `attempt` once per YouTube client identity until one works.
+    ///
+    /// A bot check or a missing format means *this client* got a poor answer
+    /// (`android_vr` is sometimes served SABR-only streams with no URLs), so
+    /// the next client is tried. Anything else (network down, bad id) is
+    /// returned straight away. If every client fails, the last real error is
+    /// reported rather than a generic sign-in hint.
+    fn with_clients<T>(
+        &self,
+        mut attempt: impl FnMut(&[&str]) -> Result<T, AppError>,
+        base: &[&str],
+    ) -> Result<T, AppError> {
+        let options = options();
+        let has_cookies = options.cookies_file.is_some();
+        let slots = chains(has_cookies).len() + 1;
+        let first = PREFERRED_SLOT.load(Ordering::Relaxed) % slots;
+        let started = Instant::now();
+        let mut last_error = None;
+        for slot in slot_order(first, slots) {
+            let full = build_args(base, &options, slot);
+            let refs: Vec<&str> = full.iter().map(String::as_str).collect();
+            match attempt(&refs) {
+                Ok(output) => {
+                    PREFERRED_SLOT.store(slot, Ordering::Relaxed);
+                    return Ok(output);
+                }
+                Err(error)
+                    if is_bot_check(&error)
+                        || is_format_unavailable(&error)
+                        || is_unplayable(&error)
+                        || is_reload_needed(&error) =>
+                {
+                    tracing::debug!(slot, %error, "yt-dlp client rejected, trying the next");
+                    last_error = Some(error);
+                    if started.elapsed() >= CHAIN_BUDGET {
+                        tracing::debug!("yt-dlp client chain budget used up");
+                        break;
+                    }
+                }
+                Err(error) => return Err(explain(error)),
+            }
+        }
+        Err(match last_error {
+            Some(error) if is_bot_check(&error) => bot_check_help(has_cookies),
+            Some(error) => explain(error),
+            None => bot_check_help(has_cookies),
+        })
+    }
+
+    fn run_yt(&self, args: &[&str], timeout: Duration) -> Result<String, AppError> {
+        self.with_clients(|full| run(&self.binary, full, timeout), args)
+    }
+
+    /// Streaming twin of `run_yt` for downloads.
+    fn run_streaming_yt(
+        &self,
+        args: &[&str],
+        timeout: Duration,
+        mut on_line: impl FnMut(&str),
+    ) -> Result<Vec<String>, AppError> {
+        self.with_clients(
+            |full| run_streaming(&self.binary, full, timeout, &mut on_line),
+            args,
+        )
+    }
+
+    /// Searches YouTube Music's "Songs" section and returns the fast pass.
+    ///
+    /// yt-dlp's flat music search exposes only ids and titles, so this call is
+    /// cheap (~2 s) and the UI can render rows immediately. `enrich_tracks`
+    /// fills in artist and duration with one batched request afterwards.
+    pub fn search_tracks(&self, text: &str, limit: u32) -> Result<Vec<ProviderTrack>, AppError> {
+        let limit = limit.clamp(1, 25);
+        let end = limit.to_string();
+        let stdout = self.run_yt(
+            &[
+                "--flat-playlist",
+                "--dump-json",
+                "--no-warnings",
+                "--ignore-errors",
+                "--playlist-end",
+                &end,
+                &search_url(text),
+            ],
+            SEARCH_TIMEOUT,
+        )?;
+
+        let mut seen = HashSet::new();
+        Ok(stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(parse_entry)
+            .filter(|track| seen.insert(track.id.clone()))
+            .take(limit as usize)
+            .collect())
+    }
+
+    /// Fills artist and duration for tracks returned by `search_tracks`.
+    ///
+    /// A single `watch_videos` request covers every id. Entries the batch omits
+    /// keep their fast-pass title, so a partial response never drops a row.
+    pub fn enrich_tracks(&self, tracks: &[ProviderTrack]) -> Vec<ProviderTrack> {
+        if tracks.is_empty() {
+            return Vec::new();
+        }
+        // Rows from the direct search already carry artist and duration.
+        if tracks
+            .iter()
+            .all(|track| track.duration_ms > 0 && track.artist != "YouTube")
+        {
+            return tracks.to_vec();
+        }
+        let ids: Vec<&str> = tracks.iter().map(|track| track.id.as_str()).collect();
+        let metadata = self.fetch_metadata(&ids);
+        tracks
+            .iter()
+            .map(|track| {
+                metadata
+                    .get(&track.id)
+                    .map(|value| merge_metadata(track, value))
+                    .unwrap_or_else(|| track.clone())
+            })
+            .collect()
+    }
+
+    /// Downloads a track as an m4a file into `directory`.
+    ///
+    /// Progress is reported as a percentage parsed from yt-dlp's own output.
+    /// The final path is returned so the caller can import it into the library.
+    pub fn download(
+        &self,
+        video_id: &str,
+        directory: &Path,
+        mut on_progress: impl FnMut(u8),
+    ) -> Result<PathBuf, AppError> {
+        if !valid_video_id(video_id) {
+            return Err(AppError::invalid_input("Invalid YouTube video id"));
+        }
+        std::fs::create_dir_all(directory)?;
+        let dir = directory.to_string_lossy().to_string();
+        let watch = format!("https://www.youtube.com/watch?v={video_id}");
+        let lines = self.run_streaming_yt(
+            &[
+                "-f",
+                AUDIO_FORMAT,
+                "--extract-audio",
+                "--audio-format",
+                "m4a",
+                "--audio-quality",
+                "0",
+                "--embed-metadata",
+                "--embed-thumbnail",
+                "--convert-thumbnails",
+                "jpg",
+                "--newline",
+                "--progress",
+                "--no-playlist",
+                "--no-warnings",
+                "-P",
+                &dir,
+                "-o",
+                "%(title)s [%(id)s].%(ext)s",
+                "--print",
+                "after_move:filepath",
+                &watch,
+            ],
+            DOWNLOAD_TIMEOUT,
+            |line| {
+                if let Some(percent) = parse_percent(line) {
+                    on_progress(percent);
+                }
+            },
+        )?;
+
+        let printed = lines.iter().rev().find_map(|line| {
+            let candidate = PathBuf::from(line.trim());
+            (candidate.is_absolute() && candidate.is_file()).then_some(candidate)
+        });
+        printed
+            .or_else(|| find_download(directory, video_id))
+            .ok_or_else(|| AppError::internal("yt-dlp finished but no audio file was found."))
+    }
+
+    /// Fetches title/artist/duration for a batch of ids in one flat request.
+    /// Best effort: an empty map just leaves the search titles in place.
+    fn fetch_metadata(&self, ids: &[&str]) -> std::collections::HashMap<String, Value> {
+        if ids.is_empty() {
+            return std::collections::HashMap::new();
+        }
+        let url = format!(
+            "https://www.youtube.com/watch_videos?video_ids={}",
+            ids.join(",")
+        );
+        let Ok(stdout) = self.run_yt(
+            &[
+                "--flat-playlist",
+                "--dump-json",
+                "--no-warnings",
+                "--ignore-errors",
+                &url,
+            ],
+            SEARCH_TIMEOUT,
+        ) else {
+            return std::collections::HashMap::new();
+        };
+        stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|value| {
+                let id = value.get("id")?.as_str()?.to_owned();
+                Some((id, value))
+            })
+            .collect()
+    }
+
+    /// Resolves a direct, seekable audio URL. YouTube URLs expire, so a fresh
+    /// one can be requested with `stream_url_fresh` when the CDN answers
+    /// 403/410.
+    ///
+    /// A URL resolved by a recent prefetch or play is returned immediately;
+    /// concurrent callers for the same id share one `yt-dlp` run.
+    pub fn stream_url(&self, video_id: &str) -> Result<String, AppError> {
+        if !valid_video_id(video_id) {
+            return Err(AppError::invalid_input("Invalid YouTube video id"));
+        }
+        if let Some(result) = cached_stream(video_id) {
+            return result.map_err(AppError::network);
+        }
+        self.resolve_shared(video_id)
+    }
+
+    /// Resolves without reusing a cached URL. Used by the player's 403/410
+    /// refresh hook, where the cached URL is the one that just expired.
+    pub fn stream_url_fresh(&self, video_id: &str) -> Result<String, AppError> {
+        if !valid_video_id(video_id) {
+            return Err(AppError::invalid_input("Invalid YouTube video id"));
+        }
+        self.resolve_shared(video_id)
+    }
+
+    /// Resolves at most once per video id at a time. Followers wait for the
+    /// leader's result instead of spawning a second multi-second `yt-dlp` run.
+    fn resolve_shared(&self, video_id: &str) -> Result<String, AppError> {
+        let (slot, leader) = {
+            let mut pending = lock(inflight());
+            match pending.get(video_id) {
+                Some(slot) => (Arc::clone(slot), false),
+                None => {
+                    let slot = Arc::new(InflightStream {
+                        result: Mutex::new(None),
+                        ready: Condvar::new(),
+                    });
+                    pending.insert(video_id.to_owned(), Arc::clone(&slot));
+                    (slot, true)
+                }
+            }
+        };
+
+        if leader {
+            let guard = ResolveLeader {
+                video_id: video_id.to_owned(),
+                slot: Arc::clone(&slot),
+            };
+            let result = self
+                .resolve_stream_url(video_id)
+                .map_err(|error| error.to_string());
+            store_stream(video_id, &result);
+            *lock(&slot.result) = Some(result.clone());
+            drop(guard);
+            return result.map_err(AppError::network);
+        }
+
+        let deadline = Instant::now() + STREAM_TIMEOUT + Duration::from_secs(10);
+        let mut state = lock(&slot.result);
+        loop {
+            if let Some(result) = state.as_ref() {
+                return result.clone().map_err(AppError::network);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(AppError::network("yt-dlp did not respond in time."));
+            }
+            let (next, timeout) = slot
+                .ready
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state = next;
+            if timeout.timed_out() && state.is_none() {
+                return Err(AppError::network("yt-dlp did not respond in time."));
+            }
+        }
+    }
+
+    fn resolve_stream_url(&self, video_id: &str) -> Result<String, AppError> {
+        let watch = format!("https://www.youtube.com/watch?v={video_id}");
+        // `--print` instead of `-g`: the headers yt-dlp reports next to the URL
+        // (the client's User-Agent above all) decide whether the CDN answers 403.
+        let args = [
+            "-f",
+            AUDIO_FORMAT,
+            "--print",
+            "%(url)s",
+            "--print",
+            "%(http_headers)j",
+            "--no-warnings",
+            "--no-playlist",
+            // yt-dlp retries "page needs to be reloaded" itself (seconds per
+            // client). The client chain already moves on to a different
+            // identity, which is the better retry.
+            "--extractor-retries",
+            "1",
+            &watch,
+        ];
+        self.with_clients(
+            |full| {
+                let stdout = run(&self.binary, full, STREAM_TIMEOUT)?;
+                let (candidate, headers) = parse_stream_output(&stdout).ok_or_else(|| {
+                    AppError::unavailable("YouTube did not return an audio stream.")
+                })?;
+                crate::audio::source::validate_stream_url(&candidate)?;
+                // The probe may have followed a redirect; hand the player the
+                // URL that really serves the audio, with the headers it needs.
+                let playable = verify_stream(&candidate, &headers)?;
+                crate::providers::stream_headers::register(&playable, headers);
+                Ok(playable)
+            },
+            &args,
+        )
+    }
+
+    /// Starts resolving a stream in the background so the next click on that
+    /// row can play immediately. Entries are cached for `STREAM_CACHE_TTL`;
+    /// failures are cached briefly so the user sees the reason without paying
+    /// for the retry chain twice.
+    pub fn prefetch_stream(&self, video_id: &str) {
+        if !valid_video_id(video_id) || cached_stream(video_id).is_some() {
+            return;
+        }
+        if lock(inflight()).contains_key(video_id) {
+            return;
+        }
+        if PREFETCH_RUNNING
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |running| {
+                (running < PREFETCH_MAX_RUNNING).then_some(running + 1)
+            })
+            .is_err()
+        {
+            return;
+        }
+        let provider = self.clone();
+        let id = video_id.to_owned();
+        let spawned = thread::Builder::new()
+            .name("yt-dlp-prefetch".into())
+            .spawn(move || {
+                let _slot = PrefetchSlot;
+                let _ = provider.stream_url(&id);
+            });
+        if spawned.is_err() {
+            PREFETCH_RUNNING.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Warms the first row of each discover shelf. Clicking a shelf's first
+    /// track is the common action, and resolving it ahead of time removes the
+    /// `yt-dlp` wait from that click.
+    pub fn prefetch_shelves(shelves: &[ProviderShelf]) {
+        let Some(provider) = Self::detect() else {
+            return;
+        };
+        let mut warmed = 0;
+        for shelf in shelves {
+            let Some(track) = shelf.tracks.first() else {
+                continue;
+            };
+            if warmed >= PREFETCH_SHELF_ROWS {
+                break;
+            }
+            provider.prefetch_stream(&track.id);
+            warmed += 1;
+        }
+    }
+}
+
+impl MusicProvider for YtMusicProvider {
+    fn id(&self) -> ProviderId {
+        ProviderId::YtMusic
+    }
+
+    fn name(&self) -> &'static str {
+        "YouTube Music"
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            search_tracks: true,
+            search_albums: true,
+            search_artists: true,
+            artwork: true,
+            stream_audio: true,
+            licensing_info: false,
+            attribution_required: false,
+            remote_control: false,
+        }
+    }
+
+    /// Songs, artists and albums come from YouTube Music directly (one request
+    /// each, complete metadata). The three sections are independent, so they
+    /// run at the same time instead of waiting on each other. Songs fall back
+    /// to yt-dlp's flat search when the direct request fails; artists and
+    /// albums are best effort when songs were also requested.
+    fn search(&self, query: &SearchQuery) -> Result<SearchResults, AppError> {
+        let key = search_cache_key(&query.text, query.limit, query.kinds);
+        if let Some(results) = cached_search(&key) {
+            return Ok(results);
+        }
+        let results = self.run_search(query)?;
+        store_search(key, &results);
+        // Warm the rows a listener is most likely to click. This is best
+        // effort and never delays the response.
+        for track in results.tracks.iter().take(PREFETCH_SEARCH_ROWS) {
+            self.prefetch_stream(&track.id);
+        }
+        Ok(results)
+    }
+}
+
+impl YtMusicProvider {
+    fn run_search(&self, query: &SearchQuery) -> Result<SearchResults, AppError> {
+        let client = InnerTube::new();
+        let limit = query.limit as usize;
+        let kinds = query.kinds;
+        let text = query.text.as_str();
+        // A long phrase is probably a lyric line. YouTube Music matches lyric
+        // text when the query says "lyrics", so run that variant alongside.
+        let lyric_text = looks_like_lyrics(text).then(|| format!("{text} lyrics"));
+        let (tracks, lyric_tracks, artists, albums) = thread::scope(|scope| {
+            let tracks = kinds
+                .tracks
+                .then(|| scope.spawn(|| client.search_tracks(text, limit)));
+            let lyric_tracks = lyric_text
+                .as_deref()
+                .filter(|_| kinds.tracks)
+                .map(|phrase| scope.spawn(|| client.search_tracks(phrase, limit)));
+            let artists = kinds
+                .artists
+                .then(|| scope.spawn(|| client.search_artists(text, limit)));
+            let albums = kinds
+                .albums
+                .then(|| scope.spawn(|| client.search_albums(text, limit)));
+            (
+                tracks.map(join_search),
+                lyric_tracks.map(join_search),
+                artists.map(join_search),
+                albums.map(join_search),
+            )
+        });
+
+        let mut results = SearchResults::default();
+        if let Some(tracks) = tracks {
+            results.tracks = match tracks {
+                // An empty answer is an answer: the yt-dlp fallback below is a
+                // multi-second spawn that would return the same nothing.
+                Ok(tracks) => tracks,
+                Err(error) => match lyric_tracks {
+                    Some(Ok(ref lyrics)) if !lyrics.is_empty() => Vec::new(),
+                    _ => self.search_tracks(text, query.limit).map_err(|_| error)?,
+                },
+            };
+            if let Some(Ok(lyrics)) = lyric_tracks {
+                results.tracks = merge_unique(std::mem::take(&mut results.tracks), lyrics, limit);
+            }
+        }
+        if let Some(artists) = artists {
+            match artists {
+                Ok(artists) => results.artists = artists,
+                Err(error) if !kinds.tracks => return Err(error),
+                Err(_) => tracing::debug!("artist search failed; keeping song results"),
+            }
+        }
+        if let Some(albums) = albums {
+            match albums {
+                Ok(albums) => results.albums = albums,
+                Err(error) if !kinds.tracks && !kinds.artists => return Err(error),
+                Err(_) => tracing::debug!("album search failed; keeping other results"),
+            }
+        }
+        Ok(results)
+    }
+}
+
+/// Four or more words that are not an obvious "artist - title" pair.
+fn looks_like_lyrics(text: &str) -> bool {
+    text.split_whitespace().count() >= 4
+}
+
+/// `first` keeps its order; rows from `second` that it lacks follow, up to `limit`.
+fn merge_unique(
+    mut first: Vec<ProviderTrack>,
+    second: Vec<ProviderTrack>,
+    limit: usize,
+) -> Vec<ProviderTrack> {
+    let mut seen: HashSet<String> = first.iter().map(|track| track.id.clone()).collect();
+    first.extend(
+        second
+            .into_iter()
+            .filter(|track| seen.insert(track.id.clone())),
+    );
+    first.truncate(limit);
+    first
+}
+
+fn join_search<T>(
+    handle: thread::ScopedJoinHandle<'_, Result<T, AppError>>,
+) -> Result<T, AppError> {
+    handle
+        .join()
+        .unwrap_or_else(|_| Err(AppError::internal("A YouTube Music request failed")))
+}
+
+/// Builds the music-filtered YouTube Music search URL used by `search_tracks`.
+///
+/// The Songs filter only works on `music.youtube.com`; `youtube.com/results`
+/// accepts the parameter but ignores it and returns general videos.
+fn search_url(text: &str) -> String {
+    let encoded: String = url::form_urlencoded::byte_serialize(text.trim().as_bytes()).collect();
+    format!("https://music.youtube.com/search?q={encoded}&sp={MUSIC_FILTER}")
+}
+
+/// YouTube auto-generates "Artist - Topic" channels for label uploads.
+fn clean_artist(value: &str) -> String {
+    let value = value.trim();
+    value
+        .strip_suffix(" - Topic")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(value)
+        .to_owned()
+}
+
+fn parse_entry(value: Value) -> Option<ProviderTrack> {
+    let id = value.get("id")?.as_str()?.trim().to_owned();
+    if !valid_video_id(&id) {
+        return None;
+    }
+    let title = value.get("title")?.as_str()?.trim().to_owned();
+    if title.is_empty() {
+        return None;
+    }
+    let artist = value
+        .get("uploader")
+        .or_else(|| value.get("channel"))
+        .or_else(|| value.get("artist"))
+        .and_then(Value::as_str)
+        .map(clean_artist)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "YouTube".into());
+    let duration_ms = value
+        .get("duration")
+        .and_then(Value::as_f64)
+        .filter(|seconds| *seconds > 0.0)
+        .map(|seconds| (seconds * 1_000.0) as u64)
+        .unwrap_or(0);
+    Some(ProviderTrack {
+        provider: ProviderId::YtMusic,
+        id: id.clone(),
+        title,
+        artist,
+        album: None,
+        duration_ms,
+        artwork_url: Some(format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")),
+        stream_url: None,
+        external_url: Some(format!("https://www.youtube.com/watch?v={id}")),
+        license: None,
+    })
+}
+
+/// Copies the fields the batch lookup actually returned over the fast row.
+///
+/// The batch entry is a flat playlist item, so a missing key means "unknown",
+/// not "empty"; only non-empty values replace what the search already had.
+fn merge_metadata(track: &ProviderTrack, value: &Value) -> ProviderTrack {
+    let mut merged = track.clone();
+    if let Some(title) = value
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+    {
+        merged.title = title.to_owned();
+    }
+    if let Some(artist) = value
+        .get("uploader")
+        .or_else(|| value.get("channel"))
+        .or_else(|| value.get("artist"))
+        .and_then(Value::as_str)
+        .map(clean_artist)
+        .filter(|artist| !artist.is_empty())
+    {
+        merged.artist = artist;
+    }
+    if let Some(seconds) = value
+        .get("duration")
+        .and_then(Value::as_f64)
+        .filter(|seconds| *seconds > 0.0)
+    {
+        merged.duration_ms = (seconds * 1_000.0) as u64;
+    }
+    merged
+}
+
+/// Parses yt-dlp's `[download]  42.3% of …` progress line.
+fn parse_percent(line: &str) -> Option<u8> {
+    let rest = line.strip_prefix("[download]")?.trim_start();
+    let end = rest.find('%')?;
+    rest[..end]
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .map(|value| value.clamp(0.0, 100.0) as u8)
+}
+
+/// Finds a completed download by its `[video_id]` suffix.
+fn find_download(directory: &Path, video_id: &str) -> Option<PathBuf> {
+    let suffix = format!("[{video_id}]");
+    std::fs::read_dir(directory)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.contains(&suffix))
+                && path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("m4a"))
+        })
+}
+
+#[cfg(windows)]
+const INSTALL_HINT: &str =
+    "Veyra's bundled yt-dlp could not be run. Reinstall Veyra, or install it with \
+     `winget install yt-dlp.yt-dlp` and set VEYRA_YTDLP to its full path";
+#[cfg(not(windows))]
+const INSTALL_HINT: &str =
+    "Veyra's bundled yt-dlp could not be run. Reinstall Veyra, or install it with \
+     `sudo apt install yt-dlp` or `pipx install yt-dlp` and set VEYRA_YTDLP to its full path";
+
+/// Binaries to probe, in order, with duplicates removed later.
+fn candidate_binaries() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(custom) = std::env::var_os("VEYRA_YTDLP") {
+        candidates.push(PathBuf::from(custom));
+    }
+    // The copy shipped inside the DEB/AppImage/installer (configured as a Tauri sidecar).
+    // Its own name avoids clashing with a distro `yt-dlp` package in /usr/bin.
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
+        candidates.push(dir.join(format!("veyra-yt-dlp{}", std::env::consts::EXE_SUFFIX)));
+    }
+    // During `tauri dev`, the downloaded sidecar lives in the source tree rather
+    // than beside the debug executable. Release bundles use the adjacent copy above.
+    let dev_sidecar = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("binaries")
+        .join(format!(
+            "veyra-yt-dlp-{}{}",
+            env!("VEYRA_TARGET_TRIPLE"),
+            std::env::consts::EXE_SUFFIX
+        ));
+    candidates.push(dev_sidecar);
+
+    // A bare name keeps normal `PATH` lookup (and `PATHEXT` on Windows).
+    candidates.push(PathBuf::from("yt-dlp"));
+    candidates.extend(FALLBACK_BINARIES.iter().map(PathBuf::from));
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        candidates.push(home.join(".local/bin/yt-dlp"));
+        candidates.push(home.join("bin/yt-dlp"));
+    }
+    #[cfg(windows)]
+    {
+        // winget, Scoop and Chocolatey shims, plus a portable yt-dlp.exe beside Veyra.exe.
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(local).join(r"Microsoft\WinGet\Links\yt-dlp.exe"));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            candidates.push(PathBuf::from(profile).join(r"scoop\shims\yt-dlp.exe"));
+        }
+        if let Some(data) = std::env::var_os("ProgramData") {
+            candidates.push(PathBuf::from(data).join(r"chocolatey\bin\yt-dlp.exe"));
+        }
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        {
+            candidates.push(dir.join("yt-dlp.exe"));
+        }
+    }
+    candidates
+}
+
+/// Returns the first candidate that answers `--version`.
+fn detect_from(candidates: impl IntoIterator<Item = PathBuf>) -> Option<YtMusicProvider> {
+    let mut seen = HashSet::new();
+    for binary in candidates {
+        if !seen.insert(binary.clone()) {
+            continue;
+        }
+        if run(&binary, &["--version"], DETECT_TIMEOUT).is_ok() {
+            return Some(YtMusicProvider { binary });
+        }
+    }
+    None
+}
+
+fn valid_video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+/// Spawns yt-dlp, retrying briefly when the kernel reports the binary as busy.
+///
+/// `ETXTBSY` means the file is still open for writing elsewhere -- for example
+/// while a package manager replaces yt-dlp during an upgrade -- and it is
+/// transient. Tests that execute a freshly written script hit the same race.
+fn spawn(binary: &Path, args: &[&str]) -> Result<std::process::Child, AppError> {
+    let mut attempts = 0;
+    loop {
+        let mut command = Command::new(binary);
+        command
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        // The Tauri bundle places external sidecars beside the application. Add
+        // that directory to yt-dlp's PATH so it can discover Veyra's bundled
+        // `deno` runtime without requiring a system-wide Deno installation.
+        if let Some(binary_dir) = binary.parent() {
+            let mut paths = vec![binary_dir.to_path_buf()];
+            if let Some(existing_path) = std::env::var_os("PATH") {
+                paths.extend(std::env::split_paths(&existing_path));
+            }
+            if let Ok(updated_path) = std::env::join_paths(paths) {
+                command.env("PATH", updated_path);
+            }
+        }
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW: without it every yt-dlp call flashes a console window.
+            command.creation_flags(0x0800_0000);
+        }
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 3 =>
+            {
+                attempts += 1;
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => {
+                return Err(AppError::unsupported(format!(
+                    "YouTube Music needs yt-dlp: {INSTALL_HINT} ({error})."
+                )))
+            }
+        }
+    }
+}
+
+fn run(binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppError> {
+    let mut child = spawn(binary, args)?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                let _ = child.kill();
+                let stderr = child
+                    .stderr
+                    .take()
+                    .and_then(|mut pipe| {
+                        let mut text = String::new();
+                        pipe.read_to_string(&mut text).ok().map(|_| text)
+                    })
+                    .unwrap_or_default();
+                let _ = child.wait();
+                tracing::debug!(stderr = %stderr, "yt-dlp timed out");
+                return Err(AppError::network("yt-dlp did not respond in time."));
+            }
+            Err(error) => {
+                return Err(AppError::internal(format!(
+                    "yt-dlp could not be polled: {error}"
+                )))
+            }
+        }
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| AppError::internal(format!("yt-dlp output failed: {error}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let line = stderr
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("no detail");
+        return Err(AppError::network(format!("yt-dlp failed: {line}")));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Runs yt-dlp while streaming stdout lines to a callback.
+///
+/// Downloads take minutes, so this cannot use `wait_with_output()`: progress
+/// must reach the UI as it happens, and the process still needs a hard timeout.
+fn run_streaming(
+    binary: &Path,
+    args: &[&str],
+    timeout: Duration,
+    mut on_line: impl FnMut(&str),
+) -> Result<Vec<String>, AppError> {
+    use std::io::{BufRead, BufReader, Read};
+    use std::sync::mpsc::{self, RecvTimeoutError};
+
+    let mut child = spawn(binary, args)?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| AppError::internal("yt-dlp did not expose stdout"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| AppError::internal("yt-dlp did not expose stderr"))?;
+
+    let (sender, receiver) = mpsc::channel::<String>();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let errors = thread::spawn(move || {
+        let mut text = String::new();
+        let mut stderr = stderr;
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+
+    let deadline = Instant::now() + timeout;
+    let mut lines = Vec::new();
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(40)) {
+            Ok(line) => {
+                on_line(&line);
+                lines.push(line);
+            }
+            Err(RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AppError::network(
+                    "yt-dlp did not finish downloading in time.",
+                ));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    let status = child.wait()?;
+    let _ = reader.join();
+    let stderr = errors.join().unwrap_or_default();
+    if !status.success() {
+        let line = stderr
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("no detail");
+        return Err(AppError::network(format!("yt-dlp failed: {line}")));
+    }
+    Ok(lines)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn script(body: &str) -> (tempfile::TempDir, PathBuf) {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("yt-dlp");
+        std::fs::write(&path, body).expect("write script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("make executable");
+        (directory, path)
+    }
+
+    #[test]
+    fn detect_skips_missing_candidates_and_picks_the_first_working_binary() {
+        let (_directory, binary) = script("#!/bin/sh\necho 2026.10.26\n");
+        let provider = detect_from(vec![PathBuf::from("/nonexistent/yt-dlp"), binary.clone()])
+            .expect("detect");
+        assert_eq!(provider.binary, binary);
+    }
+
+    #[test]
+    fn detect_returns_none_when_no_candidate_answers() {
+        assert!(detect_from(vec![PathBuf::from("/nonexistent/yt-dlp")]).is_none());
+    }
+
+    #[test]
+    fn candidates_cover_path_and_common_install_locations() {
+        let candidates = candidate_binaries();
+        assert!(candidates.iter().any(|path| path == Path::new("yt-dlp")));
+        assert!(candidates
+            .iter()
+            .any(|path| path == Path::new("/usr/bin/yt-dlp")));
+    }
+
+    #[test]
+    fn search_url_uses_the_music_filter_and_encodes_the_query() {
+        let url = search_url("fake plastic trees");
+        assert!(url.starts_with("https://music.youtube.com/search?q="));
+        assert!(url.contains("fake+plastic+trees"));
+        assert!(url.ends_with(&format!("&sp={MUSIC_FILTER}")));
+
+        let trimmed = search_url("  a&b=c  ");
+        assert!(trimmed.contains("q=a%26b%3Dc"));
+    }
+
+    #[test]
+    fn enrich_merges_metadata_from_the_batch_lookup() {
+        let (_directory, binary) = script(
+            r#"#!/bin/sh
+case "$*" in
+  *watch_videos*)
+    cat <<'JSON'
+{"id":"dQw4w9WgXcQ","title":"A song","duration":12,"channel":"Artist"}
+JSON
+    ;;
+  *)
+    cat <<'JSON'
+{"id":"dQw4w9WgXcQ","title":"A song"}
+{"id":"Xsf7DtYw5UQ","title":"No metadata"}
+JSON
+    ;;
+esac
+"#,
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let fast = provider.search_tracks("x", 10).expect("search");
+        assert_eq!(fast.len(), 2);
+        assert_eq!(fast[0].artist, "YouTube");
+
+        let tracks = provider.enrich_tracks(&fast);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].artist, "Artist");
+        assert_eq!(tracks[0].duration_ms, 12_000);
+        // The batch lookup omitted the second id, so its fast row survives.
+        assert_eq!(tracks[1].title, "No metadata");
+        assert_eq!(tracks[1].duration_ms, 0);
+    }
+
+    #[test]
+    fn search_still_returns_titles_when_the_batch_lookup_fails() {
+        let (_directory, binary) = script(
+            r#"#!/bin/sh
+case "$*" in
+  *watch_videos*) exit 1 ;;
+esac
+cat <<'JSON'
+{"id":"dQw4w9WgXcQ","title":"A song"}
+JSON
+"#,
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let fast = provider.search_tracks("x", 10).expect("search");
+        assert_eq!(fast.len(), 1);
+        assert_eq!(fast[0].title, "A song");
+
+        let tracks = provider.enrich_tracks(&fast);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "A song");
+        assert_eq!(tracks[0].artist, "YouTube");
+    }
+
+    #[test]
+    fn search_parses_entries_and_drops_invalid_ids() {
+        let (_directory, binary) = script(
+            r#"#!/bin/sh
+cat <<'JSON'
+{"id":"dQw4w9WgXcQ","title":"  A song  ","duration":12,"uploader":" Artist "}
+{"id":"short","title":"bad id","duration":5}
+{"id":"abcdefghijk","title":"","duration":5}
+{"id":"Xsf7DtYw5UQ","title":"B","duration":null,"channel":"Chan"}
+JSON
+"#,
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let tracks = provider.search_tracks("x", 10).expect("search");
+
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].title, "A song");
+        assert_eq!(tracks[0].artist, "Artist");
+        assert_eq!(tracks[0].duration_ms, 12_000);
+        assert_eq!(
+            tracks[0].artwork_url.as_deref(),
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg")
+        );
+        assert_eq!(tracks[1].artist, "Chan");
+        assert_eq!(tracks[1].duration_ms, 0);
+    }
+
+    #[test]
+    fn search_drops_duplicate_video_ids() {
+        let (_directory, binary) = script(
+            r#"#!/bin/sh
+cat <<'JSON'
+{"id":"dQw4w9WgXcQ","title":"First","duration":12}
+{"id":"dQw4w9WgXcQ","title":"Duplicate","duration":12}
+{"id":"Xsf7DtYw5UQ","title":"Second","duration":20}
+JSON
+"#,
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let tracks = provider.search_tracks("x", 10).expect("search");
+
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].title, "First");
+        assert_eq!(tracks[1].title, "Second");
+    }
+
+    #[test]
+    fn stream_url_requires_a_valid_id() {
+        let (_directory, binary) = script("#!/bin/sh\necho https://example.invalid/x\n");
+        let provider = YtMusicProvider::with_binary(binary);
+        let error = provider.stream_url("../etc/passwd").expect_err("bad id");
+        assert_eq!(error.code(), "INVALID_INPUT");
+    }
+
+    #[test]
+    fn stream_output_yields_the_url_and_the_issued_headers() {
+        let out = "https://rr1---sn.googlevideo.com/videoplayback?x=1\n\
+                   {\"User-Agent\": \"com.google.android.apps.youtube.vr.oculus/1.60.19\", \"Cookie\": \"SID=x\", \"Accept-Language\": \"en-us\"}\n";
+        let (url, headers) = parse_stream_output(out).expect("parsed");
+        assert!(url.starts_with("https://rr1---sn.googlevideo.com/"));
+        // serde_json keeps object keys sorted, so compare without relying on order.
+        let mut names: Vec<&str> = headers.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Accept-Language", "User-Agent"]);
+    }
+
+    #[test]
+    fn stream_output_without_headers_still_yields_the_url() {
+        let (url, headers) =
+            parse_stream_output("warning\nhttps://example.com/a.m4a\nNA\n").expect("parsed");
+        assert_eq!(url, "https://example.com/a.m4a");
+        assert!(headers.is_empty());
+        assert!(parse_stream_output("nothing useful\n").is_none());
+    }
+
+    #[test]
+    fn stream_url_takes_the_first_https_line() {
+        let (_directory, binary) = script(
+            "#!/bin/sh\nprintf 'warning line\\nhttps://rr1---sn.googlevideo.com/videoplayback?x=1\\n'\n",
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let url = provider.stream_url("firstLinT01").expect("stream");
+        assert!(url.starts_with("https://rr1---sn.googlevideo.com/"));
+    }
+
+    #[test]
+    fn a_resolved_url_is_reused_without_running_yt_dlp_again() {
+        let _guard = options_guard();
+        let directory = tempfile::tempdir().expect("temp dir");
+        let marker = directory.path().join("ran");
+        let (_script_directory, binary) = script(&format!(
+            "#!/bin/sh\necho ran >> '{}'\necho https://example.invalid/from-script\n",
+            marker.display()
+        ));
+        let provider = YtMusicProvider::with_binary(binary);
+        store_stream(
+            "cacheTEST01",
+            &Ok("https://example.invalid/prefetched".into()),
+        );
+
+        let url = provider.stream_url("cacheTEST01").expect("cached url");
+        assert_eq!(url, "https://example.invalid/prefetched");
+        assert!(!marker.exists(), "a cached URL must not spawn yt-dlp");
+    }
+
+    #[test]
+    fn a_fresh_resolution_bypasses_and_replaces_the_cached_url() {
+        let _guard = options_guard();
+        let (_directory, binary) = script("#!/bin/sh\necho https://example.invalid/fresh\n");
+        let provider = YtMusicProvider::with_binary(binary);
+        store_stream("freshTEST01", &Ok("https://example.invalid/stale".into()));
+
+        let fresh = provider
+            .stream_url_fresh("freshTEST01")
+            .expect("fresh resolution");
+        assert_eq!(fresh, "https://example.invalid/fresh");
+        assert_eq!(
+            provider.stream_url("freshTEST01").expect("replacement"),
+            "https://example.invalid/fresh"
+        );
+    }
+
+    #[test]
+    fn a_cached_failure_is_reported_without_another_yt_dlp_run() {
+        let _guard = options_guard();
+        let directory = tempfile::tempdir().expect("temp dir");
+        let marker = directory.path().join("ran");
+        let (_script_directory, binary) = script(&format!(
+            "#!/bin/sh\necho ran >> '{}'\nexit 1\n",
+            marker.display()
+        ));
+        let provider = YtMusicProvider::with_binary(binary);
+        store_stream("failTEST001", &Err("YouTube asked for a bot check.".into()));
+
+        let error = provider
+            .stream_url("failTEST001")
+            .expect_err("cached failure");
+        assert_eq!(error.code(), "NETWORK");
+        assert!(error.to_string().contains("bot check"));
+        assert!(!marker.exists(), "a cached failure must not spawn yt-dlp");
+    }
+
+    #[test]
+    fn repeated_queries_reuse_the_cached_search_results() {
+        let _guard = options_guard();
+        let kinds = SearchKinds {
+            tracks: true,
+            albums: false,
+            artists: false,
+        };
+        let key = search_cache_key("cache probe", 5, kinds);
+        assert!(cached_search(&key).is_none());
+
+        let results = SearchResults {
+            tracks: Vec::new(),
+            albums: Vec::new(),
+            artists: Vec::new(),
+        };
+        store_search(key.clone(), &results);
+        assert!(cached_search(&key).is_some());
+        // The kind flags are part of the key, so a different request misses.
+        assert!(cached_search(&search_cache_key(
+            "cache probe",
+            5,
+            SearchKinds {
+                tracks: true,
+                albums: true,
+                artists: false
+            }
+        ))
+        .is_none());
+    }
+
+    #[test]
+    fn a_failing_binary_is_a_network_error() {
+        let (_directory, binary) = script("#!/bin/sh\necho 'boom' >&2\nexit 1\n");
+        let provider = YtMusicProvider::with_binary(binary);
+        let error = provider.search_tracks("x", 5).expect_err("failure");
+        assert_eq!((error.code(), error.retryable()), ("NETWORK", true));
+    }
+
+    #[test]
+    fn a_missing_binary_is_unsupported() {
+        let provider = YtMusicProvider::with_binary("/nonexistent/yt-dlp");
+        let error = provider.search_tracks("x", 5).expect_err("missing");
+        assert_eq!(error.code(), "UNSUPPORTED");
+    }
+
+    #[test]
+    fn strips_auto_generated_topic_channels() {
+        assert_eq!(clean_artist(" Radiohead - Topic "), "Radiohead");
+        assert_eq!(clean_artist("Radiohead"), "Radiohead");
+    }
+
+    #[test]
+    fn parses_download_progress_lines() {
+        assert_eq!(parse_percent("[download]   0.0% of 4.49MiB"), Some(0));
+        assert_eq!(parse_percent("[download]  42.3% of 4.49MiB"), Some(42));
+        assert_eq!(parse_percent("[download] 100% of 4.49MiB"), Some(100));
+        assert_eq!(parse_percent("not a progress line"), None);
+    }
+
+    #[test]
+    fn download_reports_progress_and_returns_the_file() {
+        let downloads = tempfile::tempdir().expect("downloads");
+        let (_directory, binary) = script(
+            r#"#!/bin/sh
+dir=""
+prev=""
+for arg in "$@"; do
+  [ "$prev" = "-P" ] && dir="$arg"
+  prev="$arg"
+done
+echo "[download]  42.0% of 1MiB at 1MiB/s"
+touch "$dir/Test [dQw4w9WgXcQ].m4a"
+echo "$dir/Test [dQw4w9WgXcQ].m4a"
+"#,
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let mut percents = Vec::new();
+        let path = provider
+            .download("dQw4w9WgXcQ", downloads.path(), |percent| {
+                percents.push(percent)
+            })
+            .expect("download");
+
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("Test [dQw4w9WgXcQ].m4a")
+        );
+        assert_eq!(percents, vec![42]);
+    }
+
+    #[test]
+    fn download_failure_is_a_network_error() {
+        let downloads = tempfile::tempdir().expect("downloads");
+        let (_directory, binary) = script("#!/bin/sh\necho 'download boom' >&2\nexit 1\n");
+        let provider = YtMusicProvider::with_binary(binary);
+        let error = provider
+            .download("dQw4w9WgXcQ", downloads.path(), |_| {})
+            .expect_err("failure");
+        assert_eq!((error.code(), error.retryable()), ("NETWORK", true));
+    }
+
+    #[test]
+    fn download_requires_a_valid_id() {
+        let downloads = tempfile::tempdir().expect("downloads");
+        let provider = YtMusicProvider::with_binary("yt-dlp");
+        let error = provider
+            .download("../etc/passwd", downloads.path(), |_| {})
+            .expect_err("bad id");
+        assert_eq!(error.code(), "INVALID_INPUT");
+    }
+
+    #[test]
+    fn capabilities_are_honest() {
+        let provider = YtMusicProvider::with_binary("yt-dlp");
+        let caps = provider.capabilities();
+        assert!(caps.stream_audio && caps.search_tracks);
+        assert!(!caps.licensing_info && !caps.remote_control);
+    }
+
+    /// The bot-check tests share process-wide yt-dlp options, so they run one
+    /// at a time and always start from a clean slate.
+    fn options_guard() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        set_options(YtdlpOptions::default());
+        guard
+    }
+
+    const BOT_CHECK: &str =
+        "echo \"ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you\u{2019}re not a bot.\" >&2; exit 1";
+
+    #[test]
+    fn build_args_adds_cookies_and_client_slot() {
+        let options = YtdlpOptions {
+            cookies_file: Some(PathBuf::from("/home/me/cookies.txt")),
+        };
+        assert_eq!(
+            build_args(&["-g", "URL"], &options, 0),
+            vec!["--cookies", "/home/me/cookies.txt", "-g", "URL"]
+        );
+        assert_eq!(
+            build_args(&["-g"], &options, 1),
+            vec![
+                "--cookies",
+                "/home/me/cookies.txt",
+                "--extractor-args",
+                "youtube:player_client=web_safari",
+                "-g"
+            ]
+        );
+        assert_eq!(
+            build_args(&["-g"], &YtdlpOptions::default(), 1),
+            vec!["--extractor-args", "youtube:player_client=android_vr", "-g"]
+        );
+    }
+
+    #[test]
+    fn cheap_clients_are_tried_before_the_slow_ones() {
+        assert_eq!(slot_order(1, 5), vec![1, 0, 2, 3, 4]);
+        assert_eq!(slot_order(3, 5), vec![3, 0, 1, 2, 4]);
+        assert_eq!(slot_order(0, 4), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn bot_check_is_retried_with_another_client() {
+        let _guard = options_guard();
+        let (_dir, binary) = script(&format!(
+            "#!/bin/sh\ncase \"$*\" in *player_client=android_vr*) echo https://example.com/a.m4a ;; *) {BOT_CHECK} ;; esac"
+        ));
+        let provider = YtMusicProvider::with_binary(binary);
+        let url = provider
+            .stream_url("botRetryT01")
+            .expect("second client works");
+        assert_eq!(url, "https://example.com/a.m4a");
+        // The working client is remembered, so the next real resolution needs
+        // one attempt (the cached URL short-circuits before yt-dlp runs).
+        assert_eq!(PREFERRED_SLOT.load(Ordering::Relaxed), 1);
+        assert!(provider.stream_url_fresh("botRetryT01").is_ok());
+    }
+
+    const RELOAD_NEEDED: &str =
+        "echo \"ERROR: [youtube] 6gDhsUWCHrg: The page needs to be reloaded.\" >&2; exit 1";
+
+    #[test]
+    fn reload_needed_is_retried_with_another_client() {
+        let _guard = options_guard();
+        let (_dir, binary) = script(&format!(
+            "#!/bin/sh\ncase \"$*\" in *player_client=tv*) echo https://example.com/a.m4a ;; *) {RELOAD_NEEDED} ;; esac"
+        ));
+        let provider = YtMusicProvider::with_binary(binary);
+        let url = provider
+            .stream_url("reloadRetr1")
+            .expect("another client works");
+        assert_eq!(url, "https://example.com/a.m4a");
+    }
+
+    #[test]
+    fn persistent_reload_needed_explains_what_to_do() {
+        let _guard = options_guard();
+        let (_dir, binary) = script(&format!("#!/bin/sh\n{RELOAD_NEEDED}\n"));
+        let provider = YtMusicProvider::with_binary(binary);
+        let error = provider.stream_url("reloadPers1").unwrap_err().to_string();
+        assert!(error.contains("Try again in a moment"), "{error}");
+        assert!(error.contains("yt-dlp -U"), "{error}");
+    }
+
+    #[test]
+    fn persistent_bot_check_explains_how_to_add_cookies() {
+        let _guard = options_guard();
+        let (_dir, binary) = script(&format!("#!/bin/sh\n{BOT_CHECK}\n"));
+        let provider = YtMusicProvider::with_binary(binary);
+        let error = provider.stream_url("botPersiT01").unwrap_err().to_string();
+        assert!(error.contains("cookies.txt"), "{error}");
+
+        set_options(YtdlpOptions {
+            cookies_file: Some(PathBuf::from("/tmp/cookies.txt")),
+        });
+        let error = provider.stream_url("botPersiT01").unwrap_err().to_string();
+        assert!(error.contains("expired"), "{error}");
+        set_options(YtdlpOptions::default());
+    }
+
+    #[test]
+    fn missing_format_is_retried_with_another_client() {
+        let _guard = options_guard();
+        let (_dir, binary) = script(
+            "#!/bin/sh\ncase \"$*\" in *player_client=android_vr*) echo 'ERROR: Requested format is not available' >&2; exit 1 ;; *) echo https://example.com/b.m4a ;; esac",
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let url = provider
+            .stream_url("fmtRetryT01")
+            .expect("next client works");
+        assert_eq!(url, "https://example.com/b.m4a");
+    }
+
+    #[test]
+    fn persistent_missing_format_explains_how_to_update_yt_dlp() {
+        let _guard = options_guard();
+        let (_dir, binary) =
+            script("#!/bin/sh\necho 'ERROR: Requested format is not available' >&2; exit 1");
+        let provider = YtMusicProvider::with_binary(binary);
+        let error = provider.stream_url("fmtPersiT01").unwrap_err().to_string();
+        assert!(error.contains("yt-dlp -U"), "{error}");
+    }
+
+    #[test]
+    fn other_failures_are_not_retried() {
+        let _guard = options_guard();
+        let (_dir, binary) = script(
+            "#!/bin/sh\necho x >> \"$0.count\"; echo 'ERROR: Video unavailable' >&2; exit 1",
+        );
+        let provider = YtMusicProvider::with_binary(&binary);
+        let error = provider.stream_url("otherFaiT01").unwrap_err().to_string();
+        assert!(error.contains("Video unavailable"), "{error}");
+        let attempts = std::fs::read_to_string(format!("{}.count", binary.display()))
+            .unwrap()
+            .lines()
+            .count();
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn complete_rows_skip_the_batch_lookup() {
+        let (_dir, binary) = script("#!/bin/sh\nexit 1\n");
+        let provider = YtMusicProvider::with_binary(binary);
+        let row = ProviderTrack {
+            provider: ProviderId::YtMusic,
+            id: "dQw4w9WgXcQ".into(),
+            title: "Song".into(),
+            artist: "Band".into(),
+            album: None,
+            duration_ms: 1_000,
+            artwork_url: None,
+            stream_url: None,
+            external_url: None,
+            license: None,
+        };
+        let out = provider.enrich_tracks(std::slice::from_ref(&row));
+        assert_eq!(out, vec![row]);
+    }
+
+    #[test]
+    fn long_phrases_are_treated_as_lyrics() {
+        assert!(looks_like_lyrics(
+            "things fall apart and time breaks your heart"
+        ));
+        assert!(!looks_like_lyrics("billie eilish wildflower"));
+    }
+
+    #[test]
+    fn merge_keeps_order_and_drops_duplicates() {
+        let row = |id: &str| ProviderTrack {
+            provider: ProviderId::YtMusic,
+            id: id.into(),
+            title: id.into(),
+            artist: "A".into(),
+            album: None,
+            duration_ms: 1000,
+            artwork_url: None,
+            stream_url: None,
+            external_url: None,
+            license: None,
+        };
+        let merged = merge_unique(
+            vec![row("a"), row("b")],
+            vec![row("b"), row("c"), row("d")],
+            3,
+        );
+        let ids: Vec<_> = merged.iter().map(|track| track.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+    }
+}

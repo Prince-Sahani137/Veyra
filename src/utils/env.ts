@@ -1,0 +1,9 @@
+/** True only inside the native Tauri webview. */
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/** Browser demo data requires this explicit build-time opt-in; tests use their own adapter. */
+export function isDemoEnabled(): boolean {
+  return !isTauri() && import.meta.env.VITE_DEMO_MODE === "true";
+}

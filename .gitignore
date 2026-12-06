@@ -1,0 +1,77 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build outputs
+dist/
+build/
+*.local
+
+# Tauri
+src-tauri/target/
+src-tauri/*.d
+src-tauri/Cargo.lock
+!src-tauri/Cargo.lock
+
+# IDE / Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Testing
+coverage/
+.nyc_output/
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Vercel / Netlify
+.vercel
+.netlify
+
+# Turbo
+.turbo
+
+# Temporary files
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Tauri dev
+src-tauri/target/debug/.fingerprint/
+src-tauri/target/debug/build/
+src-tauri/target/debug/deps/
+src-tauri/target/debug/incremental/
+src-tauri/target/release/.fingerprint/
+src-tauri/target/release/build/
+src-tauri/target/release/deps/
+src-tauri/target/release/incremental/
+
+# Package manager
+pnpm-lock.yaml
+yarn.lock
+
+# Misc
+*.zip
+*.tar.gz
+*.tgz
+
+# Downloaded build-time sidecars (fetched automatically by Tauri hooks)
+src-tauri/binaries/

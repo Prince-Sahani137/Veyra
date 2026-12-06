@@ -1,0 +1,84 @@
+import { useQuery } from "@tanstack/react-query";
+import { BarChart3 } from "lucide-react";
+
+import { CatalogueState } from "@/components/common/CatalogueState";
+import { EmptyState } from "@/components/common/EmptyState";
+import { PageHeader } from "@/components/common/PageHeader";
+import { PlayedRows, type PlayedRow } from "@/components/track/PlayedRows";
+import { historyService } from "@/services/history";
+import { libraryKeys } from "@/stores/libraryStore";
+import type { SongStat } from "@/types/library";
+import { parsePlayRef } from "@/utils/online";
+
+function hours(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} min`;
+  const whole = Math.floor(minutes / 60);
+  return `${whole} h ${minutes % 60} min`;
+}
+
+function toRow(song: SongStat): PlayedRow {
+  const ref = song.trackId ? { kind: "local" as const, trackId: song.trackId } : parsePlayRef(song.playRef);
+  const playerId = song.trackId ?? (ref?.kind === "provider" ? `${ref.track.provider}:${ref.track.id}` : song.key);
+  return {
+    key: song.key,
+    title: song.title,
+    artist: song.artist,
+    artworkUrl: song.artworkUrl,
+    playerId,
+    ref,
+    trailing: <span className="font-semibold text-ink">{song.plays} {song.plays === 1 ? "play" : "plays"}</span>,
+  };
+}
+
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[14px] border border-line bg-surface px-4 py-3">
+      <p className="text-[11px] uppercase tracking-[0.08em] text-ink-3">{label}</p>
+      <p className="mt-1 text-[22px] font-semibold tracking-[-0.02em] text-ink">{value}</p>
+    </div>
+  );
+}
+
+/** How often each song was really listened to. See `audio::listen` for what counts. */
+export function StatsPage() {
+  const stats = useQuery({ queryKey: [...libraryKeys.all, "stats"], queryFn: () => historyService.stats(200), staleTime: 0 });
+  const data = stats.data;
+  return (
+    <div>
+      <PageHeader eyebrow="Listening" title="Stats" description="A song counts once you have heard half of it, up to four minutes. Skipping or jumping to the end does not count, and each listen counts once." />
+      <CatalogueState pending={stats.isPending} error={stats.error} onRetry={() => void stats.refetch()}>
+        {!data || data.totalPlays === 0 ? (
+          <EmptyState icon={BarChart3} title="No counted plays yet" description="Listen to a song for about half its length and it will show up here." />
+        ) : (
+          <div className="space-y-10">
+            <div className="grid max-w-[720px] grid-cols-1 gap-3 sm:grid-cols-3">
+              <Figure label="Plays" value={String(data.totalPlays)} />
+              <Figure label="Time listened" value={hours(data.totalListenedMs)} />
+              <Figure label="Different songs" value={String(data.uniqueSongs)} />
+            </div>
+            <section aria-label="Top songs">
+              <h2 className="mb-3 text-[15px] font-semibold text-ink">Songs you played most</h2>
+              <PlayedRows rows={data.songs.map(toRow)} label="Most played songs" />
+            </section>
+            {data.artists.length > 0 && (
+              <section aria-label="Top artists" className="max-w-[720px]">
+                <h2 className="mb-3 text-[15px] font-semibold text-ink">Top artists</h2>
+                <ol className="divide-y divide-line/60 rounded-[14px] border border-line">
+                  {data.artists.map((artist, index) => (
+                    <li key={artist.artist} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
+                      <span className="w-6 text-[11.5px] tabular-nums text-ink-3">{String(index + 1).padStart(2, "0")}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium text-ink">{artist.artist}</span>
+                      <span className="text-[12px] text-ink-3">{artist.songs} {artist.songs === 1 ? "song" : "songs"}</span>
+                      <span className="w-20 text-right text-[12px] font-semibold tabular-nums text-ink">{artist.plays} {artist.plays === 1 ? "play" : "plays"}</span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+          </div>
+        )}
+      </CatalogueState>
+    </div>
+  );
+}

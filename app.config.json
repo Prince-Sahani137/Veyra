@@ -1,0 +1,11 @@
+{
+  "name": "Veyra",
+  "identifier": "io.github.prince-sahani.veyra",
+  "version": "0.1.0",
+  "description": "A premium music player for Linux",
+  "homepage": "https://github.com/prince-sahani/veyra",
+  "discord": {
+    "applicationId": "1579017485355712574",
+    "defaultEnabled": false
+  }
+}

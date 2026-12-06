@@ -1,0 +1,261 @@
+//! Veyra — application entry point for the library target.
+
+use tauri::Manager;
+
+pub mod audio;
+pub mod catalog;
+mod commands;
+pub mod config;
+pub mod credentials;
+pub mod database;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub mod discord;
+pub mod events;
+pub mod import;
+pub mod lyrics;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub mod media;
+pub mod models;
+mod platform;
+pub mod providers;
+pub mod recommend;
+pub mod scanner;
+pub mod state;
+pub mod util;
+pub fn run() {
+    let paths = config::paths::AppPaths::resolve().expect("failed to resolve application paths");
+    util::logging::init(&paths);
+
+    let platform_info = platform::info();
+    tracing::info!(
+        app = config::identity::APP_NAME,
+        version = config::identity::APP_VERSION,
+        os = platform_info.os,
+        "starting"
+    );
+
+    let app_state = state::AppState::new(paths);
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("veyra", |context, request| {
+            let hash = request
+                .uri()
+                .path()
+                .trim_start_matches("/artwork/")
+                .trim_start_matches('/');
+            let valid = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+            if !valid {
+                return tauri::http::Response::builder()
+                    .status(400)
+                    .body(Vec::new())
+                    .expect("bad artwork response");
+            }
+            let state = context.app_handle().state::<state::AppState>();
+            let path = state
+                .database
+                .artwork_path(hash)
+                .ok()
+                .flatten()
+                .filter(|path| {
+                    std::path::Path::new(path)
+                        .file_name()
+                        .is_some_and(|name| name == std::ffi::OsStr::new(&format!("{hash}.webp")))
+                })
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| {
+                    state
+                        .paths
+                        .cache_dir
+                        .join("artwork")
+                        .join(format!("{hash}.webp"))
+                });
+            match std::fs::read(path) {
+                Ok(body) => tauri::http::Response::builder()
+                    .status(200)
+                    .header("Content-Type", "image/webp")
+                    .header("Cache-Control", "public, max-age=31536000, immutable")
+                    .body(body)
+                    .expect("artwork response"),
+                Err(_) => tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .expect("missing artwork response"),
+            }
+        })
+        .manage(app_state)
+        .setup(|app| {
+            platform::init(app.handle());
+            let state = app.state::<state::AppState>();
+            state.player.initialize(
+                std::sync::Arc::new(events::TauriEventSink(app.handle().clone())),
+                std::sync::Arc::clone(&state.database),
+            )?;
+            #[cfg(feature = "ytmusic")]
+            commands::load_ytdlp_options(&state);
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            setup_desktop_integrations(app);
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<state::AppState>();
+                let close_to_tray = state
+                    .database
+                    .setting(media::tray::CLOSE_TO_TRAY_KEY)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    == Some("true");
+                if close_to_tray && window.app_handle().tray_by_id("veyra").is_some() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            let _ = (window, event);
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::app_paths,
+            commands::app_user_name,
+            commands::open_external,
+            commands::ping,
+            commands::player_get_state,
+            commands::player_play_track,
+            commands::player_play_provider_track,
+            commands::player_play_refs,
+            commands::player_play_queue,
+            commands::player_play_context,
+            commands::player_pause,
+            commands::player_resume,
+            commands::player_toggle,
+            commands::player_stop,
+            commands::player_next,
+            commands::player_previous,
+            commands::player_seek,
+            commands::player_set_volume,
+            commands::player_set_muted,
+            commands::player_set_shuffle,
+            commands::player_set_repeat,
+            commands::player_devices,
+            commands::player_set_device,
+            commands::player_set_gapless,
+            commands::audio_settings,
+            commands::set_audio_settings,
+            commands::playback_settings,
+            commands::set_playback_autoplay,
+            commands::library_stats,
+            commands::library_folders,
+            commands::library_tracks,
+            commands::library_albums,
+            commands::library_album,
+            commands::library_artists,
+            commands::library_artist,
+            commands::library_add_folder,
+            commands::library_remove_folder,
+            commands::library_scan_start,
+            commands::library_scan_cancel,
+            commands::library_artwork,
+            commands::liked_list,
+            commands::liked_toggle,
+            commands::playlist_list,
+            commands::playlist_create,
+            commands::playlist_delete,
+            commands::playlist_add_track,
+            commands::playlist_remove_track,
+            commands::playlist_reorder,
+            commands::playlist_update,
+            commands::queue_list,
+            commands::queue_add,
+            commands::queue_add_refs,
+            commands::queue_play_next,
+            commands::queue_replace,
+            commands::queue_remove_at,
+            commands::queue_set_current,
+            commands::queue_reorder,
+            commands::queue_shuffle,
+            commands::queue_clear,
+            commands::search_history_list,
+            commands::search_history_add,
+            commands::search_history_clear,
+            commands::history_list,
+            commands::history_record,
+            commands::history_clear,
+            commands::stats_get,
+            commands::provider_list,
+            commands::provider_set_client_id,
+            commands::provider_search,
+            commands::provider_enrich_tracks,
+            commands::provider_prefetch_stream,
+            commands::provider_download_track,
+            commands::provider_set_enabled,
+            commands::provider_ytdlp_options,
+            commands::provider_set_ytdlp_options,
+            commands::provider_discover,
+            commands::spotify_auth_start,
+            commands::spotify_disconnect,
+            commands::spotify_remote_state,
+            commands::spotify_remote_control,
+            commands::integrations_status,
+            commands::integrations_set,
+            commands::lyrics_get,
+            commands::lyrics_online,
+            commands::lyrics_set_online,
+            commands::recommend_shelves,
+            commands::recommend_refresh,
+            commands::recommend_status,
+            commands::recommend_set_mode,
+            commands::recommend_set_lastfm_key,
+            commands::recommend_clear_cache,
+            commands::import_readiness,
+            commands::spotify_import_read,
+            commands::import_run_spotify,
+            commands::import_run_file,
+            commands::import_run_spotify_url,
+            commands::import_run_spotify_public,
+            commands::import_cancel,
+            commands::import_playlist_items,
+            commands::import_rematch,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<state::AppState>().shutdown_integrations();
+            }
+        });
+}
+
+/// Tray icon, OS media controls (MPRIS / SMTC) and media keys. Failures are
+/// logged and never prevent the app from starting.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn setup_desktop_integrations(app: &mut tauri::App) {
+    use std::sync::Arc;
+
+    let handle = app.handle().clone();
+    let controller: Arc<dyn media::PlayerController> =
+        Arc::new(media::AppController::new(handle.clone()));
+
+    if let Err(error) = media::tray::init(&handle, Arc::clone(&controller)) {
+        tracing::warn!(%error, "tray icon unavailable");
+    }
+
+    #[cfg(target_os = "windows")]
+    let hwnd = app
+        .get_webview_window("main")
+        .and_then(|window| window.hwnd().ok())
+        .map(|hwnd| hwnd.0 as *mut std::ffi::c_void);
+    #[cfg(not(target_os = "windows"))]
+    let hwnd = None;
+
+    match media::MediaIntegration::new("veyra", config::identity::APP_NAME, hwnd, controller) {
+        Ok(integration) => {
+            let state = app.state::<state::AppState>();
+            integration.update(&state.player.snapshot());
+            let _ = state.media.set(integration);
+        }
+        Err(error) => tracing::warn!(%error, "OS media controls unavailable"),
+    }
+}
