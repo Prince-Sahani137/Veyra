@@ -15,18 +15,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ============================================================
+  # LINUX: DEB + APPIMAGE
+  # ============================================================
   linux:
     name: Linux packages (DEB + AppImage)
     runs-on: ubuntu-22.04
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Verify release version
@@ -44,7 +47,7 @@ jobs:
           echo "Git ref: $GITHUB_REF_NAME"
 
           if [[ -z "$VERSION" || -z "$TAURI_VERSION" || -z "$CARGO_VERSION" ]]; then
-            echo "::error::Could not read all application versions"
+            echo "::error::Could not read application versions"
             exit 1
           fi
 
@@ -55,6 +58,7 @@ jobs:
 
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             REF_VERSION="${GITHUB_REF_NAME#v}"
+
             if [[ "$VERSION" != "$REF_VERSION" ]]; then
               echo "::error::Git tag does not match application version"
               exit 1
@@ -73,14 +77,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential curl wget file pkg-config cmake unzip \
-            libgtk-3-dev libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+            build-essential \
+            curl wget file pkg-config cmake unzip \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libasound2-dev
 
       - name: Install JavaScript dependencies
         run: npm ci
 
-      - name: Prepare Tauri sidecars before Cargo checks
+      - name: Prepare Tauri sidecars
         run: npm run prepare:sidecars
 
       - name: Run release checks
@@ -92,7 +100,9 @@ jobs:
           npm run typecheck
           npm test
 
-          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          cargo fmt \
+            --manifest-path src-tauri/Cargo.toml \
+            --all -- --check
 
           cargo clippy \
             --manifest-path src-tauri/Cargo.toml \
@@ -105,6 +115,7 @@ jobs:
       - name: Build Linux packages
         run: npm run tauri build -- --bundles deb,appimage
 
+      # Collect packages into a single predictable directory.
       - name: Collect and verify Linux packages
         shell: bash
         run: |
@@ -119,43 +130,49 @@ jobs:
             -type f -iname '*.appimage' -print -quit)
 
           if [[ -z "$DEB" ]]; then
-            echo "::error::Linux DEB package was not generated"
-            find src-tauri/target/release/bundle -maxdepth 3 -type f
+            echo "::error::DEB package was not generated"
+            find src-tauri/target/release/bundle -type f
             exit 1
           fi
 
           if [[ -z "$APPIMAGE" ]]; then
-            echo "::error::Linux AppImage was not generated"
-            find src-tauri/target/release/bundle -maxdepth 3 -type f
+            echo "::error::AppImage was not generated"
+            find src-tauri/target/release/bundle -type f
             exit 1
           fi
+
+          test -s "$DEB"
+          test -s "$APPIMAGE"
 
           cp "$DEB" release-assets/
           cp "$APPIMAGE" release-assets/
 
-          echo "Collected Linux packages:"
+          echo "Linux packages collected:"
           ls -lh release-assets/
 
       - name: Upload Linux packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: veyra-linux-x86_64
           path: release-assets/*
           if-no-files-found: error
           retention-days: 30
 
+  # ============================================================
+  # WINDOWS: NSIS EXE INSTALLER
+  # ============================================================
   windows:
     name: Windows installer
     runs-on: windows-latest
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Verify release version
@@ -170,7 +187,7 @@ jobs:
             Select-Object -First 1
 
           if (-not $cargoMatch) {
-            throw 'Could not read package version from Cargo.toml'
+            throw 'Could not read version from Cargo.toml'
           }
 
           $cargo = $cargoMatch.Matches[0].Groups[1].Value
@@ -181,14 +198,14 @@ jobs:
           Write-Host "Git ref: $env:GITHUB_REF_NAME"
 
           if ($package -ne $tauri -or $package -ne $cargo) {
-            throw 'Version mismatch between application manifests'
+            throw 'Application version mismatch'
           }
 
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
 
             if ($package -ne $tagVersion) {
-              throw 'Git tag must match application version'
+              throw 'Git tag does not match application version'
             }
           }
 
@@ -203,7 +220,7 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm ci
 
-      - name: Prepare Tauri sidecars before Cargo checks
+      - name: Prepare Tauri sidecars
         run: npm run prepare:sidecars
 
       - name: Run release checks
@@ -215,13 +232,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'ESLint failed' }
 
           npm run typecheck
-          if ($LASTEXITCODE -ne 0) { throw 'TypeScript check failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'TypeScript failed' }
 
           npm test
           if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
 
           cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-          if ($LASTEXITCODE -ne 0) { throw 'Rust formatting check failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Rust formatting failed' }
 
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw 'Rust Clippy failed' }
@@ -232,27 +249,51 @@ jobs:
       - name: Build Windows installer
         run: npm run tauri build -- --bundles nsis
 
-      - name: Upload Windows packages
-        uses: actions/upload-artifact@v4
+      - name: Collect and verify Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $installer = Get-ChildItem `
+            -Path "src-tauri/target/release/bundle/nsis" `
+            -Filter "*.exe" `
+            -File |
+            Select-Object -First 1
+
+          if (-not $installer) {
+            throw 'Windows NSIS installer was not generated'
+          }
+
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+
+          Copy-Item $installer.FullName "release-assets/"
+
+          Get-ChildItem release-assets | Format-Table Name, Length
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v7
         with:
           name: veyra-windows-x86_64
+          path: release-assets/*
           if-no-files-found: error
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
           retention-days: 30
 
+  # ============================================================
+  # PUBLISH: COLLECT ALL THREE INSTALLERS
+  # ============================================================
   publish:
-    name: Publish GitHub Release
+    name: Collect and publish release
     needs: [linux, windows]
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download all platform packages
-        uses: actions/download-artifact@v4
+      - name: Download Linux and Windows packages
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
 
+      # Fail immediately if even one installer is missing.
       - name: Verify all release packages
         shell: bash
         run: |
@@ -280,7 +321,7 @@ jobs:
             exit 1
           }
 
-          echo "All three installers are present."
+          echo "All three installers verified."
 
       - name: Generate SHA-256 checksums
         shell: bash
@@ -298,18 +339,22 @@ jobs:
           echo "Generated checksums:"
           cat SHA256SUMS.txt
 
+      # This artifact is available even for manual workflow runs.
       - name: Upload combined release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: veyra-release-assets
           path: release-assets/*
           if-no-files-found: error
           retention-days: 30
 
+      # Manual runs create artifacts only.
+      # Tag runs also publish the GitHub Release.
       - name: Publish GitHub Release
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
+          name: Veyra ${{ github.ref_name }}
           generate_release_notes: true
           files: release-assets/*
           fail_on_unmatched_files: true
