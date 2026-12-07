@@ -64,11 +64,12 @@ jobs:
           # 'tools' SDK package is no longer published by Google.
           packages: platform-tools
 
-      - name: Install Android SDK platform and NDK
+      - name: Install Android 17 SDK platform and NDK
         run: |
-          # Tauri 2.12 targets Android 17 (API 37), while compiling against
-          # API 36 for compatibility with the released Android Gradle Plugin.
-          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;${NDK_VERSION}"
+          # Android 17 is published as android-37.0 (not android-37).
+          # Install it before Gradle starts so AGP won't try an on-demand install.
+          sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;${NDK_VERSION}"
+          test -f "${ANDROID_HOME}/platforms/android-37.0/source.properties"
           echo "NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
       - name: Install JavaScript dependencies
