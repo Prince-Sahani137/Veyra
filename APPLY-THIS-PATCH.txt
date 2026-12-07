@@ -1,8 +1,9 @@
-Veyra queue, audio-focus, Stats, and mobile UI patch
+VEYRA — LASTWAVE UI + BRAND PORT
 
-1) Extract this archive into the root of your Veyra repository, preserving paths.
-2) Commit and push on the existing android/stabilization branch.
-3) Run the Android debug APK GitHub Actions workflow.
-4) Install the new artifact and test queue saving (mixed local/provider), shuffle, Stats, back navigation, and Google Voice Search audio-focus recovery.
+1. Extract this archive into the root of the Veyra repository, preserving paths.
+2. Keep the existing android/stabilization branch and Android API 26 / ARM64 build configuration.
+3. Run `npm run build` locally with the project's supported Node version before committing.
+4. Review `git diff --check` and `git status`; then commit the reviewed changes.
+5. Push the branch and run the Android debug APK GitHub Actions workflow.
 
-The patch does not include the LastWave project code or assets and does not modify Spotify import implementation files.
+This is a source-derived React/TypeScript adaptation of LastWave Native's Kotlin/Jetpack Compose UI. It is not a drop-in copy of Kotlin files. See THIRD_PARTY_NOTICES.md, LICENSE-GPL-3.0-LASTWAVE, OFL-GOOGLE-SANS-FLEX.txt, and TRADEMARKS-GOOGLE-SANS-FLEX.txt.

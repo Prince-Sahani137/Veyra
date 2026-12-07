@@ -45,7 +45,7 @@ export function PlaylistCard({
   const cover = artworkUrl ?? importedCover;
   return (
     <article className={cn("group relative min-w-0", className)}>
-      <div className="art-frame relative aspect-square overflow-hidden rounded-[16px] bg-raised">
+      <div className="art-frame relative aspect-square overflow-hidden rounded-[4px] bg-raised">
         {cover ? (
           <Artwork
             src={cover}

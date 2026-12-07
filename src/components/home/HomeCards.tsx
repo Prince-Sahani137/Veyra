@@ -1,3 +1,4 @@
+/* Adapted from LastWave Native UI patterns; GPL-3.0. See THIRD_PARTY_NOTICES.md. */
 import { Play } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -79,16 +80,16 @@ export function TrackCard({
   const { current, playing } = useNowPlaying();
   const active = isCurrentTrack(current, track);
   return (
-    <article className={cn("w-[140px] shrink-0 snap-start", className)}>
+    <article className={cn("w-[min(42vw,200px)] min-w-[132px] shrink-0 snap-start md:w-[170px]", className)}>
       <PlayableArt
         src={track.artworkUrl}
         label={`Play ${track.title}`}
         active={active}
         playing={playing}
         onPlay={() => void playRefs(refs, index)}
-        className="w-full rounded-[12px]"
+        className="w-full rounded-[4px]"
       />
-      <p className={cn("mt-2.5 truncate text-[13px] font-semibold", active ? "text-accent" : "text-ink")}>
+      <p className={cn("mt-2 truncate text-[14px] font-medium leading-5", active ? "text-accent" : "text-ink")}>
         {track.title}
       </p>
       <p className="mt-0.5 truncate text-[12px] text-ink-2">{track.artist}</p>
@@ -102,7 +103,7 @@ export function TrackRow({
   track,
   refs,
   index,
-  artClassName = "h-10 w-10 rounded-[8px]",
+  artClassName = "h-10 w-10 rounded-[4px]",
   className,
 }: {
   track: RecommendedTrack;
@@ -138,10 +139,10 @@ export function TrackRow({
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span className={cn("block truncate text-[13px] font-semibold", active ? "text-accent" : "text-ink")}>
+        <span className={cn("block truncate text-[14px] font-medium", active ? "text-accent" : "text-ink")}>
           {track.title}
         </span>
-        <span className="mt-0.5 block truncate text-[12px] text-ink-3">{track.artist}</span>
+        <span className="mt-0.5 block truncate text-[12px] text-ink-2">{track.artist}</span>
       </span>
     </button>
   );
@@ -156,14 +157,14 @@ export function AlbumTile({ album }: { album: AlbumSummary }) {
     if (ids.length > 0) await playContext(ids, 0);
   };
   return (
-    <article className="w-[152px] shrink-0 snap-start">
+    <article className="w-[min(42vw,200px)] min-w-[132px] shrink-0 snap-start md:w-[170px]">
       <PlayableArt
         src={album.artworkUrl}
         label={`Play ${album.title}`}
         onPlay={() => void play()}
-        className="w-full rounded-[12px]"
+        className="w-full rounded-[4px]"
       />
-      <p className="mt-2.5 truncate text-[13px] font-semibold text-ink">
+      <p className="mt-2 truncate text-[14px] font-medium leading-5 text-ink">
         <Link to={`/album/${encodeURIComponent(album.id)}`} className="hover:underline">
           {album.title}
         </Link>
@@ -190,8 +191,8 @@ export function ArtistTile({
         <div className="pointer-events-none absolute inset-0 rounded-full ring-1 ring-inset ring-line" />
         <div className="pointer-events-none absolute inset-0 rounded-full opacity-0 ring-2 ring-inset ring-accent/60 transition-opacity duration-300 group-hover:opacity-100" />
       </div>
-      <p className="mt-3 truncate text-[13px] font-semibold text-ink">{name}</p>
-      <p className="mt-0.5 text-[12px] text-ink-3">Artist</p>
+      <p className="mt-3 truncate text-[14px] font-medium text-ink">{name}</p>
+      <p className="mt-0.5 text-[12px] text-ink-2">Artist</p>
     </Link>
   );
 }
@@ -221,7 +222,7 @@ export function MixTile({ mix, index }: { mix: MixItem; index: number }) {
       onClick={() => void playRefs(mix.refs, 0)}
       aria-label={`Play ${mix.title}`}
       className={cn(
-        "group relative aspect-square w-[220px] shrink-0 snap-start overflow-hidden rounded-[14px] bg-raised text-left outline-none",
+        "group relative aspect-square w-[min(64vw,260px)] shrink-0 snap-start overflow-hidden rounded-[4px] bg-raised text-left outline-none",
         "focus-visible:ring-2 focus-visible:ring-accent/70",
         active && "ring-1 ring-accent/70",
       )}
@@ -234,7 +235,7 @@ export function MixTile({ mix, index }: { mix: MixItem; index: number }) {
         <span className="block text-[10.5px] font-semibold uppercase tracking-[0.12em] text-white/70">
           Mix {String(index + 1).padStart(2, "0")}
         </span>
-        <span className="mt-1 block truncate text-[20px] font-semibold tracking-[-0.02em] text-white">
+        <span className="mt-1 block truncate text-[20px] font-extrabold tracking-[-0.025em] text-white">
           {mix.title}
         </span>
       </span>

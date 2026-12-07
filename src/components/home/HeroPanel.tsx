@@ -23,10 +23,10 @@ export function HeroPanel({ label, tracks, onRadio, moreLabel = "More for you" }
   const more = tracks.slice(1, 4);
 
   return (
-    <section className="overflow-hidden rounded-[22px] border border-line bg-surface">
+    <section className="overflow-hidden rounded-[20px] border border-line bg-surface">
       <div className="grid gap-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-0">
         <div className="flex min-w-0 items-center gap-5 sm:gap-6">
-          <span className="art-frame block h-[120px] w-[120px] shrink-0 overflow-hidden rounded-[14px] bg-raised sm:h-[176px] sm:w-[176px]">
+          <span className="art-frame block h-[min(42vw,200px)] w-[min(42vw,200px)] min-h-[132px] min-w-[132px] max-h-[200px] max-w-[200px] shrink-0 overflow-hidden rounded-[4px] bg-raised sm:h-[176px] sm:w-[176px]">
             <Artwork src={lead.artworkUrl} alt="" className="h-full w-full" priority />
           </span>
           <div className="min-w-0">
@@ -70,7 +70,7 @@ export function HeroPanel({ label, tracks, onRadio, moreLabel = "More for you" }
                   track={track}
                   refs={refs}
                   index={offset + 1}
-                  artClassName="h-11 w-11 rounded-[8px]"
+                  artClassName="h-11 w-11 rounded-[4px]"
                 />
               ))}
             </div>

@@ -15,7 +15,7 @@ export function AlbumCard({ album, artistName = album.artist, className, priorit
     if (ids.length) await playContext(ids, 0);
   };
   return <article className={cn("group relative min-w-0", className)}>
-    <div className="art-frame relative aspect-square overflow-hidden rounded-[16px] bg-raised">
+    <div className="art-frame relative aspect-square overflow-hidden rounded-[4px] bg-raised">
       <Artwork src={album.artworkUrl} alt="" priority={priority} className="h-full w-full" />
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,transparent_45%,rgba(8,6,16,0.55)_100%)] opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
       <div className="absolute bottom-2.5 right-2.5 z-10 translate-y-1.5 opacity-0 transition-[opacity,transform] duration-200 group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100"><PlayButton label={`Play ${album.title}`} size="sm" onClick={() => void play()} /></div>

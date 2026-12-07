@@ -189,7 +189,7 @@ function ViewButton({
       onClick={() => onPick(active ? "player" : value)}
       className={cn(
         "flex h-11 items-center gap-2 rounded-full px-5 text-[13px] font-medium transition-colors active:scale-95",
-        active ? "bg-ink text-canvas" : "bg-hover text-ink-2",
+        active ? "bg-accent text-on-accent" : "bg-surface-container-high text-ink-2",
       )}
     >
       <Icon size={16} strokeWidth={1.8} aria-hidden />

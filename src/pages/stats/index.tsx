@@ -37,9 +37,9 @@ function toRow(song: SongStat): PlayedRow {
 
 function Figure({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-[14px] border border-line bg-surface px-4 py-3">
-      <p className="text-[11px] uppercase tracking-[0.08em] text-ink-3">{label}</p>
-      <p className="mt-1 text-[22px] font-semibold tracking-[-0.02em] text-ink">{value}</p>
+    <div className="rounded-[20px] bg-surface-container px-4 py-4">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-3">{label}</p>
+      <p className="mt-1.5 text-[24px] font-extrabold tracking-[-0.03em] text-ink">{value}</p>
     </div>
   );
 }
@@ -63,21 +63,27 @@ export function StatsPage() {
           <EmptyState icon={BarChart3} title="No counted plays yet" description="Listen to a song for about half its length and it will show up here." />
         ) : (
           <div className="space-y-10">
-            <div className="grid max-w-[720px] grid-cols-1 gap-3 sm:grid-cols-3">
-              <Figure label="Plays" value={String(totalPlays)} />
-              <Figure label="Time listened" value={hours(totalListenedMs)} />
+            <div className="grid max-w-[760px] grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+              <div className="rounded-[20px] bg-[var(--accent-container)] px-4 py-4 text-[var(--on-accent-container)]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] opacity-75">Plays</p>
+                <p className="mt-1.5 text-[24px] font-extrabold tracking-[-0.03em]">{totalPlays}</p>
+              </div>
+              <div className="rounded-[20px] bg-[var(--secondary-container)] px-4 py-4 text-[var(--on-secondary-container)]">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] opacity-75">Time listened</p>
+                <p className="mt-1.5 text-[24px] font-extrabold tracking-[-0.03em]">{hours(totalListenedMs)}</p>
+              </div>
               <Figure label="Different songs" value={String(uniqueSongs)} />
             </div>
             <section aria-label="Top songs">
-              <h2 className="mb-3 text-[15px] font-semibold text-ink">Songs you played most</h2>
+              <h2 className="mb-3 text-[20px] font-extrabold tracking-[-0.025em] text-ink">Songs you played most</h2>
               <PlayedRows rows={songs.map(toRow)} label="Most played songs" />
             </section>
             {artists.length > 0 && (
-              <section aria-label="Top artists" className="max-w-[720px]">
-                <h2 className="mb-3 text-[15px] font-semibold text-ink">Top artists</h2>
-                <ol className="divide-y divide-line/60 rounded-[14px] border border-line">
+              <section aria-label="Top artists" className="max-w-[760px]">
+                <h2 className="mb-3 text-[20px] font-extrabold tracking-[-0.025em] text-ink">Top artists</h2>
+                <ol className="space-y-[2px]">
                   {artists.map((artist, index) => (
-                    <li key={artist.artist} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
+                    <li key={artist.artist} className="flex min-h-[58px] items-center gap-3 rounded-[20px] bg-surface-container px-4 py-2.5 text-[13px]">
                       <span className="w-6 text-[11.5px] tabular-nums text-ink-3">{String(index + 1).padStart(2, "0")}</span>
                       <span className="min-w-0 flex-1 truncate font-medium text-ink">{artist.artist}</span>
                       <span className="text-[12px] text-ink-3">{artist.songs} {artist.songs === 1 ? "song" : "songs"}</span>

@@ -1,9 +1,9 @@
+/* Adapted from LastWave Native UI patterns; GPL-3.0. See THIRD_PARTY_NOTICES.md. */
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Music, Pause, Play, Search, Settings } from "lucide-react";
+import { ListMusic, Music, Search, Settings } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
-import { Artwork } from "@/components/artwork/Artwork";
 import { CatalogueState } from "@/components/common/CatalogueState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { HeroPanel } from "@/components/home/HeroPanel";
@@ -23,9 +23,10 @@ import { useUserName } from "@/hooks/useUserName";
 import { historyService } from "@/services/history";
 import { libraryService } from "@/services/library";
 import { libraryKeys } from "@/stores/libraryStore";
-import { usePlayerStore } from "@/stores/playerStore";
-import { useUiStore } from "@/stores/uiStore";
 import type { PlayHistoryEntry } from "@/types/library";
+import { useUiStore } from "@/stores/uiStore";
+import logoDark from "@/assets/brand/logo-dark.svg";
+import logoLight from "@/assets/brand/logo.svg";
 import {
   buildMixItems,
   localToRecommended,
@@ -49,10 +50,6 @@ export function HomePage() {
     queryKey: [...libraryKeys.artists(), "home"],
     queryFn: () => libraryService.artists({ sort: "recent", limit: 24 }),
   });
-  const libraryStats = useQuery({
-    queryKey: libraryKeys.stats(),
-    queryFn: () => libraryService.stats(),
-  });
   const history = useQuery({
     queryKey: libraryKeys.history(),
     queryFn: () => historyService.played(),
@@ -60,6 +57,7 @@ export function HomePage() {
     staleTime: 0,
   });
   const userName = useUserName();
+  const theme = useUiStore((state) => state.theme);
   const mobile = useMediaQuery("(max-width: 767px)");
 
   const tracks = catalogue.data;
@@ -116,9 +114,9 @@ export function HomePage() {
     .join(" · ");
 
   return (
-    <div className={mobile ? "space-y-7" : "space-y-10"}>
+    <div className={mobile ? "space-y-4" : "space-y-10"}>
       {mobile ? (
-        <MobileHomeHeader userName={userName} subtitle={subtitle} />
+        <MobileHomeHeader logo={theme === "dark" ? logoDark : logoLight} />
       ) : (
         <header className="pt-1">
           <h1 className="text-[26px] font-semibold leading-[1.1] tracking-[-0.03em] text-ink sm:text-[28px]">
@@ -155,26 +153,64 @@ export function HomePage() {
         )}
 
         {mobile ? (
-          <div className="space-y-8">
-            <MobileListeningStats
-              plays={played.length}
-              tracks={libraryStats.data?.tracks ?? tracks.length}
-              artists={libraryStats.data?.artists ?? artists.data?.length ?? 0}
-              albums={libraryStats.data?.albums ?? albums.data?.length ?? 0}
-            />
-            <MobileCurrentTrack />
+          <div className="space-y-4">
+            {hero && <HeroPanel label={hero.label} tracks={hero.tracks} onRadio={() => void startRadio()} />}
+
             {!nothing && (
-              <MobileTrackSection title="Recently played" tracks={recent} refs={recentRefs} empty="Play a few songs and your recent rotation will appear here." />
+              <HomeSection
+                eyebrow="History"
+                title="Continue Listening"
+                count={recent.length}
+                action={{ label: "See all", to: "/recent" }}
+              >
+                {recent.length > 0 ? (
+                  <Rail>
+                    {recent.map((track, index) => (
+                      <TrackCard key={track.id} track={track} refs={recentRefs} index={index} caption="Recently played" />
+                    ))}
+                  </Rail>
+                ) : (
+                  <p className="text-[12.5px] text-ink-3">Songs you play will show up here.</p>
+                )}
+              </HomeSection>
             )}
+
+            {mixes.length > 0 && (
+              <HomeSection
+                eyebrow={topArtist ? `Because you listened to ${topArtist}` : "Picked for you"}
+                title="Made For You"
+                count={mixes.length}
+                action={{ label: "Open Mix Lab", to: "/discover" }}
+              >
+                <Rail>
+                  {mixes.map((mix, index) => <MixTile key={mix.key} mix={mix} index={index} />)}
+                </Rail>
+              </HomeSection>
+            )}
+
+            {forYouAlbums.length > 0 && (
+              <HomeSection eyebrow="Rotation" title="Albums For You" count={forYouAlbums.length} action={{ label: "See all", to: "/albums" }}>
+                <Rail>{forYouAlbums.map((album) => <AlbumTile key={album.id} album={album} />)}</Rail>
+              </HomeSection>
+            )}
+
+            {forYouArtists.length > 0 && (
+              <HomeSection eyebrow="Artists" title="Artists For You" count={forYouArtists.length} action={{ label: "See all", to: "/artists" }}>
+                <Rail className="gap-3">{forYouArtists.map((artist) => <LibraryArtistTile key={artist.id} artist={artist} />)}</Rail>
+              </HomeSection>
+            )}
+
             {fresh.length > 0 && (
-              <MobileTrackSection title="Picked for you" tracks={fresh} refs={freshRefs} />
+              <HomeSection eyebrow="Discovery" title="Fresh Finds" count={fresh.length} action={{ label: "See all", to: "/discover" }}>
+                <div className="max-w-[520px] space-y-0.5">
+                  {fresh.map((track, index) => <TrackRow key={track.id} track={track} refs={freshRefs} index={index} />)}
+                </div>
+              </HomeSection>
             )}
-            <Link
-              to="/import"
-              className="flex min-h-12 items-center justify-between rounded-2xl bg-surface px-4 text-[13px] font-medium text-ink transition-colors active:bg-hover"
-            >
+
+            <Link to="/import" className="flex min-h-12 items-center justify-between rounded-[16px] border border-line bg-surface-container px-4 text-[13px] font-semibold text-ink transition-colors active:bg-hover">
               <span>Import music from Spotify</span>
-              <ArrowUpRight size={17} strokeWidth={1.7} aria-hidden />
+              <span aria-hidden className="text-accent">↗</span>
             </Link>
           </div>
         ) : (
@@ -273,120 +309,25 @@ export function HomePage() {
 }
 
 
-function MobileHomeHeader({ userName, subtitle }: { userName: string | null; subtitle: string }) {
+function MobileHomeHeader({ logo }: { logo: string }) {
   return (
-    <header className="flex items-center justify-between gap-3 pt-1">
-      <div className="min-w-0">
-        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-ink-3">Your listening space</p>
-        <h1 className="mt-1 truncate text-[28px] font-semibold leading-[1.05] tracking-[-0.04em] text-ink">
-          {userName ? `${homeGreeting()}, ${userName}` : homeGreeting()}
-        </h1>
-        <p className="mt-1.5 truncate text-[11.5px] text-ink-3">{subtitle}</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <Link
-          to="/search"
-          aria-label="Search music"
-          className="grid h-11 w-11 place-items-center rounded-full bg-surface text-ink transition-colors active:bg-hover"
-        >
-          <Search size={19} strokeWidth={1.8} aria-hidden />
+    <header className="lastwave-expressive-header -mx-5 -mt-[calc(1rem+env(safe-area-inset-top,0px))] mb-0 px-5 pb-4 pt-[calc(env(safe-area-inset-top,0px)+14px)]">
+      <div className="flex h-12 items-center justify-between gap-3">
+        <Link to="/" aria-label="Veyra Home" className="flex min-w-0 items-center gap-3">
+          <img src={logo} alt="VEYRA" className="h-[32px] w-[124px] object-contain object-left" />
         </Link>
-        <Link
-          to="/settings"
-          aria-label="Settings"
-          className="grid h-11 w-11 place-items-center rounded-full bg-surface text-ink transition-colors active:bg-hover"
-        >
-          <Settings size={19} strokeWidth={1.8} aria-hidden />
-        </Link>
-      </div>
-    </header>
-  );
-}
-
-function MobileListeningStats({ plays, tracks, artists, albums }: { plays: number; tracks: number; artists: number; albums: number }) {
-  return (
-    <section className="rounded-[24px] bg-surface px-4 py-4">
-      <div className="mb-3 flex items-center justify-between">
-        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-ink-3">Your listening stats</p>
-        <Link to="/stats" className="inline-flex items-center gap-1 text-[11.5px] text-ink-2 active:text-ink">
-          Stats <ArrowUpRight size={13} aria-hidden />
-        </Link>
-      </div>
-      <div className="flex items-end gap-2">
-        <p className="text-[42px] font-semibold leading-none tracking-[-0.055em] tabular-nums text-ink">{plays.toLocaleString()}</p>
-        <p className="pb-1 text-[12px] text-ink-3">plays</p>
-      </div>
-      <div className="mt-4 grid grid-cols-3 border-t border-line/80 pt-3">
-        {[{ label: "Tracks", value: tracks }, { label: "Artists", value: artists }, { label: "Albums", value: albums }].map(({ label, value }, index) => (
-          <div key={label} className={index === 0 ? "min-w-0" : "min-w-0 border-l border-line pl-3"}>
-            <p className="text-[20px] font-semibold leading-none tabular-nums text-ink">{value.toLocaleString()}</p>
-            <p className="mt-1.5 text-[10.5px] text-ink-3">{label}</p>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function MobileCurrentTrack() {
-  const track = usePlayerStore((state) => state.snapshot.track);
-  const playing = usePlayerStore((state) => state.snapshot.status === "playing");
-  const pending = usePlayerStore((state) => state.pending);
-  const toggle = usePlayerStore((state) => state.toggle);
-  const setNowPlayingOpen = useUiStore((state) => state.setNowPlayingOpen);
-  if (!track) return null;
-
-  return (
-    <section>
-      <p className="mb-3 text-[11px] font-medium uppercase tracking-[0.12em] text-ink-3">Now playing</p>
-      <div className="flex items-center gap-3">
-        <button type="button" onClick={() => setNowPlayingOpen(true)} className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-80">
-          <Artwork src={track.artworkUrl} alt={`${track.title} artwork`} className="h-[68px] w-[68px] shrink-0 rounded-[15px]" priority />
-          <span className="min-w-0">
-            <span className="block truncate text-[15px] font-semibold text-ink">{track.title}</span>
-            <span className="mt-1 block truncate text-[12.5px] text-ink-2">{track.artist}</span>
-          </span>
-        </button>
-        <button
-          type="button"
-          aria-label={playing ? "Pause" : "Play"}
-          disabled={pending}
-          onClick={() => void toggle()}
-          className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-accent text-on-accent active:scale-95 disabled:opacity-40"
-        >
-          {playing ? <Pause size={20} fill="currentColor" aria-hidden /> : <Play size={20} fill="currentColor" aria-hidden />}
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function MobileTrackSection({
-  title,
-  tracks,
-  refs,
-  empty,
-}: {
-  title: string;
-  tracks: ReturnType<typeof playedRecommended>;
-  refs: ReturnType<typeof refsOf>;
-  empty?: string;
-}) {
-  return (
-    <section>
-      <div className="mb-2.5 flex items-center justify-between gap-3">
-        <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-ink">{title}</h2>
-        <span className="text-[11px] tabular-nums text-ink-3">{tracks.length}</span>
-      </div>
-      {tracks.length > 0 ? (
-        <div className="divide-y divide-line/70">
-          {tracks.slice(0, 6).map((track, index) => (
-            <TrackRow key={track.id} track={track} refs={refs} index={index} artClassName="h-12 w-12 rounded-[10px]" className="rounded-none px-0 py-2.5" />
-          ))}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Link to="/search" aria-label="Search music" className="lastwave-header-action"><Search size={19} strokeWidth={1.9} aria-hidden /></Link>
+          <Link to="/queue" aria-label="Queue" className="lastwave-header-action"><ListMusic size={19} strokeWidth={1.9} aria-hidden /></Link>
+          <Link to="/settings" aria-label="Settings" className="lastwave-header-action"><Settings size={19} strokeWidth={1.9} aria-hidden /></Link>
         </div>
-      ) : (
-        <p className="text-[12.5px] leading-relaxed text-ink-3">{empty ?? "Nothing here yet."}</p>
-      )}
-    </section>
+      </div>
+      <nav aria-label="Home filters" className="no-scrollbar -mx-1 mt-4 flex gap-2 overflow-x-auto px-1 pb-0.5">
+        <span className="lastwave-filter lastwave-filter-active">All</span>
+        <Link to="/discover" className="lastwave-filter">Discover</Link>
+        <Link to="/liked" className="lastwave-filter">Liked songs</Link>
+        <Link to="/library" className="lastwave-filter">Library</Link>
+      </nav>
+    </header>
   );
 }

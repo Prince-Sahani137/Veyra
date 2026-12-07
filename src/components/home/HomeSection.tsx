@@ -1,3 +1,4 @@
+/* Adapted from LastWave Native UI patterns; GPL-3.0. See THIRD_PARTY_NOTICES.md. */
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -17,15 +18,15 @@ interface HomeSectionProps {
 export function HomeSection({ eyebrow, title, count, action, className, children }: HomeSectionProps) {
   return (
     <section className={className}>
-      <div className="mb-4 flex items-end justify-between gap-4">
+      <div className="mb-3 flex items-end justify-between gap-4">
         <div className="min-w-0">
           {eyebrow && (
-            <p className="truncate text-[10.5px] font-medium uppercase tracking-[0.12em] text-ink-3">
+            <p className="truncate text-[10px] font-bold uppercase tracking-[0.11em] text-accent">
               {eyebrow}
             </p>
           )}
-          <div className="mt-1 flex items-baseline gap-2">
-            <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <h2 className="text-[20px] font-extrabold tracking-[-0.025em] text-ink">{title}</h2>
             {count !== undefined && (
               <span className="text-[12px] tabular-nums text-ink-3" aria-hidden>
                 {count}
@@ -58,7 +59,7 @@ export function Rail({ children, className }: { children: ReactNode; className?:
   return (
     <div
       className={cn(
-        "no-scrollbar -mx-1 flex snap-x snap-mandatory gap-4 overflow-x-auto px-1 pb-1",
+        "no-scrollbar -mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-1",
         className,
       )}
     >

@@ -2,29 +2,29 @@
 @layer components {
   .t-display {
     font-family: var(--font-sans);
-    font-weight: 600;
-    font-size: clamp(1.6rem, 2.2vw, 2rem);
-    line-height: 1.1;
-    letter-spacing: -0.03em;
+    font-weight: 800;
+    font-size: clamp(1.75rem, 2.2vw, 2rem);
+    line-height: 1.08;
+    letter-spacing: -0.04em;
   }
 
   /* Detail-page hero title (album, artist, playlist, now playing). */
   .t-hero {
     font-family: var(--font-sans);
-    font-weight: 600;
-    font-size: clamp(1.75rem, 3vw, 2.5rem);
-    line-height: 1.08;
-    letter-spacing: -0.03em;
+    font-weight: 800;
+    font-size: clamp(1.9rem, 3vw, 2.65rem);
+    line-height: 1.06;
+    letter-spacing: -0.04em;
   }
 
   /* Section headers: 12px uppercase with +0.08em tracking (design.md). */
   .t-section {
-    font-size: 0.75rem;
-    font-weight: 600;
+    font-size: 0.625rem;
+    font-weight: 700;
     line-height: 1.2;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.11em;
     text-transform: uppercase;
-    color: var(--ink-3);
+    color: var(--accent);
   }
 
   .t-body {

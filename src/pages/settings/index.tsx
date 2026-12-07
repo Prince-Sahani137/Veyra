@@ -33,16 +33,16 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="grid gap-x-10 gap-y-3 border-t border-line/60 py-7 md:grid-cols-[220px_minmax(0,1fr)]">
-      <div>
-        <h2 className="text-[13px] font-medium text-ink">{title}</h2>
+    <section className="grid gap-2.5 py-3 md:grid-cols-[190px_minmax(0,1fr)] md:gap-5 md:py-3">
+      <div className="px-1 pt-1 md:pt-3">
+        <h2 className="text-[13px] font-bold text-accent">{title}</h2>
         {description && (
-          <p className="mt-1 max-w-[220px] text-[11.5px] leading-relaxed text-ink-3">
+          <p className="mt-1 max-w-[240px] text-[11.5px] leading-relaxed text-ink-3">
             {description}
           </p>
         )}
       </div>
-      <div className="min-w-0">{children}</div>
+      <div className="min-w-0 rounded-[22px] bg-surface-container p-3.5 sm:p-4">{children}</div>
     </section>
   );
 }

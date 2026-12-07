@@ -23,7 +23,7 @@ export function MixCard({ mix, className, priority }: MixCardProps) {
 
   return (
     <article className={cn("group relative w-[176px] shrink-0 snap-start sm:w-[196px]", className)}>
-      <div className="art-frame relative aspect-square overflow-hidden rounded-[16px] bg-raised">
+      <div className="art-frame relative aspect-square overflow-hidden rounded-[4px] bg-raised">
         <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-px">
           {tiles.map((url, index) =>
             url ? (

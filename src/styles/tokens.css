@@ -1,127 +1,119 @@
 /*
- * Veyra — studio monochrome.
- *
- * Two themes, one accent rule: playback is the only place colour appears.
- * Dark is true black; light is true white. Everything else is a neutral
- * surface separated by hairlines, never by glow or gradient.
+ * Veyra UI port — adapted from LastWave Native's Material 3 signature scheme.
+ * LastWave Native is GPL-3.0; see LICENSE-GPL-3.0-LASTWAVE and THIRD_PARTY_NOTICES.md.
+ * Original Veyra functionality and brand assets remain Veyra.
  */
 :root {
   color-scheme: dark;
-
-  /* canvas — true black, layered by elevation */
-  --canvas: #000000;
-  --canvas-deep: #050506;
-  --surface: #0b0b0d;
+  --canvas: #0C0C0E;
+  --canvas-deep: #070709;
+  --surface: #0C0C0E;
   --raised: #161619;
-  --panel: #0b0b0d;
-  --panel-2: #111114;
-
-  --hover: rgba(255, 255, 255, 0.06);
-  --nav-active: rgba(255, 255, 255, 0.1);
-
-  /* ink */
-  --ink: #f5f5f5;
-  --ink-2: #a1a1aa;
-  --ink-3: #71717a;
-
-  /* lines */
-  --line: rgba(255, 255, 255, 0.1);
-  --line-strong: rgba(255, 255, 255, 0.18);
-  --glass-1: rgba(255, 255, 255, 0.03);
-  --glass-2: rgba(255, 255, 255, 0.05);
-  --glass-3: rgba(255, 255, 255, 0.07);
-  --glass-highlight: rgba(255, 255, 255, 0.1);
-  --glass-border: rgba(255, 255, 255, 0.1);
-
-  /* blurred artwork behind the Home hero */
-  --hero-wash: 0.3;
-
-  /* accent — white marks playback on black */
-  --accent: #ffffff;
-  --accent-hover: #e4e4e7;
-  --accent-soft: rgba(255, 255, 255, 0.14);
-  --on-accent: #000000;
-
-  /* secondary neutrals (kept for existing references) */
-  --lavender: #a1a1aa;
-  --violet: #8b8b93;
-  --teal: #9ca3af;
-  --iris-1: #ffffff;
-  --iris-2: #d4d4d8;
-  --iris-3: #a1a1aa;
-
-  /* status */
-  --success: #4ade80;
-  --warning: #fbbf24;
-  --danger: #f87171;
-
-  /* geometry */
-  --radius-xs: 6px;
+  --panel: #111113;
+  --panel-2: #1C1C20;
+  --surface-container: #161619;
+  --surface-container-high: #1C1C20;
+  --surface-container-highest: #232328;
+  --surface-container-low: #111113;
+  --surface-container-lowest: #070709;
+  --surface-variant: #1E1E23;
+  --hover: rgba(228, 248, 248, 0.07);
+  --nav-active: rgba(201, 251, 0, 0.14);
+  --ink: #E4F8F8;
+  --ink-2: #A1CACE;
+  --ink-3: #78999D;
+  --line: rgba(35, 101, 110, 0.32);
+  --line-strong: #23656E;
+  --glass-1: rgba(22, 22, 25, 0.72);
+  --glass-2: rgba(28, 28, 32, 0.82);
+  --glass-3: rgba(35, 35, 40, 0.9);
+  --glass-highlight: rgba(228, 248, 248, 0.08);
+  --glass-border: rgba(35, 101, 110, 0.42);
+  --hero-wash: 0.22;
+  --accent: #C9FB00;
+  --accent-hover: #D6FF38;
+  --accent-soft: rgba(201, 251, 0, 0.18);
+  --on-accent: #012226;
+  --accent-container: #063E45;
+  --on-accent-container: #D6FF38;
+  --secondary: #38E5B7;
+  --secondary-container: #06474F;
+  --on-secondary-container: #67F8D8;
+  --tertiary: #A6FF38;
+  --lavender: #A1CACE;
+  --violet: #78999D;
+  --teal: #38E5B7;
+  --iris-1: #C9FB00;
+  --iris-2: #38E5B7;
+  --iris-3: #A6FF38;
+  --success: #67DDAA;
+  --warning: #FFD166;
+  --danger: #FFB4AB;
+  --radius-xs: 4px;
   --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
-  --radius-2xl: 24px;
-  --radius-card: 16px;
-
-  /* elevation — hairline first, shadow second */
-  --elev-1: 0 10px 28px -18px rgba(0, 0, 0, 0.75);
-  --elev-2: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 18px 48px -28px rgba(0, 0, 0, 0.8);
-  --elev-3: 0 28px 70px -30px rgba(0, 0, 0, 0.85);
-  --elev-menu: 0 18px 44px -18px rgba(0, 0, 0, 0.8);
-
-  /* motion */
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-2xl: 28px;
+  --radius-card: 4px;
+  --elev-1: 0 4px 16px rgba(0, 0, 0, 0.18);
+  --elev-2: 0 8px 24px rgba(0, 0, 0, 0.24);
+  --elev-3: 0 16px 40px rgba(0, 0, 0, 0.34);
+  --elev-menu: 0 18px 44px rgba(0, 0, 0, 0.42);
   --dur-fast: 120ms;
   --dur-base: 180ms;
   --dur-slow: 280ms;
-  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-
-  --canvas: #ffffff;
-  --canvas-deep: #f4f4f5;
-  --surface: #fafafa;
-  --raised: #f0f0f1;
-  --panel: #ffffff;
-  --panel-2: #f4f4f5;
-
-  --hover: rgba(0, 0, 0, 0.05);
-  --nav-active: rgba(0, 0, 0, 0.08);
-
-  --ink: #09090b;
-  --ink-2: #52525b;
-  --ink-3: #71717a;
-
-  --line: rgba(0, 0, 0, 0.1);
-  --line-strong: rgba(0, 0, 0, 0.18);
-  --glass-1: rgba(255, 255, 255, 0.55);
-  --glass-2: rgba(255, 255, 255, 0.68);
-  --glass-3: rgba(255, 255, 255, 0.78);
-  --glass-highlight: rgba(255, 255, 255, 0.95);
-  --glass-border: rgba(0, 0, 0, 0.1);
-
-  --hero-wash: 0.1;
-
-  --accent: #000000;
-  --accent-hover: #27272a;
-  --accent-soft: rgba(0, 0, 0, 0.1);
-  --on-accent: #ffffff;
-
-  --lavender: #52525b;
-  --violet: #3f3f46;
-  --teal: #52525b;
-  --iris-1: #000000;
-  --iris-2: #3f3f46;
-  --iris-3: #52525b;
-
-  --success: #16a34a;
-  --warning: #d97706;
-  --danger: #dc2626;
-
-  --elev-1: 0 10px 28px -18px rgba(0, 0, 0, 0.22);
-  --elev-2: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 18px 48px -28px rgba(0, 0, 0, 0.2);
-  --elev-3: 0 28px 70px -30px rgba(0, 0, 0, 0.24);
-  --elev-menu: 0 18px 44px -18px rgba(0, 0, 0, 0.2);
+  --canvas: #F2FBF7;
+  --canvas-deep: #EAF6F2;
+  --surface: #F2FBF7;
+  --raised: #E0F1EC;
+  --panel: #F2FBF7;
+  --panel-2: #D6EAE5;
+  --surface-container: #E0F1EC;
+  --surface-container-high: #D6EAE5;
+  --surface-container-highest: #CCE4DE;
+  --surface-container-low: #EAF6F2;
+  --surface-container-lowest: #FFFFFF;
+  --surface-variant: #D6ECE8;
+  --hover: rgba(1, 34, 38, 0.06);
+  --nav-active: rgba(72, 99, 0, 0.12);
+  --ink: #012226;
+  --ink-2: #1E464B;
+  --ink-3: #5A777A;
+  --line: rgba(90, 142, 137, 0.24);
+  --line-strong: #5A8E89;
+  --glass-1: rgba(242, 251, 247, 0.78);
+  --glass-2: rgba(224, 241, 236, 0.86);
+  --glass-3: rgba(214, 234, 229, 0.94);
+  --glass-highlight: rgba(255, 255, 255, 0.76);
+  --glass-border: rgba(90, 142, 137, 0.24);
+  --hero-wash: 0.08;
+  --accent: #486300;
+  --accent-hover: #3B5200;
+  --accent-soft: rgba(72, 99, 0, 0.12);
+  --on-accent: #FFFFFF;
+  --accent-container: #E0FE5B;
+  --on-accent-container: #012226;
+  --secondary: #014D56;
+  --secondary-container: #9FF2E2;
+  --on-secondary-container: #012226;
+  --tertiary: #2C6855;
+  --lavender: #1E464B;
+  --violet: #5A777A;
+  --teal: #014D56;
+  --iris-1: #486300;
+  --iris-2: #014D56;
+  --iris-3: #2C6855;
+  --success: #147D58;
+  --warning: #946200;
+  --danger: #BA1A1A;
+  --elev-1: 0 4px 16px rgba(1, 34, 38, 0.06);
+  --elev-2: 0 8px 24px rgba(1, 34, 38, 0.10);
+  --elev-3: 0 16px 40px rgba(1, 34, 38, 0.14);
+  --elev-menu: 0 18px 44px rgba(1, 34, 38, 0.16);
 }

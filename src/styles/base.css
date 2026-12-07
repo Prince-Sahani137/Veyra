@@ -1,4 +1,14 @@
 /* Fonts — vendored, OFL licensed (see src/assets/fonts). No network fetch. */
+/* LastWave's bundled variable typeface. The original font is redistributed under OFL-1.1. */
+@font-face {
+  font-family: "Google Sans Flex";
+  src: url("../assets/fonts/GoogleSansFlex.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 1 1000;
+  font-stretch: 25% 151%;
+  font-display: swap;
+}
+
 @font-face {
   font-family: "Inter";
   src: url("../assets/fonts/InterVariable.woff2") format("woff2-variations");
@@ -17,8 +27,9 @@ body {
   margin: 0;
   background-color: var(--canvas);
   color: var(--ink);
-  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-feature-settings: "cv11", "ss01";
+  font-family: "Google Sans Flex", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-optical-sizing: auto;
+  font-variation-settings: "wdth" 100, "ROND" 55, "GRAD" 0, "slnt" 0;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow: hidden;
@@ -291,4 +302,67 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* LastWave Native UI port tokens: expressive header, pill filters and cards. */
+.lastwave-expressive-header {
+  position: relative;
+  border-bottom: 1px solid var(--line);
+  border-bottom-left-radius: 24px;
+  border-bottom-right-radius: 24px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+}
+.lastwave-header-action {
+  display: inline-grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-container-high);
+  color: var(--ink);
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.lastwave-header-action:active { transform: scale(.96); background: var(--hover); }
+.lastwave-filter {
+  display: inline-flex;
+  min-height: 36px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 0 16px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.lastwave-filter-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.lastwave-page-header {
+  border-bottom: 1px solid var(--line);
+}
+@media (max-width: 767px) {
+  .lastwave-page-header {
+    position: relative;
+    margin-left: -1.25rem;
+    margin-right: -1.25rem;
+    margin-top: calc(-1rem - env(safe-area-inset-top, 0px));
+    padding: calc(env(safe-area-inset-top, 0px) + 14px) 1.25rem 1rem;
+    border-bottom-left-radius: 24px;
+    border-bottom-right-radius: 24px;
+    background: var(--surface);
+  }
+  .lastwave-page-settings { width: 40px; height: 40px; }
+}
+
+/* LastWave's round display cut: large headings are heavier and rounder than body copy. */
+h1, h2, h3 {
+  font-variation-settings: "wdth" 100, "ROND" 100, "GRAD" 0, "slnt" 0;
+  font-optical-sizing: auto;
 }
