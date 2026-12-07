@@ -17,6 +17,10 @@ function hours(ms: number): string {
   return `${whole} h ${minutes % 60} min`;
 }
 
+function finiteNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 function toRow(song: SongStat): PlayedRow {
   const ref = song.trackId ? { kind: "local" as const, trackId: song.trackId } : parsePlayRef(song.playRef);
   const playerId = song.trackId ?? (ref?.kind === "provider" ? `${ref.track.provider}:${ref.track.id}` : song.key);
@@ -48,9 +52,9 @@ export function StatsPage() {
   // DTO added both arrays. One missing collection must not crash the route.
   const songs = Array.isArray(data?.songs) ? data.songs : [];
   const artists = Array.isArray(data?.artists) ? data.artists : [];
-  const totalPlays = Number.isFinite(data?.totalPlays) ? data.totalPlays : 0;
-  const totalListenedMs = Number.isFinite(data?.totalListenedMs) ? data.totalListenedMs : 0;
-  const uniqueSongs = Number.isFinite(data?.uniqueSongs) ? data.uniqueSongs : 0;
+  const totalPlays = finiteNumber(data?.totalPlays);
+  const totalListenedMs = finiteNumber(data?.totalListenedMs);
+  const uniqueSongs = finiteNumber(data?.uniqueSongs);
   return (
     <div>
       <PageHeader eyebrow="Listening" title="Stats" description="A song counts once you have heard half of it, up to four minutes. Skipping or jumping to the end does not count, and each listen counts once." />
