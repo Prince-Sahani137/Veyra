@@ -77,3 +77,10 @@ keyring = { version = "3.6", default-features = false, features = ["windows-nati
 # Opens the Spotify sign-in page in the default browser.
 open = "5"
 souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+
+# Android: structured logs go to logcat because the platform has no usable stderr.
+[target.'cfg(target_os = "android")'.dependencies]
+tracing-android = "0.2"
+# JNI seam between the Rust engine and the Kotlin playback service.
+jni = "0.21"
+tauri-plugin-veyra-android = { path = "plugins/veyra-android" }

@@ -1,0 +1,2 @@
+-keep class io.github.princesahani.veyra.playback.VeyraBridge { *; }
+-keep class io.github.princesahani.veyra.playback.VeyraPlugin { *; }

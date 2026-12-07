@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name={{name}}
+Comment=Premium desktop music player
+Exec={{exec}}{{exec_arg}}
+Icon={{icon}}
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupNotify=true
+Keywords=Music;Audio;Player;

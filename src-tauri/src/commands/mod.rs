@@ -56,8 +56,7 @@ pub fn open_external(url: String) -> Result<(), AppError> {
             "Only http and https links can be opened",
         ));
     }
-    open::that(url)
-        .map_err(|error| AppError::unsupported(format!("Could not open the browser: {error}")))
+    crate::util::browser::open_url(url)
 }
 
 /// Filesystem locations used by the application.

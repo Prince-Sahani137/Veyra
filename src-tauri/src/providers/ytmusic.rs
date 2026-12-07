@@ -518,6 +518,7 @@ impl YtMusicProvider {
     /// above and `~/.local/bin`. The fallbacks matter because a desktop
     /// launcher often starts the app with a shorter `PATH` than a shell. The
     /// first hit is cached for the session.
+    #[cfg(not(target_os = "android"))]
     pub fn detect() -> Option<Self> {
         if let Some(binary) = DETECTED_BINARY.get() {
             return Some(Self {
@@ -529,7 +530,16 @@ impl YtMusicProvider {
         Some(provider)
     }
 
-    #[cfg(all(test, unix))]
+    /// Android cannot run yt-dlp; streams come from `android_stream` instead, so
+    /// the provider is always available there and the binary path is never used.
+    #[cfg(target_os = "android")]
+    pub fn detect() -> Option<Self> {
+        Some(Self {
+            binary: PathBuf::new(),
+        })
+    }
+
+    #[cfg(test)]
     fn with_binary(binary: impl Into<PathBuf>) -> Self {
         Self {
             binary: binary.into(),
@@ -834,6 +844,26 @@ impl YtMusicProvider {
     }
 
     fn resolve_stream_url(&self, video_id: &str) -> Result<String, AppError> {
+        // Android: the embedded yt-dlp first (same behaviour as desktop), then the
+        // native InnerTube resolver when yt-dlp is missing or every client fails.
+        #[cfg(target_os = "android")]
+        return self
+            .resolve_stream_url_ytdlp(video_id)
+            .or_else(|ytdlp_error| {
+                tracing::debug!(%ytdlp_error, "yt-dlp failed; trying the native resolver");
+                super::android_stream::resolve(video_id).map_err(|native_error| {
+                    if matches!(ytdlp_error, AppError::Unsupported(_)) {
+                        native_error
+                    } else {
+                        ytdlp_error
+                    }
+                })
+            });
+        #[cfg(not(target_os = "android"))]
+        self.resolve_stream_url_ytdlp(video_id)
+    }
+
+    fn resolve_stream_url_ytdlp(&self, video_id: &str) -> Result<String, AppError> {
         let watch = format!("https://www.youtube.com/watch?v={video_id}");
         // `--print` instead of `-g`: the headers yt-dlp reports next to the URL
         // (the client's User-Agent above all) decide whether the CDN answers 403.
@@ -1178,7 +1208,9 @@ fn find_download(directory: &Path, video_id: &str) -> Option<PathBuf> {
 const INSTALL_HINT: &str =
     "Veyra's bundled yt-dlp could not be run. Reinstall Veyra, or install it with \
      `winget install yt-dlp.yt-dlp` and set VEYRA_YTDLP to its full path";
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+const INSTALL_HINT: &str = "yt-dlp is not bundled in this Android build";
+#[cfg(not(any(windows, target_os = "android")))]
 const INSTALL_HINT: &str =
     "Veyra's bundled yt-dlp could not be run. Reinstall Veyra, or install it with \
      `sudo apt install yt-dlp` or `pipx install yt-dlp` and set VEYRA_YTDLP to its full path";
@@ -1310,6 +1342,13 @@ fn spawn(binary: &Path, args: &[&str]) -> Result<std::process::Child, AppError> 
     }
 }
 
+/// Android cannot spawn a process for yt-dlp; the embedded interpreter runs it.
+#[cfg(target_os = "android")]
+fn run(_binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppError> {
+    crate::platform::android_media::ytdlp_run(args, timeout)
+}
+
+#[cfg(not(target_os = "android"))]
 fn run(binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppError> {
     let mut child = spawn(binary, args)?;
     let deadline = Instant::now() + timeout;

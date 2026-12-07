@@ -3,7 +3,10 @@
 //!
 //! Everything here funnels into one [`PlayerController`]. Transport commands are
 //! forwarded to the authoritative audio engine, so OS controls and the UI drive
-//! the same playback state.
+//! the same playback state. On Android the controller is shared too: the Kotlin
+//! MediaSession forwards presses over JNI (see `platform/android_media.rs`).
+
+pub mod session_payload;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod integration;

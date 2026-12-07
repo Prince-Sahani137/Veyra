@@ -3,8 +3,8 @@
 //! Secrets (OAuth tokens) live only in the operating system's credential store:
 //! the Secret Service on Linux and Credential Manager on Windows. There is no
 //! plaintext or database fallback; if the store is unavailable, callers get an
-//! `Unsupported` error and the provider stays disconnected. Android will use the
-//! Keystore through the Kotlin plugin; until then it reports `Unsupported`.
+//! `Unsupported` error and the provider stays disconnected. Android uses the
+//! Keystore through the Kotlin plugin (`KeystoreStore`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -120,11 +120,34 @@ impl CredentialStore for KeyringStore {
     }
 }
 
-/// Used on platforms with no secure store wired up yet (Android, macOS).
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+/// Android Keystore, reached over the JNI bridge (`SecretStore.kt`).
+#[cfg(target_os = "android")]
+pub struct KeystoreStore;
+
+#[cfg(target_os = "android")]
+impl CredentialStore for KeystoreStore {
+    fn backend(&self) -> &'static str {
+        "android-keystore"
+    }
+    fn get(&self, key: &str) -> Result<Option<String>, AppError> {
+        validate_key(key)?;
+        crate::platform::android_media::secret_get(key)
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), AppError> {
+        validate_key(key)?;
+        crate::platform::android_media::secret_set(key, value)
+    }
+    fn delete(&self, key: &str) -> Result<(), AppError> {
+        validate_key(key)?;
+        crate::platform::android_media::secret_delete(key)
+    }
+}
+
+/// Used on platforms with no secure store wired up yet (macOS).
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
 pub struct UnavailableStore;
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
 impl CredentialStore for UnavailableStore {
     fn backend(&self) -> &'static str {
         "unavailable"
@@ -140,7 +163,7 @@ impl CredentialStore for UnavailableStore {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
 fn unavailable() -> AppError {
     AppError::unsupported("Secure credential storage is not available on this platform yet.")
 }
@@ -150,7 +173,11 @@ pub fn default_store() -> Arc<dyn CredentialStore> {
     {
         Arc::new(KeyringStore)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    {
+        Arc::new(KeystoreStore)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
     {
         Arc::new(UnavailableStore)
     }

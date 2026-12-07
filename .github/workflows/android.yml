@@ -1,0 +1,91 @@
+name: Android debug APK
+
+# Builds an installable debug APK in the cloud so no local Android toolchain is
+# needed. Run it from the Actions tab ("Run workflow") or push to an android/* branch.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["android/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build debug APK (arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # NDK r28+ links 16 KB page-aligned libraries, which Google Play requires.
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Python (Chaquopy runs pip with it to bundle yt-dlp)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Rust with the Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Resolve Cargo.lock for Android-only dependencies
+        working-directory: src-tauri
+        run: cargo metadata --format-version 1 > /dev/null
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 17 SDK platform and NDK
+        run: |
+          # Tauri CLI 2.12.x generates an Android project with compileSdk/targetSdk 37.
+          # AGP selects its compatible Build Tools revision; the Android 17 platform
+          # and the Rust NDK target are installed explicitly.
+          sdkmanager --install "platforms;android-37" "build-tools;36.0.0" "ndk;${NDK_VERSION}"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Generate the Android project if it is not committed
+        run: |
+          if [ ! -d src-tauri/gen/android ]; then
+            npm run tauri android init -- --ci
+          fi
+
+      - name: Check the manifest and minSdk
+        run: node scripts/android-patch-project.mjs
+
+      - name: Build the debug APK
+        run: npm run tauri android build -- --debug --apk --target aarch64 --ci
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-debug-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

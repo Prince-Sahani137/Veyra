@@ -24,6 +24,19 @@ body {
   overflow: hidden;
 }
 
+/* Safe areas: phones draw the page under the status and gesture bars. Both
+   insets are 0 on desktop. Unlayered so they beat the Tailwind height utilities. */
+.safe-top {
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  height: calc(3.5rem + env(safe-area-inset-top, 0px));
+}
+.safe-bottom {
+  box-sizing: border-box;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  height: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+}
+
 ::selection {
   background: var(--accent-soft);
   color: var(--ink);
@@ -158,6 +171,18 @@ body {
   .volume-range:hover::-webkit-slider-thumb,
   .volume-range:focus-visible::-webkit-slider-thumb {
     opacity: 1;
+  }
+
+  /* No hover on touch screens: keep the thumb and a thicker track visible. */
+  @media (hover: none) {
+    .volume-range {
+      height: 5px;
+    }
+    .volume-range::-webkit-slider-thumb {
+      opacity: 1;
+      width: 16px;
+      height: 16px;
+    }
   }
 
   .volume-range::-moz-range-thumb {

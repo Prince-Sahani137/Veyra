@@ -5,7 +5,7 @@ import { useLocation } from "react-router-dom";
 
 import { GlobalSearch } from "@/components/layout/GlobalSearch";
 import { useUiStore } from "@/stores/uiStore";
-import { isTauri } from "@/utils/env";
+import { isAndroid, isTauri } from "@/utils/env";
 
 const PAGE_TITLES: Record<string, string> = {
   "": "Home",
@@ -35,7 +35,7 @@ function useMaximized(): boolean {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || isAndroid()) return;
 
     const win = getCurrentWindow();
     let disposed = false;
@@ -69,7 +69,7 @@ function useMaximized(): boolean {
 }
 
 function WindowControls({ maximized }: { maximized: boolean }) {
-  if (!isTauri()) return null;
+  if (!isTauri() || isAndroid()) return null;
 
   const withWindow = (action: (win: ReturnType<typeof getCurrentWindow>) => Promise<void>) => () => {
     void action(getCurrentWindow()).catch(() => undefined);
@@ -142,10 +142,13 @@ export function TitleBar() {
 
   return (
     <header
-      data-tauri-drag-region
-      className="relative flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
+      data-tauri-drag-region={isAndroid() ? undefined : true}
+      className="safe-top relative flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
     >
-      <div data-tauri-drag-region className="flex min-w-0 select-none items-center gap-2.5">
+      <div
+        data-tauri-drag-region={isAndroid() ? undefined : true}
+        className="flex min-w-0 select-none items-center gap-2.5"
+      >
         <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
           {title}
         </span>
@@ -158,7 +161,7 @@ export function TitleBar() {
       <div className="flex items-center gap-2">
         <GlobalSearch />
         <ThemeToggle />
-        {!isTauri() && (
+        {!isTauri() && !isAndroid() && (
           <span className="hidden text-[11px] text-ink-3 lg:inline">Preview</span>
         )}
         <WindowControls maximized={maximized} />

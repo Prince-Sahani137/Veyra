@@ -1,0 +1,306 @@
+//! Native YouTube stream resolver for Android, where there is no `yt-dlp`.
+//!
+//! Desktop builds resolve streams by running the bundled yt-dlp (`ytmusic.rs`).
+//! A phone cannot spawn it, so on Android the same entry point
+//! (`YtMusicProvider::stream_url`) calls `resolve` here instead. It asks
+//! YouTube's `player` endpoint the way the mobile apps do and picks an audio
+//! format that already has a plain HTTPS URL.
+//!
+//! Only clients that hand out unciphered URLs are used (`ANDROID_VR`, then
+//! `IOS`), so there is no JavaScript cipher or n-parameter code to maintain.
+//! If YouTube starts demanding a PO token from every one of them, `resolve`
+//! fails with a clear error rather than returning a URL that plays nothing; the
+//! next step then would be a BotGuard token provider.
+//!
+//! Compiled on Android and in tests (so the parsing is checked on desktop);
+//! normal desktop builds do not include it.
+
+use serde_json::{json, Value};
+use url::Url;
+
+use super::http;
+use super::stream_headers;
+use crate::util::error::AppError;
+
+const ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
+const MAX_BODY: u64 = 4 * 1024 * 1024;
+
+/// One client identity. The values mirror what the official app sends; YouTube
+/// accepts slightly old versions, so they only need refreshing if responses
+/// stop carrying URLs.
+struct Client {
+    name: &'static str,
+    /// Numeric id for the `X-YouTube-Client-Name` header.
+    id: &'static str,
+    version: &'static str,
+    user_agent: &'static str,
+    context: fn() -> Value,
+}
+
+fn android_vr_context() -> Value {
+    json!({
+        "clientName": "ANDROID_VR",
+        "clientVersion": "1.60.19",
+        "deviceMake": "Oculus",
+        "deviceModel": "Quest 3",
+        "osName": "Android",
+        "osVersion": "12L",
+        "androidSdkVersion": 32,
+        "hl": "en",
+        "gl": "US",
+    })
+}
+
+fn ios_context() -> Value {
+    json!({
+        "clientName": "IOS",
+        "clientVersion": "20.10.4",
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "osName": "iPhone",
+        "osVersion": "18.3.2.22D82",
+        "hl": "en",
+        "gl": "US",
+    })
+}
+
+const CLIENTS: &[Client] = &[
+    Client {
+        name: "android_vr",
+        id: "28",
+        version: "1.60.19",
+        user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        context: android_vr_context,
+    },
+    Client {
+        name: "ios",
+        id: "5",
+        version: "20.10.4",
+        user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        context: ios_context,
+    },
+];
+
+/// The audio stream chosen from a player response.
+#[derive(Debug, PartialEq)]
+pub struct Picked {
+    pub url: String,
+    pub mime: String,
+    pub bitrate: u64,
+}
+
+fn request_body(client: &Client, video_id: &str) -> Value {
+    json!({
+        "context": { "client": (client.context)() },
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+        "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" } },
+    })
+}
+
+/// Only Google's media hosts are acceptable stream targets.
+fn is_media_host(url: &str) -> bool {
+    Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        .is_some_and(|host| host.ends_with(".googlevideo.com") || host.ends_with(".youtube.com"))
+}
+
+/// Higher is better. AAC in MP4 first (what the desktop build prefers and what
+/// seeks cheaply), then Opus in WebM, each ordered by bitrate.
+fn score(mime: &str, bitrate: u64) -> u64 {
+    let family = if mime.starts_with("audio/mp4") {
+        2
+    } else if mime.starts_with("audio/webm") {
+        1
+    } else {
+        0
+    };
+    family * 1_000_000_000 + bitrate
+}
+
+/// Picks the best audio-only format that carries a ready-to-use URL.
+pub fn pick_audio(response: &Value) -> Result<Picked, AppError> {
+    let status = response
+        .pointer("/playabilityStatus/status")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if status != "OK" {
+        let reason = response
+            .pointer("/playabilityStatus/reason")
+            .and_then(Value::as_str)
+            .unwrap_or("YouTube would not play this video.");
+        return Err(AppError::unavailable(reason.to_owned()));
+    }
+    let formats = response
+        .pointer("/streamingData/adaptiveFormats")
+        .and_then(Value::as_array)
+        .ok_or_else(|| AppError::unavailable("YouTube returned no audio formats."))?;
+
+    formats
+        .iter()
+        .filter_map(|format| {
+            let mime = format.get("mimeType")?.as_str()?;
+            if !mime.starts_with("audio/") {
+                return None;
+            }
+            // Ciphered formats carry `signatureCipher` instead of `url`.
+            let url = format.get("url")?.as_str()?;
+            if !is_media_host(url) || crate::audio::source::validate_stream_url(url).is_err() {
+                return None;
+            }
+            let bitrate = format.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
+            Some(Picked {
+                url: url.to_owned(),
+                mime: mime.to_owned(),
+                bitrate,
+            })
+        })
+        .max_by_key(|picked| score(&picked.mime, picked.bitrate))
+        .ok_or_else(|| AppError::unavailable("YouTube returned no directly playable audio."))
+}
+
+/// True when the CDN accepts the URL (2xx, or a redirect to another cache node).
+/// Network trouble is not held against the URL.
+#[cfg(not(test))]
+fn url_is_served(url: &str, user_agent: &str) -> bool {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .build(),
+    );
+    match agent
+        .get(url)
+        .header("User-Agent", user_agent)
+        .header("Range", "bytes=0-1")
+        .call()
+    {
+        Ok(response) => matches!(response.status().as_u16(), 200..=399),
+        Err(_) => true,
+    }
+}
+
+#[cfg(test)]
+fn url_is_served(_url: &str, _user_agent: &str) -> bool {
+    true
+}
+
+fn ask(client: &Client, video_id: &str) -> Result<Value, AppError> {
+    let response = http::post_json(
+        &http::agent(),
+        ENDPOINT,
+        &[
+            ("User-Agent", client.user_agent),
+            ("X-YouTube-Client-Name", client.id),
+            ("X-YouTube-Client-Version", client.version),
+            ("Origin", "https://www.youtube.com"),
+        ],
+        &request_body(client, video_id),
+        MAX_BODY,
+    )?;
+    match response.status {
+        200..=299 => Ok(response.body),
+        429 => Err(AppError::rate_limited(
+            "YouTube is rate limiting requests. Try again in a minute.",
+        )),
+        status => Err(AppError::network(format!(
+            "YouTube answered HTTP {status}."
+        ))),
+    }
+}
+
+/// Resolves a direct audio URL for `video_id`, trying each client in turn.
+/// The User-Agent the URL was issued for is registered so the audio source
+/// sends it, exactly as the yt-dlp path does.
+pub fn resolve(video_id: &str) -> Result<String, AppError> {
+    let mut last = AppError::unavailable("YouTube would not give out an audio stream.");
+    for client in CLIENTS {
+        let attempt = ask(client, video_id).and_then(|body| pick_audio(&body));
+        match attempt {
+            Ok(picked) if url_is_served(&picked.url, client.user_agent) => {
+                tracing::debug!(client = client.name, mime = %picked.mime, "stream resolved");
+                stream_headers::register(
+                    &picked.url,
+                    vec![("User-Agent".to_owned(), client.user_agent.to_owned())],
+                );
+                return Ok(picked.url);
+            }
+            Ok(_) => {
+                tracing::debug!(client = client.name, "stream URL refused by the CDN");
+                last = AppError::unavailable("YouTube refused the audio stream.");
+            }
+            Err(error) => {
+                tracing::debug!(client = client.name, %error, "client could not resolve");
+                last = error;
+            }
+        }
+    }
+    Err(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> Value {
+        json!({
+            "playabilityStatus": { "status": "OK" },
+            "streamingData": { "adaptiveFormats": [
+                { "itag": 137, "mimeType": "video/mp4; codecs=\"avc1\"", "bitrate": 4_000_000,
+                  "url": "https://rr1---sn-a.googlevideo.com/videoplayback?itag=137" },
+                { "itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 130_000,
+                  "url": "https://rr1---sn-a.googlevideo.com/videoplayback?itag=251" },
+                { "itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130_000,
+                  "url": "https://rr1---sn-a.googlevideo.com/videoplayback?itag=140" },
+                { "itag": 141, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 256_000,
+                  "signatureCipher": "s=abc&url=https%3A%2F%2Fexample.invalid" },
+            ] },
+        })
+    }
+
+    #[test]
+    fn prefers_aac_in_mp4_and_skips_video_and_ciphered_formats() {
+        let picked = pick_audio(&fixture()).expect("a format");
+        assert!(picked.url.ends_with("itag=140"), "{picked:?}");
+        assert_eq!(picked.bitrate, 130_000);
+    }
+
+    #[test]
+    fn falls_back_to_opus_when_there_is_no_mp4_audio() {
+        let mut body = fixture();
+        body["streamingData"]["adaptiveFormats"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|format| format["itag"] != 140);
+        assert!(pick_audio(&body).unwrap().url.ends_with("itag=251"));
+    }
+
+    #[test]
+    fn reports_the_reason_when_the_video_is_not_playable() {
+        let body = json!({ "playabilityStatus": { "status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you are not a bot" } });
+        let error = pick_audio(&body).unwrap_err().to_string();
+        assert!(error.contains("not a bot"), "{error}");
+    }
+
+    #[test]
+    fn rejects_urls_outside_googles_media_hosts() {
+        let body = json!({
+            "playabilityStatus": { "status": "OK" },
+            "streamingData": { "adaptiveFormats": [
+                { "mimeType": "audio/mp4", "bitrate": 1, "url": "https://evil.example.com/a.m4a" },
+                { "mimeType": "audio/mp4", "bitrate": 1, "url": "http://rr1---sn-a.googlevideo.com/a" },
+            ] },
+        });
+        assert!(pick_audio(&body).is_err());
+    }
+
+    #[test]
+    fn request_body_names_the_client_and_video() {
+        let body = request_body(&CLIENTS[0], "dQw4w9WgXcQ");
+        assert_eq!(body["videoId"], "dQw4w9WgXcQ");
+        assert_eq!(body["context"]["client"]["clientName"], "ANDROID_VR");
+    }
+}

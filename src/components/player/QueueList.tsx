@@ -35,7 +35,7 @@ export function QueueList({ compact = false }: { compact?: boolean }) {
       <div className="min-w-0 flex-1"><p className="truncate text-[12.5px] text-ink">{entry.title}</p><p className="truncate text-[11px] text-ink-3">{entry.artist}{!entry.isLocal && entry.provider ? ` · ${entry.provider}` : ""}</p></div>
       <span className="shrink-0 text-[11px] tabular-nums text-ink-3">{formatDuration(entry.durationMs)}</span>
       {!compact && <div className="flex"><IconButton label={`Move ${entry.title} up`} icon={<ArrowUp size={13} />} size="sm" tooltip={false} disabled={index === 0} onClick={() => void reorder(index, index - 1)} /><IconButton label={`Move ${entry.title} down`} icon={<ArrowDown size={13} />} size="sm" tooltip={false} disabled={index === entries.length - 1} onClick={() => void reorder(index, index + 1)} /></div>}
-      <IconButton label={`Remove ${entry.title} from queue`} icon={<X size={14} />} size="sm" tooltip={false} onClick={() => void removeAt(index)} className={compact ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"} />
+      <IconButton label={`Remove ${entry.title} from queue`} icon={<X size={14} />} size="sm" tooltip={false} onClick={() => void removeAt(index)} className={compact ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"} />
     </li>;
   })}</ul><p className="mt-4 flex items-center gap-1.5 px-2 text-[11px] text-ink-3"><Trash2 size={11} strokeWidth={1.8} aria-hidden />The native queue preserves these tracks between sessions.</p></div>;
 }

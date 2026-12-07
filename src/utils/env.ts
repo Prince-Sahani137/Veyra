@@ -7,3 +7,12 @@ export function isTauri(): boolean {
 export function isDemoEnabled(): boolean {
   return !isTauri() && import.meta.env.VITE_DEMO_MODE === "true";
 }
+
+/**
+ * True inside the Android webview. Desktop-only chrome (window controls, drag
+ * regions, keyboard shortcuts, folder picker) checks this so it never touches
+ * window APIs that do not exist on a phone.
+ */
+export function isAndroid(): boolean {
+  return typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+}

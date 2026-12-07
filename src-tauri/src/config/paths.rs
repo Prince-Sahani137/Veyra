@@ -1,8 +1,8 @@
 // XDG-aware application directories.
 //
-// `directories::ProjectDirs` resolves the correct location on Linux, Windows
-// and macOS, so this module stays platform-independent. Android resolves
-// through the same API once the mobile target is added.
+// On Linux, Windows and macOS `directories::ProjectDirs` resolves the correct
+// location. Android has no home directory, so there the directories come from
+// Tauri's path resolver (app-private storage) instead; see `from_tauri`.
 
 use std::io;
 use std::path::PathBuf;
@@ -20,6 +20,8 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
+    /// Desktop resolution through the platform's standard directories.
+    #[cfg(not(target_os = "android"))]
     pub fn resolve() -> io::Result<Self> {
         let dirs = directories::ProjectDirs::from("io.github", "prince-sahani", "veyra")
             .ok_or_else(|| {
@@ -31,12 +33,43 @@ impl AppPaths {
             .unwrap_or_else(|| dirs.data_dir())
             .join("logs");
 
-        let paths = Self {
-            config_dir: dirs.config_dir().to_path_buf(),
-            data_dir: dirs.data_dir().to_path_buf(),
-            cache_dir: dirs.cache_dir().to_path_buf(),
+        Self::create(
+            dirs.config_dir().to_path_buf(),
+            dirs.data_dir().to_path_buf(),
+            dirs.cache_dir().to_path_buf(),
             log_dir,
-            downloads_dir: dirs.data_dir().join("downloads"),
+        )
+    }
+
+    /// Android resolution through Tauri's path resolver, which maps to the
+    /// app-private directories (nothing here needs storage permissions).
+    #[cfg(target_os = "android")]
+    pub fn from_tauri(app: &tauri::AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
+        use tauri::Manager;
+
+        let resolver = app.path();
+        let data_dir = resolver.app_data_dir()?;
+        Ok(Self::create(
+            resolver.app_config_dir()?,
+            data_dir,
+            resolver.app_cache_dir()?,
+            resolver.app_log_dir()?,
+        )?)
+    }
+
+    /// Builds the struct and makes sure every directory exists.
+    fn create(
+        config_dir: PathBuf,
+        data_dir: PathBuf,
+        cache_dir: PathBuf,
+        log_dir: PathBuf,
+    ) -> io::Result<Self> {
+        let paths = Self {
+            config_dir,
+            downloads_dir: data_dir.join("downloads"),
+            data_dir,
+            cache_dir,
+            log_dir,
         };
 
         for dir in [
@@ -53,7 +86,7 @@ impl AppPaths {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
     use directories::ProjectDirs;

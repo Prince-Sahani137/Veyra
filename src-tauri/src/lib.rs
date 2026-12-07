@@ -13,7 +13,7 @@ pub mod discord;
 pub mod events;
 pub mod import;
 pub mod lyrics;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 pub mod media;
 pub mod models;
 mod platform;
@@ -22,10 +22,8 @@ pub mod recommend;
 pub mod scanner;
 pub mod state;
 pub mod util;
-pub fn run() {
-    let paths = config::paths::AppPaths::resolve().expect("failed to resolve application paths");
-    util::logging::init(&paths);
 
+fn log_startup() {
     let platform_info = platform::info();
     tracing::info!(
         app = config::identity::APP_NAME,
@@ -33,10 +31,23 @@ pub fn run() {
         os = platform_info.os,
         "starting"
     );
+}
 
-    let app_state = state::AppState::new(paths);
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // Desktop resolves its directories up front. Android has no home directory:
+    // its paths come from Tauri's resolver, which needs an `AppHandle`, so the
+    // state is created inside `setup` there instead.
+    #[cfg(not(target_os = "android"))]
+    let app_state = {
+        let paths =
+            config::paths::AppPaths::resolve().expect("failed to resolve application paths");
+        util::logging::init(&paths);
+        log_startup();
+        state::AppState::new(paths)
+    };
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("veyra", |context, request| {
             let hash = request
@@ -82,15 +93,38 @@ pub fn run() {
                     .body(Vec::new())
                     .expect("missing artwork response"),
             }
-        })
-        .manage(app_state)
+        });
+
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.manage(app_state);
+
+    // Kotlin foreground service + MediaSession for background playback.
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_veyra_android::init());
+
+    builder
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            {
+                let paths = config::paths::AppPaths::from_tauri(app.handle())?;
+                util::logging::init(&paths);
+                log_startup();
+                app.manage(state::AppState::new(paths));
+            }
             platform::init(app.handle());
             let state = app.state::<state::AppState>();
-            state.player.initialize(
+            let engine_start = state.player.initialize(
                 std::sync::Arc::new(events::TauriEventSink(app.handle().clone())),
                 std::sync::Arc::clone(&state.database),
-            )?;
+            );
+            // On Android a missing audio device must not stop the app from
+            // opening: playback commands report "engine not initialized".
+            #[cfg(target_os = "android")]
+            if let Err(error) = engine_start {
+                tracing::error!(%error, "audio engine failed to start; playback disabled");
+            }
+            #[cfg(not(target_os = "android"))]
+            engine_start?;
             #[cfg(feature = "ytmusic")]
             commands::load_ytdlp_options(&state);
             #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -246,7 +280,7 @@ fn setup_desktop_integrations(app: &mut tauri::App) {
     let hwnd = app
         .get_webview_window("main")
         .and_then(|window| window.hwnd().ok())
-        .map(|hwnd| hwnd.0);
+        .map(|hwnd| hwnd.0 as *mut std::ffi::c_void);
     #[cfg(not(target_os = "windows"))]
     let hwnd = None;
 

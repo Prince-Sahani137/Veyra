@@ -94,7 +94,9 @@ impl AppState {
                 media.update(snapshot);
             }
         }
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        #[cfg(target_os = "android")]
+        crate::platform::android_media::publish(snapshot);
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
         let _ = snapshot;
     }
 
