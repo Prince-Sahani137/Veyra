@@ -10,7 +10,7 @@ export interface TrackFilter { artist?: string; album?: string; albumArtist?: st
 export interface TrackQuery { query?: string; sort?: "title" | "artist" | "album" | "duration" | "recent" | "plays" | "last_played" | "year"; page?: number; pageSize?: number; filter?: TrackFilter; }
 export interface AlbumSummary { id: string; title: string; artistId: string; artist: string; year: number | null; genre: string | null; artworkUrl: string | null; addedAt: string; trackCount: number; durationMs: number; }
 export interface ArtistSummary { id: string; name: string; imageUrl: string | null; genres: string[]; trackCount: number; albumCount: number; }
-export interface Playlist { id: string; name: string; description: string; createdAt: string; updatedAt: string; trackIds: string[]; }
+export interface Playlist { id: string; name: string; description: string; createdAt: string; updatedAt: string; trackIds: string[]; importedCount: number; }
 export interface LibraryFolder { path: string; trackCount: number; lastScanAt: string | null; status: string; }
 export interface LibraryStats { tracks: number; albums: number; artists: number; folders: number; durationMs: number; }
 export interface ScanProgress { folder: string; scanned: number; total: number | null; errors: number; state: "scanning" | "ready" | "cancelled" | "error"; }

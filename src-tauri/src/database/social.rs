@@ -185,6 +185,11 @@ impl Database {
 fn playlist_from_row(db: &Connection, row: &rusqlite::Row<'_>) -> rusqlite::Result<Playlist> {
     let id: String = row.get(0)?;
     let track_ids = playlist_track_ids(db, &id)?;
+    let imported_count: i64 = db.query_row(
+        "SELECT COUNT(*) FROM imported_items WHERE playlist_id = ?1",
+        [&id],
+        |count_row| count_row.get(0),
+    )?;
     Ok(Playlist {
         id,
         name: row.get(1)?,
@@ -192,6 +197,7 @@ fn playlist_from_row(db: &Connection, row: &rusqlite::Row<'_>) -> rusqlite::Resu
         created_at: row.get(3)?,
         updated_at: row.get(4)?,
         track_ids,
+        imported_count: imported_count.max(0) as u64,
     })
 }
 

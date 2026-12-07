@@ -2,7 +2,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::audio::engine::PlaybackTrack;
 use crate::commands::player::{blocking, playback_track, resolve_provider_playback};
-use crate::models::library::{PlayHistoryEntry, PlaybackQueue, SearchHistoryEntry};
+use crate::models::library::{PlayHistoryEntry, PlaybackQueue, Playlist, SearchHistoryEntry};
 use crate::models::player::PlayRef;
 use crate::state::AppState;
 use crate::util::error::AppError;
@@ -130,6 +130,22 @@ pub async fn queue_reorder(
 #[tauri::command]
 pub async fn queue_shuffle(app: AppHandle) -> Result<PlaybackQueue, AppError> {
     edit_queue(app, move |state| state.database.queue_shuffle()).await
+}
+
+#[tauri::command]
+pub async fn queue_save_as_playlist(
+    app: AppHandle,
+    name: String,
+    description: Option<String>,
+) -> Result<Playlist, AppError> {
+    let name = name.trim().to_owned();
+    let description = description.unwrap_or_else(|| "Saved from the queue".into());
+    blocking(move || {
+        app.state::<AppState>()
+            .database
+            .save_queue_as_playlist(&name, &description)
+    })
+    .await
 }
 
 #[tauri::command]

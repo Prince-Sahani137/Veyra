@@ -1,6 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  BarChart3,
   Clock3,
   Compass,
   Disc3,
@@ -14,7 +13,7 @@ import {
   Pause,
   Play,
   Search,
-  Settings,
+  BarChart3,
   SkipForward,
   Users,
   type LucideIcon,
@@ -37,22 +36,21 @@ interface Destination {
 
 const TABS: Destination[] = [
   { to: "/", label: "Home", icon: Home, end: true },
+  { to: "/queue", label: "Queue", icon: ListEnd },
+  { to: "/stats", label: "Stats", icon: BarChart3 },
+  { to: "/playlists", label: "Playlists", icon: ListMusic },
+];
+
+/** Secondary destinations; primary listening, queue, stats and playlists stay one tap away. */
+const MORE: Destination[] = [
   { to: "/discover", label: "Discover", icon: Compass },
   { to: "/search", label: "Search", icon: Search },
   { to: "/library", label: "Library", icon: Library },
-];
-
-/** Everything the desktop sidebar reaches that the four tabs do not. */
-const MORE: Destination[] = [
   { to: "/liked", label: "Liked", icon: Heart },
-  { to: "/playlists", label: "Playlists", icon: ListMusic },
   { to: "/albums", label: "Albums", icon: Disc3 },
   { to: "/artists", label: "Artists", icon: Users },
   { to: "/recent", label: "Recent", icon: Clock3 },
-  { to: "/queue", label: "Queue", icon: ListEnd },
-  { to: "/stats", label: "Stats", icon: BarChart3 },
   { to: "/import", label: "Import", icon: Download },
-  { to: "/settings", label: "Settings", icon: Settings },
 ];
 
 /** Floating chrome: a mini player above a pill-shaped navigation bar. */
@@ -69,6 +67,7 @@ const GLASS =
   "pointer-events-auto border border-line bg-[color-mix(in_srgb,var(--surface)_82%,transparent)] shadow-float backdrop-blur-xl";
 
 function MiniPlayer() {
+  const navigate = useNavigate();
   const track = usePlayerStore((state) => state.snapshot.track);
   const status = usePlayerStore((state) => state.snapshot.status);
   const playing = status === "playing" || status === "buffering";
@@ -110,6 +109,14 @@ function MiniPlayer() {
           ) : (
             <Play size={20} fill="currentColor" className="translate-x-[1px]" aria-hidden />
           )}
+        </button>
+        <button
+          type="button"
+          aria-label="Open queue"
+          onClick={() => navigate("/queue")}
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-2 transition-transform active:scale-95"
+        >
+          <ListEnd size={19} strokeWidth={1.8} aria-hidden />
         </button>
         <button
           type="button"

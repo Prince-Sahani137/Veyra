@@ -42,30 +42,37 @@ function Figure({ label, value }: { label: string; value: string }) {
 
 /** How often each song was really listened to. See `audio::listen` for what counts. */
 export function StatsPage() {
-  const stats = useQuery({ queryKey: [...libraryKeys.all, "stats"], queryFn: () => historyService.stats(200), staleTime: 0 });
+  const stats = useQuery({ queryKey: libraryKeys.playStats(), queryFn: () => historyService.stats(200), staleTime: 0 });
   const data = stats.data;
+  // Be tolerant of older/mobile IPC payloads written before the current stats
+  // DTO added both arrays. One missing collection must not crash the route.
+  const songs = Array.isArray(data?.songs) ? data.songs : [];
+  const artists = Array.isArray(data?.artists) ? data.artists : [];
+  const totalPlays = Number.isFinite(data?.totalPlays) ? data.totalPlays : 0;
+  const totalListenedMs = Number.isFinite(data?.totalListenedMs) ? data.totalListenedMs : 0;
+  const uniqueSongs = Number.isFinite(data?.uniqueSongs) ? data.uniqueSongs : 0;
   return (
     <div>
       <PageHeader eyebrow="Listening" title="Stats" description="A song counts once you have heard half of it, up to four minutes. Skipping or jumping to the end does not count, and each listen counts once." />
       <CatalogueState pending={stats.isPending} error={stats.error} onRetry={() => void stats.refetch()}>
-        {!data || data.totalPlays === 0 ? (
+        {!data || totalPlays === 0 ? (
           <EmptyState icon={BarChart3} title="No counted plays yet" description="Listen to a song for about half its length and it will show up here." />
         ) : (
           <div className="space-y-10">
             <div className="grid max-w-[720px] grid-cols-1 gap-3 sm:grid-cols-3">
-              <Figure label="Plays" value={String(data.totalPlays)} />
-              <Figure label="Time listened" value={hours(data.totalListenedMs)} />
-              <Figure label="Different songs" value={String(data.uniqueSongs)} />
+              <Figure label="Plays" value={String(totalPlays)} />
+              <Figure label="Time listened" value={hours(totalListenedMs)} />
+              <Figure label="Different songs" value={String(uniqueSongs)} />
             </div>
             <section aria-label="Top songs">
               <h2 className="mb-3 text-[15px] font-semibold text-ink">Songs you played most</h2>
-              <PlayedRows rows={data.songs.map(toRow)} label="Most played songs" />
+              <PlayedRows rows={songs.map(toRow)} label="Most played songs" />
             </section>
-            {data.artists.length > 0 && (
+            {artists.length > 0 && (
               <section aria-label="Top artists" className="max-w-[720px]">
                 <h2 className="mb-3 text-[15px] font-semibold text-ink">Top artists</h2>
                 <ol className="divide-y divide-line/60 rounded-[14px] border border-line">
-                  {data.artists.map((artist, index) => (
+                  {artists.map((artist, index) => (
                     <li key={artist.artist} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
                       <span className="w-6 text-[11.5px] tabular-nums text-ink-3">{String(index + 1).padStart(2, "0")}</span>
                       <span className="min-w-0 flex-1 truncate font-medium text-ink">{artist.artist}</span>

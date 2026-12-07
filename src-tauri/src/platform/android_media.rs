@@ -14,7 +14,6 @@
 //! `plugins/veyra-android` changes, these two function names must change too.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -32,9 +31,6 @@ use crate::util::error::AppError;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static CONTROLLER: OnceLock<AppController> = OnceLock::new();
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
-// A timed-out JNI call cannot safely kill its Python thread. Keep at most one
-// embedded yt-dlp invocation alive so repeated timeouts cannot leak threads.
-static YTDLP_RUNNING: AtomicBool = AtomicBool::new(false);
 
 struct Bridge {
     vm: JavaVM,
@@ -168,45 +164,17 @@ pub fn open_url(url: &str) -> Result<(), AppError> {
 /// stuck extraction can be abandoned when `timeout` passes.
 pub fn ytdlp_run(args: &[&str], timeout: Duration) -> Result<String, AppError> {
     let bridge = bridge()?;
-    if YTDLP_RUNNING
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return Err(AppError::network(
-            "yt-dlp is already processing another request. Try again shortly.",
-        ));
-    }
-
     let owned: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let (sender, receiver) = std::sync::mpsc::channel();
-    let worker = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("veyra-ytdlp".into())
         .spawn(move || {
-            struct RunningGuard;
-            impl Drop for RunningGuard {
-                fn drop(&mut self) {
-                    YTDLP_RUNNING.store(false, Ordering::Release);
-                }
-            }
-            let _running = RunningGuard;
             let _ = sender.send(bridge.run_ytdlp(&owned));
-        });
-
-    if let Err(error) = worker {
-        YTDLP_RUNNING.store(false, Ordering::Release);
-        return Err(AppError::internal(format!("could not start yt-dlp: {error}")));
-    }
-
+        })
+        .map_err(|error| AppError::internal(format!("could not start yt-dlp: {error}")))?;
     let json = match receiver.recv_timeout(timeout) {
         Ok(result) => result.map_err(jni_failure)?,
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            // The worker retains the running flag until the Python/JNI call
-            // really exits. This prevents a retry storm from spawning threads.
-            return Err(AppError::network("yt-dlp did not respond in time."));
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            return Err(AppError::internal("yt-dlp worker stopped unexpectedly."));
-        }
+        Err(_) => return Err(AppError::network("yt-dlp did not respond in time.")),
     };
     parse_ytdlp_output(&json)
 }
@@ -310,6 +278,7 @@ fn command_from_code(code: i32, argument: i64) -> Option<MediaCommand> {
         4 => Some(MediaCommand::Previous),
         5 => Some(MediaCommand::SeekTo(argument.max(0) as u64)),
         6 => Some(MediaCommand::Stop),
+        7 => Some(MediaCommand::RecoverOutput),
         _ => None,
     }
 }
@@ -374,6 +343,7 @@ mod tests {
             Some(MediaCommand::SeekTo(42_000))
         );
         assert_eq!(command_from_code(6, 0), Some(MediaCommand::Stop));
+        assert_eq!(command_from_code(7, 0), Some(MediaCommand::RecoverOutput));
         assert_eq!(command_from_code(99, 0), None);
     }
 

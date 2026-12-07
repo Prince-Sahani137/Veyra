@@ -34,6 +34,7 @@ interface PlayerStore {
   seek: (positionMs: number) => Promise<void>;
   setVolume: (volume: number) => Promise<void>;
   toggleMuted: () => Promise<void>;
+  setShuffle: (shuffle: boolean) => Promise<boolean>;
   toggleShuffle: () => Promise<void>;
   cycleRepeat: () => Promise<void>;
 }
@@ -107,6 +108,10 @@ export const usePlayerStore = create<PlayerStore>()((set, get) => {
       const muted = !get().snapshot.muted;
       useUiStore.setState({ muted });
       await command(() => playerService.setMuted(muted));
+    },
+    setShuffle: async (shuffle) => {
+      await command(() => playerService.setShuffle(shuffle));
+      return get().snapshot.shuffle === shuffle;
     },
     toggleShuffle: async () => command(() => playerService.setShuffle(!get().snapshot.shuffle)),
     cycleRepeat: async () => {

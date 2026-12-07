@@ -24,14 +24,22 @@ export function useLibrarySync() {
   const queryClient = useQueryClient();
   useEffect(() => bindLibraryQueryClient(queryClient), [queryClient]);
   useQuery({ queryKey: libraryKeys.social(), queryFn: async () => {
-    const [liked, playlists] = await Promise.all([libraryService.likedList(), libraryService.playlistList()]);
+    const [likedResult, playlistResult] = await Promise.all([libraryService.likedList(), libraryService.playlistList()]);
+    const liked = Array.isArray(likedResult) ? likedResult : [];
+    const playlists = Array.isArray(playlistResult) ? playlistResult : [];
     useLibraryStore.setState({ likedTrackIds: liked.map((track) => track.id), userPlaylists: playlists, socialReady: true, socialError: null });
     return { liked, playlists };
   } });
   useQuery({ queryKey: libraryKeys.queue(), queryFn: async () => {
-    const snapshot = await queueService.list(); useLibraryStore.setState({ queue: snapshot.entries.map((entry) => entry.trackId) }); return snapshot;
+    const snapshot = await queueService.list();
+    const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
+    useLibraryStore.setState({ queue: entries.map((entry) => entry.trackId) });
+    return { entries, currentIndex: snapshot?.currentIndex ?? null };
   } });
   useQuery({ queryKey: libraryKeys.searches(), queryFn: async () => {
-    const recentSearches = await historyService.searches(); useLibraryStore.setState({ recentSearches }); return recentSearches;
+    const result = await historyService.searches();
+    const recentSearches = Array.isArray(result) ? result : [];
+    useLibraryStore.setState({ recentSearches });
+    return recentSearches;
   } });
 }

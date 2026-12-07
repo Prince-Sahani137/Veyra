@@ -69,6 +69,7 @@ export interface CommandMap {
   playlist_remove_track: { args: { playlistId: string; trackId: string }; result: Playlist };
   playlist_reorder: { args: { playlistId: string; from: number; to: number }; result: Playlist };
   playlist_update: { args: { id: string; name: string; description?: string }; result: Playlist };
+  queue_save_as_playlist: { args: { name: string; description?: string }; result: Playlist };
   queue_list: { args: Record<string, never>; result: QueueSnapshot };
   queue_add: { args: { trackIds: string[] }; result: QueueSnapshot };
   queue_add_refs: { args: { refs: PlayRef[] }; result: QueueSnapshot };

@@ -4,7 +4,8 @@ import { Link } from "react-router-dom";
 import { Artwork } from "@/components/artwork/Artwork";
 import { ArtworkPlaceholder } from "@/components/artwork/ArtworkPlaceholder";
 import { PlayButton } from "@/components/cards/PlayButton";
-import { useImportedCover } from "@/components/playlist/importedItems.helpers";
+import { useImportedCover, useImportedRows } from "@/components/playlist/importedItems.helpers";
+import { usePlayerStore } from "@/stores/playerStore";
 import { cn } from "@/utils/cn";
 
 interface PlaylistCardProps {
@@ -30,6 +31,17 @@ export function PlaylistCard({
   priority,
 }: PlaylistCardProps) {
   const importedCover = useImportedCover(playlistId, !artworkUrl);
+  const { rows: importedRows } = useImportedRows(playlistId ?? "");
+  const playRefs = usePlayerStore((state) => state.playRefs);
+  const localTrackIds = trackIds ?? [];
+  const refs = [
+    ...localTrackIds.map((trackId) => ({ kind: "local" as const, trackId })),
+    ...importedRows.flatMap((row) => (
+      row.ref && (row.ref.kind === "provider" || !localTrackIds.includes(row.ref.trackId))
+        ? [row.ref]
+        : []
+    )),
+  ];
   const cover = artworkUrl ?? importedCover;
   return (
     <article className={cn("group relative min-w-0", className)}>
@@ -50,7 +62,12 @@ export function PlaylistCard({
           <ListMusic size={12} strokeWidth={1.5} aria-hidden />
         </span>
         <div className="absolute bottom-2.5 right-2.5 z-10 translate-y-1.5 opacity-0 transition-[opacity,transform] duration-200 group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100">
-          <PlayButton label={`Play ${name}`} size="sm" trackIds={trackIds} />
+          <PlayButton
+            label={`Play ${name}`}
+            size="sm"
+            disabled={refs.length === 0}
+            onClick={() => void playRefs(refs, 0)}
+          />
         </div>
       </div>
       <p className="mt-3 truncate text-[13px] font-medium tracking-[-0.005em] text-ink">

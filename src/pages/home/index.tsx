@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Music, Pause, Play, Search } from "lucide-react";
+import { ArrowUpRight, Music, Pause, Play, Search, Settings } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
@@ -283,37 +283,43 @@ function MobileHomeHeader({ userName, subtitle }: { userName: string | null; sub
         </h1>
         <p className="mt-1.5 truncate text-[11.5px] text-ink-3">{subtitle}</p>
       </div>
-      <Link
-        to="/search"
-        aria-label="Search music"
-        className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-surface text-ink transition-colors active:bg-hover"
-      >
-        <Search size={20} strokeWidth={1.8} aria-hidden />
-      </Link>
+      <div className="flex shrink-0 items-center gap-2">
+        <Link
+          to="/search"
+          aria-label="Search music"
+          className="grid h-11 w-11 place-items-center rounded-full bg-surface text-ink transition-colors active:bg-hover"
+        >
+          <Search size={19} strokeWidth={1.8} aria-hidden />
+        </Link>
+        <Link
+          to="/settings"
+          aria-label="Settings"
+          className="grid h-11 w-11 place-items-center rounded-full bg-surface text-ink transition-colors active:bg-hover"
+        >
+          <Settings size={19} strokeWidth={1.8} aria-hidden />
+        </Link>
+      </div>
     </header>
   );
 }
 
 function MobileListeningStats({ plays, tracks, artists, albums }: { plays: number; tracks: number; artists: number; albums: number }) {
-  const values = [
-    { label: "Plays", value: plays },
-    { label: "Tracks", value: tracks },
-    { label: "Artists", value: artists },
-    { label: "Albums", value: albums },
-  ];
-
   return (
-    <section className="rounded-[22px] bg-surface px-4 py-4">
+    <section className="rounded-[24px] bg-surface px-4 py-4">
       <div className="mb-3 flex items-center justify-between">
-        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-ink-3">Listening overview</p>
+        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-ink-3">Your listening stats</p>
         <Link to="/stats" className="inline-flex items-center gap-1 text-[11.5px] text-ink-2 active:text-ink">
           Stats <ArrowUpRight size={13} aria-hidden />
         </Link>
       </div>
-      <div className="grid grid-cols-4 gap-2">
-        {values.map(({ label, value }, index) => (
-          <div key={label} className={index === 0 ? "min-w-0" : "min-w-0 border-l border-line pl-2"}>
-            <p className="truncate text-[22px] font-semibold leading-none tabular-nums text-ink">{value}</p>
+      <div className="flex items-end gap-2">
+        <p className="text-[42px] font-semibold leading-none tracking-[-0.055em] tabular-nums text-ink">{plays.toLocaleString()}</p>
+        <p className="pb-1 text-[12px] text-ink-3">plays</p>
+      </div>
+      <div className="mt-4 grid grid-cols-3 border-t border-line/80 pt-3">
+        {[{ label: "Tracks", value: tracks }, { label: "Artists", value: artists }, { label: "Albums", value: albums }].map(({ label, value }, index) => (
+          <div key={label} className={index === 0 ? "min-w-0" : "min-w-0 border-l border-line pl-3"}>
+            <p className="text-[20px] font-semibold leading-none tabular-nums text-ink">{value.toLocaleString()}</p>
             <p className="mt-1.5 text-[10.5px] text-ink-3">{label}</p>
           </div>
         ))}

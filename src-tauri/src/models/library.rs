@@ -32,6 +32,8 @@ pub struct Playlist {
     pub created_at: String,
     pub updated_at: String,
     pub track_ids: Vec<String>,
+    /// Rows stored in `imported_items` (including provider-only queue saves).
+    pub imported_count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

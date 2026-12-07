@@ -30,6 +30,7 @@ object VeyraBridge {
     const val CMD_PREVIOUS = 4
     const val CMD_SEEK = 5
     const val CMD_STOP = 6
+    const val CMD_RECOVER_OUTPUT = 7
 
     @Volatile private var activityRef: WeakReference<Activity>? = null
     @Volatile private var appContext: Context? = null

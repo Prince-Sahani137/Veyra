@@ -3,6 +3,7 @@ import { Suspense, useEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 
 import { DataState } from "@/components/common/DataState";
+import { ErrorBoundary } from "@/app/ErrorBoundary";
 import { LoadingState } from "@/components/common/LoadingState";
 import { Toaster } from "@/components/common/Toaster";
 import { MobileChrome } from "@/components/mobile/MobileChrome";
@@ -39,7 +40,8 @@ function PageTransition() {
 export function AppShell() {
   const theme = useUiStore((state) => state.theme);
   const main = useRef<HTMLElement>(null);
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
   // Same breakpoint as Tailwind `md`: below it the phone layout replaces the desktop chrome.
   const mobile = useMediaQuery("(max-width: 767px)");
 
@@ -68,11 +70,13 @@ export function AppShell() {
           {!mobile && <TitleBar />}
           <main ref={main} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <div className={`mx-auto w-full max-w-[1440px] px-5 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 md:pb-14 ${mobile ? "pt-[calc(1rem+env(safe-area-inset-top,0px))]" : "pt-6"}`}>
-              <DataState>
-                <Suspense fallback={<LoadingState rows={5} />}>
-                  <PageTransition />
-                </Suspense>
-              </DataState>
+              <ErrorBoundary resetKey={location.key}>
+                <DataState>
+                  <Suspense fallback={<LoadingState rows={5} />}>
+                    <PageTransition />
+                  </Suspense>
+                </DataState>
+              </ErrorBoundary>
             </div>
           </main>
         </section>

@@ -210,6 +210,7 @@ pub fn run() {
             commands::queue_set_current,
             commands::queue_reorder,
             commands::queue_shuffle,
+            commands::queue_save_as_playlist,
             commands::queue_clear,
             commands::search_history_list,
             commands::search_history_add,

@@ -1,5 +1,6 @@
 import { call } from "@/services/ipc";
 import type { PlayRef } from "@/types/models";
+import type { Playlist } from "@/types/library";
 export const queueService = {
   list: () => call("queue_list"),
   add: (trackIds: string[]) => call("queue_add", { trackIds }),
@@ -9,4 +10,6 @@ export const queueService = {
   clear: () => call("queue_clear"),
   reorder: (from: number, to: number) => call("queue_reorder", { from, to }),
   shuffle: () => call("queue_shuffle"),
+  saveAsPlaylist: (name: string, description = "Saved from the queue"): Promise<Playlist> =>
+    call("queue_save_as_playlist", { name, description }),
 };

@@ -51,6 +51,8 @@ class PlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var focusRequest: AudioFocusRequestCompat? = null
     private var resumeOnFocusGain = false
+    private var focusResumeGeneration = 0
+    private var pendingFocusResume: Runnable? = null
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -65,11 +67,14 @@ class PlaybackService : Service() {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (resumeOnFocusGain) {
-                    resumeOnFocusGain = false
-                    VeyraBridge.send(VeyraBridge.CMD_PLAY)
+                    // Voice search and assistant overlays can release the audio
+                    // route a fraction after focus is returned. Let Android settle
+                    // the route before the Rust/AAudio stream resumes.
+                    scheduleFocusResume()
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
+                cancelFocusResume()
                 resumeOnFocusGain = false
                 focusRequest = null
                 VeyraBridge.send(VeyraBridge.CMD_PAUSE)
@@ -77,9 +82,12 @@ class PlaybackService : Service() {
             // Transient loss (call, navigation prompt): pause and resume afterwards.
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (info?.playing == true) {
+                cancelFocusResume()
+                if (info?.playing == true || info?.buffering == true || resumeOnFocusGain) {
                     resumeOnFocusGain = true
-                    VeyraBridge.send(VeyraBridge.CMD_PAUSE)
+                    if (info?.playing == true || info?.buffering == true) {
+                        VeyraBridge.send(VeyraBridge.CMD_PAUSE)
+                    }
                 }
             }
         }
@@ -94,8 +102,16 @@ class PlaybackService : Service() {
 
         session = MediaSessionCompat(this, "Veyra").apply {
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = VeyraBridge.send(VeyraBridge.CMD_PLAY)
-                override fun onPause() = VeyraBridge.send(VeyraBridge.CMD_PAUSE)
+                override fun onPlay() {
+                    cancelFocusResume()
+                    resumeOnFocusGain = false
+                    VeyraBridge.send(VeyraBridge.CMD_PLAY)
+                }
+                override fun onPause() {
+                    cancelFocusResume()
+                    resumeOnFocusGain = false
+                    VeyraBridge.send(VeyraBridge.CMD_PAUSE)
+                }
                 override fun onSkipToNext() = VeyraBridge.send(VeyraBridge.CMD_NEXT)
                 override fun onSkipToPrevious() = VeyraBridge.send(VeyraBridge.CMD_PREVIOUS)
                 override fun onSeekTo(pos: Long) = VeyraBridge.send(VeyraBridge.CMD_SEEK, pos)
@@ -114,8 +130,11 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PLAY_PAUSE ->
+            ACTION_PLAY_PAUSE -> {
+                cancelFocusResume()
+                resumeOnFocusGain = false
                 VeyraBridge.send(if (info?.playing == true) VeyraBridge.CMD_PAUSE else VeyraBridge.CMD_PLAY)
+            }
             ACTION_NEXT -> VeyraBridge.send(VeyraBridge.CMD_NEXT)
             ACTION_PREVIOUS -> VeyraBridge.send(VeyraBridge.CMD_PREVIOUS)
             else -> pending?.let {
@@ -132,6 +151,7 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         instance = null
+        cancelFocusResume()
         try {
             unregisterReceiver(noisyReceiver)
         } catch (e: IllegalArgumentException) {
@@ -176,6 +196,7 @@ class PlaybackService : Service() {
     }
 
     private fun shutdown() {
+        cancelFocusResume()
         releaseWakeLock()
         abandonFocus()
         resumeOnFocusGain = false
@@ -230,6 +251,28 @@ class PlaybackService : Service() {
     private fun abandonFocus() {
         focusRequest?.let { AudioManagerCompat.abandonAudioFocusRequest(audioManager, it) }
         focusRequest = null
+    }
+
+    private fun scheduleFocusResume() {
+        cancelFocusResume()
+        val generation = focusResumeGeneration
+        val resume = Runnable {
+            if (generation == focusResumeGeneration && resumeOnFocusGain) {
+                pendingFocusResume = null
+                resumeOnFocusGain = false
+                // Rebuild CPAL/AAudio and reopen the decoder at its last position.
+                // A plain PLAY can resume a route-invalidated stream and crackle.
+                VeyraBridge.send(VeyraBridge.CMD_RECOVER_OUTPUT)
+            }
+        }
+        pendingFocusResume = resume
+        main.postDelayed(resume, FOCUS_RESUME_DELAY_MS)
+    }
+
+    private fun cancelFocusResume() {
+        focusResumeGeneration += 1
+        pendingFocusResume?.let(main::removeCallbacks)
+        pendingFocusResume = null
     }
 
     private fun acquireWakeLock() {
@@ -354,6 +397,7 @@ class PlaybackService : Service() {
     companion object {
         private const val TAG = "PlaybackService"
         private const val CHANNEL_ID = "veyra_playback"
+        private const val FOCUS_RESUME_DELAY_MS = 450L
         private const val NOTIFICATION_ID = 4201
         private const val WAKE_LOCK_TIMEOUT_MS = 6 * 60 * 60 * 1000L
 

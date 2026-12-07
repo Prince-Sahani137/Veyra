@@ -28,6 +28,7 @@ export function ImportedItems({ playlistId, rows, localArtwork }: { playlistId: 
 
   if (rows.length === 0) return null;
 
+  const queueSaved = rows.every((row) => row.item.source === "queue");
   const playable = rows.flatMap((row) => (row.ref ? [row.ref] : []));
   const unmatched = rows.length - playable.length;
   // Row i starts playback at its position among the playable refs only.
@@ -54,10 +55,10 @@ export function ImportedItems({ playlistId, rows, localArtwork }: { playlistId: 
   }
 
   return (
-    <section className="mt-8" aria-label="Imported songs">
+    <section className="mt-8" aria-label={queueSaved ? "Saved queue tracks" : "Imported songs"}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[13px] font-medium text-ink">Imported songs</h2>
+          <h2 className="text-[13px] font-medium text-ink">{queueSaved ? "Tracks in this playlist" : "Imported songs"}</h2>
           <p className="mt-0.5 text-[12px] text-ink-3">
             {playable.length} matched{unmatched > 0 ? ` · ${unmatched} without a match` : ""}
           </p>
@@ -70,9 +71,9 @@ export function ImportedItems({ playlistId, rows, localArtwork }: { playlistId: 
             icon={<Play size={13} aria-hidden />}
             onClick={() => void playRefs(playable, 0)}
           >
-            Play matched
+            {queueSaved ? "Play playlist" : "Play matched"}
           </Button>
-          <Button
+          {!queueSaved && <Button
             size="sm"
             variant="secondary"
             disabled={rematching}
@@ -86,7 +87,7 @@ export function ImportedItems({ playlistId, rows, localArtwork }: { playlistId: 
             onClick={() => void rematch()}
           >
             Re-match
-          </Button>
+          </Button>}
         </div>
       </div>
       <ul className="mt-3 divide-y divide-line/60 rounded-xl border border-line/70">

@@ -25,6 +25,7 @@ const playlist = {
   createdAt: "2026-11-28T00:00:00Z",
   updatedAt: "2026-11-28T00:00:00Z",
   trackIds: [track.id],
+  importedCount: 0,
 };
 
 describe("native library persistence", () => {

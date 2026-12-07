@@ -34,6 +34,8 @@ pub enum MediaCommand {
     SeekTo(u64),
     /// Relative seek in milliseconds (negative = backwards).
     SeekBy(i64),
+    /// Reopen the audio output after an Android audio-focus route transition.
+    RecoverOutput,
     /// Bring the main window to the front.
     Raise,
     Quit,
@@ -56,9 +58,6 @@ impl AppController {
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
-        // Unminimizing is a desktop-only Tauri API. Android has no desktop
-        // window manager, so keep this call out of mobile target builds.
-        #[cfg(desktop)]
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
@@ -74,6 +73,10 @@ impl PlayerController for AppController {
             MediaCommand::Quit => {
                 self.app.exit(0);
                 Ok(())
+            }
+            MediaCommand::RecoverOutput => {
+                let state = self.app.state::<AppState>();
+                state.player.engine()?.recover_output(true).map(|_| ())
             }
             transport => {
                 let state = self.app.state::<AppState>();
@@ -101,7 +104,7 @@ impl PlayerController for AppController {
                         };
                         engine.seek(target).map(|_| ())
                     }
-                    MediaCommand::Raise | MediaCommand::Quit => Ok(()),
+                    MediaCommand::Raise | MediaCommand::Quit | MediaCommand::RecoverOutput => Ok(()),
                 }
             }
         }

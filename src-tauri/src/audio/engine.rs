@@ -185,6 +185,11 @@ enum EngineCommand {
         device_id: Option<String>,
         reply: Reply,
     },
+    /// Rebuild the output stream after Android audio focus/route transitions.
+    RecoverOutput {
+        resume: bool,
+        reply: Reply,
+    },
     Gapless {
         enabled: bool,
         reply: Reply,
@@ -349,6 +354,12 @@ impl EngineHandle {
 
     pub fn set_device(&self, device_id: Option<String>) -> Result<PlayerSnapshot, AppError> {
         self.request(|reply| EngineCommand::SetDevice { device_id, reply })
+    }
+
+    /// Reopens the audio output and current decoder at the last audible position.
+    /// Used after Android voice-search/assistant overlays invalidate the AAudio route.
+    pub fn recover_output(&self, resume: bool) -> Result<PlayerSnapshot, AppError> {
+        self.request(|reply| EngineCommand::RecoverOutput { resume, reply })
     }
 
     pub fn set_gapless(&self, enabled: bool) -> Result<PlayerSnapshot, AppError> {
@@ -759,6 +770,14 @@ impl EngineWorker {
                 Ok(EngineCommand::SetDevice { device_id, reply }) => {
                     reply.send(self.set_device(device_id)).ok();
                 }
+                Ok(EngineCommand::RecoverOutput { resume, reply }) => {
+                    self.begin_recovery_with_resume(
+                        "Android audio route changed after an audio-focus transition",
+                        Some(resume),
+                        false,
+                    );
+                    reply.send(Ok(self.publish())).ok();
+                }
                 Ok(EngineCommand::Gapless { enabled, reply }) => {
                     self.gapless = enabled;
                     self.snapshot.gapless = enabled;
@@ -812,12 +831,28 @@ impl EngineWorker {
     /// attempts are driven from `drive_recovery`, which leaves the worker free
     /// to answer commands between attempts.
     fn begin_recovery(&mut self, reason: &str) {
-        if self.recovery.is_some() {
+        self.begin_recovery_with_resume(reason, None, true);
+    }
+
+    fn begin_recovery_with_resume(
+        &mut self,
+        reason: &str,
+        resume_override: Option<bool>,
+        report_error: bool,
+    ) {
+        if let Some(recovery) = self.recovery.as_mut() {
+            if let Some(resume) = resume_override {
+                recovery.was_playing = resume && self.snapshot.track.is_some();
+            }
+            return;
+        }
+        if self.snapshot.track.is_none() {
             return;
         }
         let position_ms = self.shared.position_ms(self.config.sample_rate);
-        let was_playing =
-            self.shared.playing.load(Ordering::Acquire) && self.snapshot.track.is_some();
+        let was_playing = resume_override.unwrap_or_else(|| {
+            self.shared.playing.load(Ordering::Acquire) && self.snapshot.track.is_some()
+        });
         self.shared.playing.store(false, Ordering::Release);
         // Cancel the current decoder before the old stream is dropped. This
         // guarantees it cannot spin on a ring whose consumer disappeared.
@@ -846,10 +881,12 @@ impl EngineWorker {
 
         self.snapshot.position_ms = position_ms;
         self.snapshot.status = PlaybackStatus::Buffering;
-        self.sink
-            .send(PlayerEvent::Error(AppError::audio_device_lost(
-                "Playback will resume on the next working output.",
-            )));
+        if report_error {
+            self.sink
+                .send(PlayerEvent::Error(AppError::audio_device_lost(
+                    "Playback will resume on the next working output.",
+                )));
+        }
         self.recovery = Some(RecoveryState {
             reason: reason.to_owned(),
             attempts: 0,
@@ -2689,6 +2726,48 @@ mod tests {
             "position drifted from {} to {}",
             before.position_ms,
             recovered.position_ms
+        );
+    }
+
+    #[test]
+    fn android_focus_recovery_reopens_output_and_resumes_current_track() {
+        let events = Arc::new(RecordingEvents::default());
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(two_device_backend()),
+            Arc::clone(&events) as Arc<dyn PlayerEventSink>,
+            scripted_factory(),
+            None,
+            None,
+        )
+        .expect("engine");
+        handle
+            .play(vec![real_track("one"), real_track("two")], 0)
+            .expect("play");
+        let before = wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing && snapshot.position_ms >= 30
+        });
+
+        handle.pause().expect("pause for transient audio focus loss");
+        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Paused);
+        handle
+            .recover_output(true)
+            .expect("request Android output recovery");
+
+        let after = wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+                && snapshot.track.as_ref().is_some_and(|track| track.id == "one")
+        });
+        assert_eq!(after.queue_index, Some(0));
+        assert_eq!(after.queue_len, 2);
+        assert!(
+            after.position_ms.abs_diff(before.position_ms) <= 750,
+            "position drifted from {} to {}",
+            before.position_ms,
+            after.position_ms
+        );
+        assert!(
+            events.errors.lock().expect("errors").is_empty(),
+            "a successful focus-route rebuild should not report a playback error"
         );
     }
 
