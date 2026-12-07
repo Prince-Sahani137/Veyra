@@ -70,7 +70,8 @@ const GLASS =
 
 function MiniPlayer() {
   const track = usePlayerStore((state) => state.snapshot.track);
-  const playing = usePlayerStore((state) => state.snapshot.status === "playing");
+  const status = usePlayerStore((state) => state.snapshot.status);
+  const playing = status === "playing" || status === "buffering";
   const positionMs = usePlayerStore((state) => state.snapshot.positionMs);
   const durationMs = usePlayerStore((state) => state.snapshot.durationMs);
   const pending = usePlayerStore((state) => state.pending);
@@ -92,7 +93,9 @@ function MiniPlayer() {
           <Artwork src={track.artworkUrl} alt="" className="h-12 w-12 shrink-0 rounded-[14px]" />
           <span className="min-w-0">
             <span className="block truncate text-[14px] font-semibold text-ink">{track.title}</span>
-            <span className="block truncate text-[12px] text-ink-2">{track.artist}</span>
+            <span className="block truncate text-[12px] text-ink-2">
+              {status === "buffering" ? "Buffering audio…" : track.artist}
+            </span>
           </span>
         </button>
         <button

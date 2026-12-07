@@ -25,7 +25,14 @@ use super::source::{CancelSignal, RemoteConfig, Source};
 
 const COMMAND_CAPACITY: usize = 64;
 const JOB_CAPACITY: usize = 4;
-const RING_FRAMES: usize = 96_000;
+const RING_FRAMES: usize = 192_000; // Four seconds at 48 kHz; absorbs brief source/network stalls.
+
+fn remote_buffer_target_frames(sample_rate: u32) -> u64 {
+    let preferred = u64::from(sample_rate) * 1_250 / 1_000;
+    // Keep enough ring capacity for decoder jitter and ensure unusual high-rate
+    // output devices can still satisfy the target without filling the whole ring.
+    preferred.min((RING_FRAMES as u64) * 3 / 4)
+}
 /// Bounded device recovery. The first attempt is immediate; later ones back
 /// off for up to 3 s because after a Bluetooth sink drops, PipeWire/PulseAudio
 /// can take a couple of seconds to move the default output to a live device.
@@ -1254,6 +1261,14 @@ impl EngineWorker {
         self.recovery = None;
         self.reopen = None;
         self.shared.playing.store(false, Ordering::Release);
+        let buffer_target_frames = if matches!(&track.source, TrackSource::Remote(_)) {
+            remote_buffer_target_frames(self.config.sample_rate)
+        } else {
+            0
+        };
+        self.shared
+            .buffer_target_frames
+            .store(buffer_target_frames, Ordering::Release);
         self.generation = self.generation.wrapping_add(1).max(1);
         let generation = self.generation;
         self.shared.generation.store(generation, Ordering::Release);
@@ -1306,6 +1321,7 @@ impl EngineWorker {
         // Wake a decoder blocked on a remote read so Stop/Next feels instant.
         self.replace_active_cancel();
         self.shared.playing.store(false, Ordering::Release);
+        self.shared.buffer_target_frames.store(0, Ordering::Release);
         self.recovery = None;
         self.reopen = None;
         self.generation = self.generation.wrapping_add(1).max(1);
@@ -1421,7 +1437,6 @@ impl EngineWorker {
         }
         if !self.finished
             && self.shared.playing.load(Ordering::Acquire)
-            && self.shared.active_generation.load(Ordering::Acquire) == self.generation
             && self.shared.starved_generation.load(Ordering::Acquire) == self.generation
         {
             let since = self
@@ -1665,6 +1680,7 @@ struct DecoderStream {
     seek_ms: u64,
     decoded_frames: u64,
     force: bool,
+    buffer_target_frames: u64,
     /// Per-generation filter state, so a seek or track change never leaks EQ
     /// history into the next song.
     dsp: DspChain,
@@ -1677,6 +1693,7 @@ impl DecoderStream {
         seek_ms: u64,
         force: bool,
         replaygain: super::dsp::ReplayGain,
+        buffer_target_frames: u64,
     ) -> Self {
         let dsp = DspChain::new(decoder.output_rate(), decoder.channels(), replaygain);
         Self {
@@ -1685,6 +1702,7 @@ impl DecoderStream {
             seek_ms,
             decoded_frames: 0,
             force,
+            buffer_target_frames,
             dsp,
         }
     }
@@ -1739,8 +1757,19 @@ fn decoder_worker(
                                     .local_path()
                                     .map(replaygain_for)
                                     .unwrap_or_default();
+                                let buffer_target_frames =
+                                    if matches!(&track.source, TrackSource::Remote(_)) {
+                                        remote_buffer_target_frames(config.sample_rate)
+                                    } else {
+                                        0
+                                    };
                                 standby = Some(DecoderStream::new(
-                                    generation, decoder, seek_ms, false, replaygain,
+                                    generation,
+                                    decoder,
+                                    seek_ms,
+                                    false,
+                                    replaygain,
+                                    buffer_target_frames,
                                 ));
                             }
                             Err(error) => {
@@ -1770,10 +1799,26 @@ fn decoder_worker(
                             cancel,
                         ) {
                             Ok(decoder) => {
+                                let duration_ms = decoder.duration_ms();
+                                let buffer_target_frames =
+                                    if matches!(&track.source, TrackSource::Remote(_)) {
+                                        remote_buffer_target_frames(config.sample_rate)
+                                    } else {
+                                        0
+                                    };
+                                if generation == shared.generation.load(Ordering::Acquire) {
+                                    shared
+                                        .buffer_target_frames
+                                        .store(buffer_target_frames, Ordering::Release);
+                                    let total_frames = duration_ms
+                                        .saturating_mul(u64::from(decoder.output_rate()))
+                                        / 1_000;
+                                    shared.track_frames.store(total_frames, Ordering::Release);
+                                }
                                 results
                                     .try_send(DecodeResult::Opened {
                                         generation,
-                                        duration_ms: decoder.duration_ms(),
+                                        duration_ms,
                                     })
                                     .ok();
                                 let replaygain = track
@@ -1782,7 +1827,12 @@ fn decoder_worker(
                                     .map(replaygain_for)
                                     .unwrap_or_default();
                                 active = Some(DecoderStream::new(
-                                    generation, decoder, seek_ms, force, replaygain,
+                                    generation,
+                                    decoder,
+                                    seek_ms,
+                                    force,
+                                    replaygain,
+                                    buffer_target_frames,
                                 ));
                                 standby = None;
                             }
@@ -1841,6 +1891,7 @@ fn decoder_worker(
                             .saturating_mul(u64::from(stream.decoder.output_rate()))
                             / 1_000,
                         seek_offset_ms: seek_ms,
+                        buffer_target_frames: stream.buffer_target_frames,
                         samples: frame_samples(samples),
                     };
                     let mut pending = frame;
@@ -1882,9 +1933,14 @@ fn decoder_worker(
                         generation: stream.generation,
                     })
                     .ok();
-                // Seamless handoff: the next chunk pushed to the same ring is
-                // the standby stream's first frame, tagged with its generation.
+                // Seamless handoff: reset the decoded counter before the
+                // standby decoder starts publishing its own generation. The
+                // callback uses that count to decide when remote audio is safe
+                // to start or resume, including at a gapless boundary.
                 active = standby.take();
+                if active.is_some() {
+                    shared.decoded_frames.store(0, Ordering::Release);
+                }
             }
             Err(error) => {
                 results
@@ -1957,6 +2013,15 @@ mod tests {
     use crate::audio::decoder::DecodedChunk;
     use std::sync::Mutex;
     use std::time::Instant;
+
+    #[test]
+    fn remote_buffer_target_fits_inside_the_audio_ring() {
+        assert_eq!(remote_buffer_target_frames(48_000), 60_000);
+        assert_eq!(
+            remote_buffer_target_frames(192_000),
+            (RING_FRAMES as u64) * 3 / 4
+        );
+    }
 
     #[test]
     fn lazy_remote_urls_resolve_only_when_opened() {

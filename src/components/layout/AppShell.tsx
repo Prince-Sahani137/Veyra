@@ -65,9 +65,9 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
-          <TitleBar />
-          <main ref={main} className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[1440px] px-5 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] pt-6 sm:px-6 md:pb-14">
+          {!mobile && <TitleBar />}
+          <main ref={main} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <div className={`mx-auto w-full max-w-[1440px] px-5 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 md:pb-14 ${mobile ? "pt-[calc(1rem+env(safe-area-inset-top,0px))]" : "pt-6"}`}>
               <DataState>
                 <Suspense fallback={<LoadingState rows={5} />}>
                   <PageTransition />

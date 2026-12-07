@@ -94,15 +94,17 @@ export function MobileNowPlaying() {
             <span className="h-12 w-12" aria-hidden />
           </header>
 
-          <div className="relative flex min-h-0 flex-1 flex-col px-6">
+          <div className="relative flex min-h-0 flex-1 flex-col px-5">
             {view === "player" ? (
-              <div className="flex min-h-0 flex-1 flex-col justify-center gap-7">
-                <Artwork
-                  src={track?.artworkUrl}
-                  alt={track ? `${track.title} artwork` : "No track selected"}
-                  priority
-                  className="art-frame mx-auto aspect-square w-full max-w-[min(100%,46vh)] rounded-[28px]"
-                />
+              <div className="flex min-h-0 flex-1 flex-col justify-center gap-5 py-2">
+                <div className="flex min-h-0 flex-1 items-center justify-center">
+                  <Artwork
+                    src={track?.artworkUrl}
+                    alt={track ? `${track.title} artwork` : "No track selected"}
+                    priority
+                    className="art-frame aspect-square h-full max-h-[min(42vh,calc(100dvh-22rem))] w-auto max-w-full rounded-[24px]"
+                  />
+                </div>
                 <TrackTitle />
               </div>
             ) : (
@@ -128,7 +130,7 @@ export function MobileNowPlaying() {
             )}
           </div>
 
-          <footer className="relative shrink-0 px-6 pb-[max(env(safe-area-inset-bottom,0px),1.25rem)] pt-3">
+          <footer className="relative shrink-0 px-5 pb-[max(env(safe-area-inset-bottom,0px),1rem)] pt-2">
             <ProgressBar />
             <Transport />
             <div className="mt-2 flex items-center justify-center gap-3">
@@ -145,11 +147,14 @@ export function MobileNowPlaying() {
 
 function TrackTitle() {
   const track = usePlayerStore((state) => state.snapshot.track);
+  const buffering = usePlayerStore((state) => state.snapshot.status === "buffering");
   return (
     <div className="flex items-center gap-3">
       <div className="min-w-0 flex-1">
         <p className="truncate text-[24px] font-bold leading-tight tracking-[-0.01em]">{track?.title ?? "Nothing playing"}</p>
-        <p className="mt-0.5 truncate text-[15px] text-ink-2">{track?.artist ?? ""}</p>
+        <p className="mt-0.5 truncate text-[15px] text-ink-2">
+          {buffering ? "Buffering audio…" : track?.artist ?? ""}
+        </p>
       </div>
       {track && (
         <LikeButton
@@ -202,11 +207,11 @@ function Transport() {
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const cycleRepeat = usePlayerStore((state) => state.cycleRepeat);
   const disabled = pending || !snapshot.track;
-  const playing = snapshot.status === "playing";
+  const playing = snapshot.status === "playing" || snapshot.status === "buffering";
   const side = "grid h-12 w-12 place-items-center rounded-full transition-transform active:scale-90 disabled:opacity-35";
 
   return (
-    <div className="mt-3 flex items-center justify-between">
+    <div className="mt-2 flex items-center justify-between">
       <button
         type="button"
         aria-label={snapshot.shuffle ? "Disable shuffle" : "Enable shuffle"}
@@ -225,7 +230,7 @@ function Transport() {
         aria-label={playing ? "Pause" : "Play"}
         disabled={disabled}
         onClick={() => void toggle()}
-        className="grid h-[72px] w-[72px] place-items-center rounded-full bg-accent text-on-accent transition-transform active:scale-95 disabled:opacity-40"
+        className="grid h-16 w-16 place-items-center rounded-full bg-accent text-on-accent transition-transform active:scale-95 disabled:opacity-40"
       >
         {playing ? (
           <Pause size={30} fill="currentColor" aria-hidden />
