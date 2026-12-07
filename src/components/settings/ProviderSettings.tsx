@@ -13,7 +13,7 @@ import { cn } from "@/utils/cn";
 const CAPABILITY_COPY: Record<ProviderId, string> = {
   jamendo: "Search a free Creative Commons catalogue and stream licensed tracks in Veyra.",
   spotify: "",
-  ytmusic: "Search YouTube Music, stream, and download audio through yt-dlp (ffmpeg for saved files). Personal, local builds only.",
+  ytmusic: "Unofficial YouTube Music integration powered by yt-dlp. Intended for personal use; not affiliated with YouTube. Availability may change.",
 };
 
 function statusLabel(provider: ProviderStatus): string {
@@ -225,8 +225,8 @@ function YtMusicCard({ provider, onChanged }: { provider: ProviderStatus; onChan
       <p className="mt-3 flex items-start gap-1.5 rounded-[10px] border border-amber-300/20 bg-amber-300/[0.05] px-3 py-2 text-[11px] leading-relaxed text-ink-2">
         <TriangleAlert size={12} className="mt-0.5 shrink-0 text-amber-300/80" aria-hidden />
         <span>
-          Unofficial and unlicensed: personal use only. This provider is compiled out of release
-          builds and is off until you enable it.
+          Unofficial and unlicensed integration, intended for personal use only.
+          Veyra is not affiliated with YouTube. Availability may change.
         </span>
       </p>
     </ProviderCard>

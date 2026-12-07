@@ -1,6 +1,6 @@
 [package]
 name = "veyra"
-version = "0.1.0"
+version = "0.1.1"
 description = "A premium desktop music player"
 authors = ["Prince Sahani"]
 edition = "2021"
