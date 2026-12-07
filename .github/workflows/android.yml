@@ -58,7 +58,11 @@ jobs:
         run: cargo metadata --format-version 1 > /dev/null
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          # Install only platform-tools here. The deprecated standalone
+          # 'tools' SDK package is no longer published by Google.
+          packages: platform-tools
 
       - name: Install Android 17 SDK platform and NDK
         run: |
