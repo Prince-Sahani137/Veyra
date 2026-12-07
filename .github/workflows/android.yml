@@ -43,6 +43,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+
       - name: Set up Rust with the Android target
         uses: dtolnay/rust-toolchain@stable
         with:
