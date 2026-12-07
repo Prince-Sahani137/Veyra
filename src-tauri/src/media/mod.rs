@@ -58,6 +58,9 @@ impl AppController {
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
+        // Tauri's unminimize API is desktop-only; Android has no
+        // desktop window manager, so exclude this call from mobile builds.
+        #[cfg(desktop)]
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
