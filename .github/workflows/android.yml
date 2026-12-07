@@ -70,7 +70,14 @@ jobs:
           # Install it before Gradle starts so AGP won't try an on-demand install.
           sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;${NDK_VERSION}"
           test -f "${ANDROID_HOME}/platforms/android-37.0/source.properties"
-          echo "NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          ANDROID_LINKER="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          test -x "$ANDROID_LINKER"
+          {
+            echo "NDK_HOME=${NDK_HOME}"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${ANDROID_LINKER}"
+          } >> "$GITHUB_ENV"
+          "$ANDROID_LINKER" --version
 
       - name: Install JavaScript dependencies
         run: npm ci

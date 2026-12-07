@@ -8,7 +8,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        minSdk = 24
+        minSdk = 26
         // VeyraBridge is called from native code, so R8 must not rename or drop it.
         consumerProguardFiles("consumer-rules.pro")
     }

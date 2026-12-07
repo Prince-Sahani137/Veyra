@@ -22,7 +22,7 @@ const settingsPath = existsSync(`${generatedRoot}/settings.gradle.kts`)
   ? `${generatedRoot}/settings.gradle.kts`
   : `${generatedRoot}/settings.gradle`;
 
-const MIN_SDK = 24;
+const MIN_SDK = 26;
 const COMPILE_API = 37;
 const TARGET_API = 37;
 const PYTHON_VERSION = "3.12";

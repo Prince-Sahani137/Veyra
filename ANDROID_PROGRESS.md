@@ -20,7 +20,7 @@ Android now uses the embedded Python bridge.
    runs `cargo metadata` so its own build workspace can resolve the missing entries.
 2. **Run the Android workflow** (`android.yml`). It generates the Gradle project when
    `src-tauri/gen/android` is missing, then runs `scripts/android-patch-project.mjs`, which
-   adds `INTERNET` to the manifest and enforces `minSdk = 24` (and fails the build if it
+   adds `INTERNET` to the manifest and enforces `minSdk = 26` (and fails the build if it
    cannot). Commit the generated `gen/android` once it works.
 3. **Desktop must stay green:** `npm run lint && npm run typecheck && npm test`, and in
    `src-tauri/`: `cargo fmt --check && cargo clippy --locked && cargo test --locked`.
@@ -30,7 +30,7 @@ Android now uses the embedded Python bridge.
 | Area | Change | Files |
 |------|--------|-------|
 | **yt-dlp on Android** | The real yt-dlp runs inside an embedded Python (Chaquopy). Rust's `run()` calls it over JNI with the same arguments as desktop, so the client chain, caching, prefetch and error handling are shared. Calls are serialised in Python (stdout is process-global) and time out on the Rust side. | `plugins/veyra-android/python/veyra_ytdlp.py`, `YtDlp.kt`, `VeyraBridge.runYtDlp`, `platform/android_media.rs::ytdlp_run`, `ytmusic.rs::run` |
-| Build wiring | `scripts/android-patch-project.mjs` (run by `android.yml` after `tauri android init`) configures Chaquopy through the modern plugin DSL, pins yt-dlp/certifi, enforces API 37 and minSdk 24, limits the first build to ARM64, and copies the Python bridge into the app module. CI sets up Python 3.12. | `scripts/android-patch-project.mjs`, `.github/workflows/android.yml` |
+| Build wiring | `scripts/android-patch-project.mjs` (run by `android.yml` after `tauri android init`) configures Chaquopy through the modern plugin DSL, pins yt-dlp/certifi, enforces API 37 and minSdk 26, limits the first build to ARM64, and copies the Python bridge into the app module. CI sets up Python 3.12. | `scripts/android-patch-project.mjs`, `.github/workflows/android.yml` |
 | Fallback resolver | If yt-dlp is missing or every client fails, a native InnerTube resolver (`ANDROID_VR`, then `IOS`) is tried. Unit-tested on desktop. | `providers/android_stream.rs`, `ytmusic.rs::resolve_stream_url` |
 | Hooks into yt-dlp provider | `detect()` always succeeds on Android; `run()` and `resolve_stream_url` are the only changed functions. The desktop yt-dlp body is unchanged (`resolve_stream_url_ytdlp`). | `providers/ytmusic.rs` |
 | Secure credentials | `KeystoreStore`: AES-GCM key in the Android Keystore, ciphertext in private SharedPreferences, reached over the existing JNI link. Spotify sign-in can now store tokens. | `credentials/mod.rs`, `SecretStore.kt`, `VeyraBridge.kt`, `platform/android_media.rs`, `platform/android.rs` |
@@ -42,7 +42,7 @@ Android now uses the embedded Python bridge.
 ## Still unverified (most likely first errors)
 
 - **Chaquopy** is now configured as plugin `17.2.0` through the modern Gradle plugins DSL.
-  The patch script pins Python 3.12, yt-dlp `2026.12.6`, and certifi `2026.10.23`. This has
+  The app's Android minimum is API 26 because cpal 0.18's AAudio backend requires it. The patch script pins Python 3.12, yt-dlp `2026.12.6`, and certifi `2026.10.23`. This has
   been syntax-checked with a synthetic generated Gradle project, but not run through Gradle.
   The APK grows by roughly 30-40 MB. Release builds need `abiFilters` for every ABI you ship.
 - yt-dlp's full YouTube support may require `yt-dlp-ejs` and a supported JavaScript runtime.
@@ -55,7 +55,7 @@ Android now uses the embedded Python bridge.
 - The reflection calls in `YtDlp.kt` into Chaquopy have never run on Android. Initialization
   and invocation are now serialized in Kotlin; actual runtime compatibility remains unverified.
 
-- `cpal` 0.18 on Android (needs an Oboe/AAudio backend), `tracing-android` 0.2, `jni` 0.21 against
+- `cpal` 0.18 on Android (AAudio; API 26 minimum), `tracing-android` 0.2, `jni` 0.21 against
   Tauri's glue, `tauri` feature `tray-icon` on the Android target.
 - JNI symbol names must match the Kotlin package `io.github.princesahani.veyra.playback`.
 - The new JNI helpers (`call_bool`, `secret_get`) in `android_media.rs` have never been compiled.
