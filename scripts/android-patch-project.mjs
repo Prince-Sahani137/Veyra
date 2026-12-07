@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
 } from "node:fs";
 
@@ -45,6 +46,50 @@ function writeIfChanged(path, before, after, label) {
   writeFileSync(path, after);
   console.log(label);
   return true;
+}
+
+function findFilesRecursively(directory, filename) {
+  if (!existsSync(directory)) return [];
+  const found = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entryPath = `${directory}/${entry.name}`;
+    if (entry.isDirectory()) {
+      found.push(...findFilesRecursively(entryPath, filename));
+    } else if (entry.isFile() && entry.name === filename) {
+      found.push(entryPath);
+    }
+  }
+  return found;
+}
+
+function restrictTauriRustFlavorsToArm64() {
+  const searchRoot = `${generatedRoot}/buildSrc/src/main/java`;
+  const candidates = findFilesRecursively(searchRoot, "RustPlugin.kt");
+  if (candidates.length !== 1) {
+    fail(`expected exactly one generated RustPlugin.kt under ${searchRoot}, found ${candidates.length}`);
+  }
+
+  const path = candidates[0];
+  const before = readRequired(path);
+  let after = before;
+  const declarations = [
+    ["defaultAbiList", 'val defaultAbiList = listOf("arm64-v8a")'],
+    ["abiList", 'val abiList = listOf("arm64-v8a")'],
+    ["defaultArchList", 'val defaultArchList = listOf("arm64")'],
+    ["archList", 'val archList = listOf("arm64")'],
+    ["targetsList", 'val targetsList = listOf("aarch64")'],
+  ];
+
+  for (const [name, replacement] of declarations) {
+    const line = new RegExp(`^[ \\t]*val\\s+${name}\\s*=.*$`, "m");
+    if (!line.test(after)) fail(`could not find ${name} declaration in ${path}`);
+    after = after.replace(line, (original) => {
+      const indent = original.match(/^[ \\t]*/)?.[0] ?? "";
+      return `${indent}${replacement}`;
+    });
+  }
+
+  writeIfChanged(path, before, after, "Restricted Tauri Rust ABI flavors to arm64-v8a/aarch64.");
 }
 
 // Find the closing brace of a Gradle block while ignoring braces in strings
@@ -223,6 +268,8 @@ writeIfChanged(rootGradlePath, readFileSync(rootGradlePath, "utf8"), rootGradle,
 let settings = readRequired(settingsPath);
 const patchedSettings = ensureMavenCentral(settings);
 writeIfChanged(settingsPath, settings, patchedSettings, "Ensured mavenCentral() is available for Gradle plugins.");
+
+restrictTauriRustFlavorsToArm64();
 
 const pythonSource = "src-tauri/plugins/veyra-android/python/veyra_ytdlp.py";
 const pythonTarget = `${appRoot}/src/main/python/veyra_ytdlp.py`;
