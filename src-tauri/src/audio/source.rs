@@ -23,7 +23,7 @@ use url::Url;
 use crate::util::error::AppError;
 
 /// How many bytes one HTTP range request asks for.
-pub const READ_AHEAD_BYTES: usize = 1024 * 1024;
+pub const READ_AHEAD_BYTES: usize = 512 * 1024;
 /// Upper bound for a server that ignores `Range` and answers with the whole body.
 pub const MAX_BUFFERED_BYTES: u64 = 512 * 1024 * 1024;
 /// Redirect hops a stream request may follow before giving up.
