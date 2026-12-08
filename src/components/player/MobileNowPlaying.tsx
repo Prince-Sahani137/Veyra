@@ -1,18 +1,23 @@
 import { AnimatePresence, motion, useDragControls } from "framer-motion";
 import { createPortal } from "react-dom";
 import { useCallback, useState, type CSSProperties } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { Artwork } from "@/components/artwork/Artwork";
 import { LikeButton } from "@/components/cards/LikeButton";
+import { DropdownMenu, type MenuItem } from "@/components/common/DropdownMenu";
 import { Equalizer, SymbolIcon } from "@/components/mobile/MobileUI";
 import { LyricsPanel } from "@/components/player/LyricsPanel";
 import { QueueList } from "@/components/player/QueueList";
 import { useBackClose } from "@/hooks/useBackClose";
 import { usePlayerStore } from "@/stores/playerStore";
+import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
+import { libraryKeys } from "@/stores/libraryStore";
 import { cn } from "@/utils/cn";
 import { formatClock } from "@/utils/mobileFormat";
+import { shuffled } from "@/utils/discovery";
 import { summaryToProviderTrack } from "@/utils/online";
 
 type View = "player" | "lyrics" | "queue";
@@ -28,6 +33,9 @@ export function MobileNowPlaying() {
   const setOpen = useUiStore((state) => state.setNowPlayingOpen);
   const snapshot = usePlayerStore((state) => state.snapshot);
   const [view, setView] = useState<View>("player");
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const pushToast = useToastStore((state) => state.push);
   const drag = useDragControls();
   const track = snapshot.track;
   const lyricsOpen = view === "lyrics";
@@ -36,8 +44,80 @@ export function MobileNowPlaying() {
   const close = useCallback(() => setOpen(false), [setOpen]);
   useBackClose(open, close);
 
+  const handleShuffle = async () => {
+    const queueData = queryClient.getQueryData<{ entries: Array<{ trackId: string }>; currentIndex: number | null }>(libraryKeys.queue());
+    const entries = queueData?.entries ?? [];
+    if (entries.length <= 1) return;
+    const previousEntries = [...entries];
+    const currentIndex = queueData?.currentIndex ?? null;
+    const startIndex = (currentIndex ?? -1) + 1;
+    const toShuffle = previousEntries.slice(startIndex);
+    if (toShuffle.length <= 1) return;
+    const shuffledRefs = shuffled(toShuffle.map((e) => ({ kind: "local" as const, trackId: e.trackId })));
+    // Optimistic update: keep current + played tracks at top, shuffle only upcoming
+    queryClient.setQueryData(libraryKeys.queue(), (old: typeof queueData) => {
+      if (!old) return old;
+      const newEntries = [
+        ...old.entries.slice(0, startIndex),
+        ...shuffledRefs.map((ref, idx) => {
+          const original = toShuffle.find((e) => e && e.trackId === (ref.kind === "local" ? ref.trackId : ""));
+          return original ? { ...original, position: startIndex + idx } : null;
+        }).filter((e): e is NonNullable<typeof e> => e !== null),
+      ];
+      const currentEntry = currentIndex !== null ? old.entries[currentIndex] : null;
+      const newCurrentIndex = currentEntry != null ? newEntries.findIndex((e) => e.trackId === currentEntry.trackId) : -1;
+      return { ...old, entries: newEntries, currentIndex: newCurrentIndex >= 0 ? newCurrentIndex : null };
+    });
+    try {
+      const { queueService } = await import("@/services/queue");
+      await queueService.shuffle();
+      await queryClient.invalidateQueries({ queryKey: libraryKeys.queue() });
+    } catch (error) {
+      // Rollback on error
+      queryClient.setQueryData(libraryKeys.queue(), (old: typeof queueData) => {
+        if (!old) return old;
+        return { ...old, entries: previousEntries, currentIndex };
+      });
+      pushToast(error instanceof Error ? error.message : "Could not shuffle queue");
+    }
+  };
+
+  const menuItems: MenuItem[] = [
+    {
+      id: "queue",
+      label: "Queue",
+      icon: <SymbolIcon name="queue_music" className="text-[16px]" />,
+      onSelect: () => setView("queue"),
+    },
+    {
+      id: "lyrics",
+      label: "Lyrics",
+      icon: <SymbolIcon name="lyrics" className="text-[16px]" />,
+      onSelect: () => setView("lyrics"),
+    },
+    {
+      id: "queue-page",
+      label: "Open queue page",
+      icon: <SymbolIcon name="open_in_new" className="text-[16px]" />,
+      onSelect: () => {
+        close();
+        navigate("/queue");
+      },
+    },
+    {
+      id: "sound",
+      label: "Equalizer & sound",
+      separatorBefore: true,
+      icon: <SymbolIcon name="graphic_eq" className="text-[16px]" />,
+      onSelect: () => {
+        close();
+        navigate("/settings");
+      },
+    },
+  ];
+
   return createPortal(
-    <AnimatePresence>
+    <AnimatePresence onExitComplete={() => setView("player")}>
       {open && (
         <motion.div
           role="dialog"
@@ -90,9 +170,15 @@ export function MobileNowPlaying() {
                 </span>
               </div>
               {view === "player" ? (
-                <Link to="/queue" aria-label="More options" className="stitch-icon-btn">
-                  <SymbolIcon name="more_horiz" className="text-[24px]" />
-                </Link>
+                <DropdownMenu
+                  align="end"
+                  items={menuItems}
+                  trigger={(props) => (
+                    <button {...props} type="button" aria-label="More options" className="stitch-icon-btn">
+                      <SymbolIcon name="more_horiz" className="text-[24px]" />
+                    </button>
+                  )}
+                />
               ) : (
                 <button
                   type="button"
@@ -141,10 +227,14 @@ export function MobileNowPlaying() {
                       <SymbolIcon name="lyrics" className="text-[17px]" />
                       <span className="stitch-label-md">Lyrics</span>
                     </button>
-                    <Link to="/queue" className="stitch-glass-chip px-3.5 py-1.5 text-ink">
+                    <button
+                      type="button"
+                      onClick={() => setView("queue")}
+                      className="stitch-glass-chip px-3.5 py-1.5 text-ink"
+                    >
                       <SymbolIcon name="queue_music" className="text-[17px]" />
                       <span className="stitch-label-md">Queue</span>
-                    </Link>
+                    </button>
                   </div>
                 </footer>
               </>
@@ -165,7 +255,21 @@ export function MobileNowPlaying() {
                   {view === "lyrics" ? (
                     <LyricsPanel stage track={track} positionMs={snapshot.positionMs} playing={snapshot.status === "playing"} />
                   ) : (
-                    <QueueList compact />
+                    <>
+                      <div className="flex items-center justify-between mb-2">
+                        <h3 className="stitch-headline-sm">Up Next</h3>
+                        <button
+                          type="button"
+                          onClick={handleShuffle}
+                          disabled={!track || snapshot.queueLen <= 1}
+                          className="stitch-pill px-3 text-[12px] disabled:opacity-45"
+                        >
+                          <SymbolIcon name="shuffle" className="text-[16px]" />
+                          Shuffle
+                        </button>
+                      </div>
+                      <QueueList compact />
+                    </>
                   )}
                 </div>
               </>

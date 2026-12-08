@@ -1,10 +1,13 @@
 import { useMemo, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Artwork } from "@/components/artwork/Artwork";
 import { historyService } from "@/services/history";
 import { libraryKeys, useLibraryStore } from "@/stores/libraryStore";
 import { usePlayerStore } from "@/stores/playerStore";
+import { recommendService } from "@/services/recommend";
+import { useToastStore } from "@/stores/toastStore";
+import { PullToRefresh } from "@/components/mobile/PullToRefresh";
 import type {
   ArtistSummary,
   LibraryTrack,
@@ -220,10 +223,28 @@ export function MobileStitchHome({
   const likedTrackIds = useLibraryStore((state) => state.likedTrackIds);
   const playRefs = usePlayerStore((state) => state.playRefs);
   const pending = usePlayerStore((state) => state.pending);
+  const queryClient = useQueryClient();
+  const pushToast = useToastStore((state) => state.push);
   const stats = useQuery<PlayStats>({
     queryKey: libraryKeys.playStats(),
     queryFn: () => historyService.stats(100),
   });
+
+  const refreshAll = async () => {
+    try {
+      await recommendService.refresh(true);
+      queryClient.invalidateQueries({ queryKey: ["recommend", "shelves"] });
+      queryClient.invalidateQueries({ queryKey: ["yt-discover"] });
+      queryClient.invalidateQueries({ queryKey: libraryKeys.queue() });
+      queryClient.invalidateQueries({ queryKey: libraryKeys.history() });
+      queryClient.invalidateQueries({ queryKey: libraryKeys.playStats() });
+      pushToast("Refreshed");
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Could not refresh");
+    }
+  };
+
+
 
   const topStat = stats.data?.songs?.[0] ?? null;
   const localMostPlayed = useMemo(
@@ -346,7 +367,8 @@ export function MobileStitchHome({
         </div>
       </header>
 
-      <main className="flex flex-col gap-7 px-4 pb-2 pt-2">
+      <PullToRefresh onRefresh={refreshAll}>
+        <main className="flex flex-col gap-7 px-4 pb-2 pt-2">
         <section aria-labelledby="stitch-made-for-you" className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <h1 id="stitch-made-for-you" className="stitch-headline-lg">Made for You</h1>
@@ -527,6 +549,7 @@ export function MobileStitchHome({
           )}
         </section>
       </main>
+      </PullToRefresh>
     </div>
   );
 }

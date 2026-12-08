@@ -1,11 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { Artwork } from "@/components/artwork/Artwork";
 import { MobileEmpty, MobileScreen, SkeletonList, SymbolIcon } from "@/components/mobile/MobileUI";
 import { historyService } from "@/services/history";
 import { usePlayerStore } from "@/stores/playerStore";
+import { useToastStore } from "@/stores/toastStore";
 import { libraryKeys } from "@/stores/libraryStore";
+import { PullToRefresh } from "@/components/mobile/PullToRefresh";
 import type { PlayHistoryEntry, PlayStats, SongStat } from "@/types/library";
 import type { PlayRef } from "@/types/models";
 import { formatDuration } from "@/utils/format";
@@ -41,6 +43,7 @@ function refFor(song: SongStat): PlayRef | null {
 /** Stats screen: period filters, activity bars, most played, artists, recent plays. */
 export function MobileStatsScreen() {
   const [period, setPeriod] = useState<Period>("month");
+  const pushToast = useToastStore((state) => state.push);
   const stats = useQuery<PlayStats>({
     queryKey: libraryKeys.playStats(),
     queryFn: () => historyService.stats(200),
@@ -95,26 +98,45 @@ export function MobileStatsScreen() {
     if (ref && !pending) void playRefs([ref]);
   };
 
+  const queryClient = useQueryClient();
+  const refreshAll = async () => {
+    try {
+      await Promise.all([
+        stats.refetch(),
+        history.refetch(),
+      ]);
+      queryClient.invalidateQueries({ queryKey: libraryKeys.playStats() });
+      queryClient.invalidateQueries({ queryKey: libraryKeys.history() });
+      pushToast("Refreshed");
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Could not refresh");
+    }
+  };
+
   const loading = stats.isPending || history.isPending;
   const herror = stats.error ?? history.error;
 
   return (
-    <MobileScreen title="Stats" bodyClassName="stitch-screen-body--compact">
-      <div className="flex items-center gap-2" role="tablist" aria-label="Time period">
-        {PERIODS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            aria-selected={period === entry.id}
-            onClick={() => setPeriod(entry.id)}
-            className="stitch-pill px-4"
-            data-active={period === entry.id ? "true" : undefined}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </div>
+    <MobileScreen
+      title="Stats"
+      bodyClassName="stitch-screen-body--compact"
+    >
+      <PullToRefresh onRefresh={refreshAll}>
+        <div className="flex items-center gap-2" role="tablist" aria-label="Time period">
+          {PERIODS.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={period === entry.id}
+              onClick={() => setPeriod(entry.id)}
+              className="stitch-pill px-4"
+              data-active={period === entry.id ? "true" : undefined}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
 
       {loading ? (
         <SkeletonList rows={5} />
@@ -244,6 +266,7 @@ export function MobileStatsScreen() {
           </section>
         </>
       )}
+      </PullToRefresh>
     </MobileScreen>
   );
 }

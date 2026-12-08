@@ -50,6 +50,7 @@ interface MobileSearchProps {
   query: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
+  onPickSearch: (text: string) => void;
   online: OnlineSearch;
   recentSearches: SearchHistoryEntry[];
   onClearRecent: () => void;
@@ -59,7 +60,7 @@ interface MobileSearchProps {
  * Search, phone layout: a compact field, recent and suggested searches, browse
  * categories, then a results view with category and source filters.
  */
-export function MobileSearchScreen({ query, onChange, onSubmit, online, recentSearches, onClearRecent }: MobileSearchProps) {
+export function MobileSearchScreen({ query, onChange, onSubmit, onPickSearch, online, recentSearches, onClearRecent }: MobileSearchProps) {
   const navigate = useNavigate();
   const trimmed = query.trim();
   const needle = trimmed.toLowerCase();
@@ -193,10 +194,7 @@ export function MobileSearchScreen({ query, onChange, onSubmit, online, recentSe
         <IdleSearch
           recentSearches={recentSearches}
           onClearRecent={onClearRecent}
-          onPick={(text) => {
-            onChange(text);
-            onSubmit();
-          }}
+          onPick={onPickSearch}
           navigate={navigate}
           hasProviders={online.hasConnectedProviders}
         />
@@ -308,10 +306,7 @@ export function MobileSearchScreen({ query, onChange, onSubmit, online, recentSe
                         <li key={`${album.provider}:${album.id}`}>
                           <button
                             type="button"
-                            onClick={() => {
-                              onChange(`${album.title} ${album.artist}`);
-                              onSubmit();
-                            }}
+                            onClick={() => onPickSearch(`${album.title} ${album.artist}`)}
                             className="stitch-list-row"
                           >
                             <Artwork src={album.artworkUrl} alt="" className="h-12 w-12 shrink-0 rounded-[4px]" />

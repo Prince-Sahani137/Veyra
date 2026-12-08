@@ -11,6 +11,7 @@ import {
   SkeletonList,
   SymbolIcon,
 } from "@/components/mobile/MobileUI";
+import { PullToRefresh } from "@/components/mobile/PullToRefresh";
 import { queueService } from "@/services/queue";
 import { libraryKeys, useLibraryStore } from "@/stores/libraryStore";
 import { usePlayerStore } from "@/stores/playerStore";
@@ -18,6 +19,7 @@ import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import { formatTotalDuration } from "@/utils/format";
 import { formatClock } from "@/utils/mobileFormat";
+import { shuffled } from "@/utils/discovery";
 
 /** Queue screen: now playing, reorderable up-next list, save/clear actions. */
 export function MobileQueueScreen() {
@@ -27,6 +29,7 @@ export function MobileQueueScreen() {
   const pushToast = useToastStore((state) => state.push);
   const removeAt = useLibraryStore((state) => state.removeFromQueueAt);
   const clearQueue = useLibraryStore((state) => state.clearQueue);
+  const shuffleQueue = useLibraryStore((state) => state.shuffleQueue);
   const hydrateSocial = useLibraryStore((state) => state.hydrateSocial);
   const playQueue = usePlayerStore((state) => state.playQueue);
   const snapshot = usePlayerStore((state) => state.snapshot);
@@ -38,6 +41,51 @@ export function MobileQueueScreen() {
   const total = entries.reduce((sum, entry) => sum + entry.durationMs, 0);
   const current = snapshot.track;
   const playing = snapshot.status === "playing" || snapshot.status === "buffering";
+
+  const handleShuffle = async () => {
+    if (entries.length <= 1) return;
+    const previousEntries = [...entries];
+    const startIndex = (currentIndex ?? -1) + 1;
+    const toShuffle = previousEntries.slice(startIndex);
+    if (toShuffle.length <= 1) return;
+    const shuffledRefs = shuffled(toShuffle.map((e) => ({ kind: "local" as const, trackId: e.trackId })));
+    // Optimistic update: immediately show shuffled order (keep current + played tracks at top)
+    queryClient.setQueryData(libraryKeys.queue(), (old: typeof queue.data) => {
+      if (!old) return old;
+      const newEntries = [
+        ...old.entries.slice(0, startIndex),
+        ...shuffledRefs.map((ref, idx) => {
+          const original = toShuffle.find((e) => e && e.trackId === (ref.kind === "local" ? ref.trackId : ""));
+          return original ? { ...original, position: startIndex + idx } : null;
+        }).filter((e): e is NonNullable<typeof e> => e !== null),
+      ];
+      const currentEntry = currentIndex !== null ? old.entries[currentIndex] : null;
+      const newCurrentIndex = currentEntry != null ? newEntries.findIndex((e) => e.trackId === currentEntry.trackId) : -1;
+      return { ...old, entries: newEntries, currentIndex: newCurrentIndex >= 0 ? newCurrentIndex : null };
+    });
+    try {
+      const success = await shuffleQueue();
+      if (!success) throw new Error("Shuffle failed");
+      await queryClient.invalidateQueries({ queryKey: libraryKeys.queue() });
+    } catch (error) {
+      // Rollback on error
+      queryClient.setQueryData(libraryKeys.queue(), (old: typeof queue.data) => {
+        if (!old) return old;
+        return { ...old, entries: previousEntries, currentIndex };
+      });
+      pushToast(error instanceof Error ? error.message : "Could not shuffle queue");
+    }
+  };
+
+  const refreshQueue = async () => {
+    try {
+      await queue.refetch();
+      queryClient.invalidateQueries({ queryKey: libraryKeys.queue() });
+      pushToast("Refreshed");
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Could not refresh");
+    }
+  };
 
   const reorder = async (from: number, to: number) => {
     try {
@@ -100,7 +148,8 @@ export function MobileQueueScreen() {
         </>
       }
     >
-      <section aria-labelledby="queue-now" className="flex flex-col gap-2">
+      <PullToRefresh onRefresh={refreshQueue}>
+        <section aria-labelledby="queue-now" className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <h2 id="queue-now" className="stitch-overline text-accent">
             Now Playing
@@ -143,15 +192,27 @@ export function MobileQueueScreen() {
               {total > 0 ? ` · ${formatTotalDuration(total)}` : ""}
             </span>
           </div>
-          <button
-            type="button"
-            disabled={entries.length === 0}
-            onClick={() => void clearQueue().then(() => pushToast("Queue cleared"))}
-            className="stitch-glass-chip disabled:opacity-45"
-          >
-            <SymbolIcon name="delete_sweep" className="text-[16px]" />
-            Clear
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={entries.length <= 1}
+              onClick={handleShuffle}
+              className="stitch-glass-chip disabled:opacity-45"
+              aria-label="Shuffle queue"
+            >
+              <SymbolIcon name="shuffle" className="text-[16px]" />
+              Shuffle
+            </button>
+            <button
+              type="button"
+              disabled={entries.length === 0}
+              onClick={() => void clearQueue().then(() => pushToast("Queue cleared"))}
+              className="stitch-glass-chip disabled:opacity-45"
+            >
+              <SymbolIcon name="delete_sweep" className="text-[16px]" />
+              Clear
+            </button>
+          </div>
         </div>
 
         {queue.isPending ? (
@@ -219,6 +280,7 @@ export function MobileQueueScreen() {
           </p>
         )}
       </section>
+      </PullToRefresh>
     </MobileScreen>
   );
 }

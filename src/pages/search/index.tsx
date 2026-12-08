@@ -33,6 +33,16 @@ export function SearchPage() {
     setParams({ q: trimmed });
     void addRecentSearch(trimmed);
   };
+  // Picking a suggestion or a stored query must commit that exact text; the
+  // old handler called onSubmit from the previous render, so it submitted the
+  // stale (usually empty) draft and nothing happened.
+  const pickSearch = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    setDraft(null);
+    setParams({ q: trimmed });
+    void addRecentSearch(trimmed);
+  };
   const noResults = enabled && online.ready && !online.isPending && online.total === 0;
   const mobile = useMediaQuery("(max-width: 767px)");
 
@@ -42,6 +52,7 @@ export function SearchPage() {
         query={query}
         onChange={change}
         onSubmit={submit}
+        onPickSearch={pickSearch}
         online={online}
         recentSearches={recentSearches}
         onClearRecent={() => void clearRecentSearches()}
@@ -57,7 +68,7 @@ export function SearchPage() {
         recentSearches.length > 0 && (
           <section className="mb-10 max-w-[900px]">
             <SectionHeader title="Recent searches"><button type="button" onClick={() => void clearRecentSearches()} className="inline-flex items-center gap-1 text-[11.5px] text-ink-3 hover:text-ink"><X size={12} aria-hidden />Clear</button></SectionHeader>
-            <div className="flex flex-wrap gap-2">{recentSearches.map((entry) => <Chip key={entry.query} onClick={() => { setDraft(null); setParams({ q: entry.query }); }}>{entry.query}</Chip>)}</div>
+            <div className="flex flex-wrap gap-2">{recentSearches.map((entry) => <Chip key={entry.query} onClick={() => pickSearch(entry.query)}>{entry.query}</Chip>)}</div>
           </section>
         )
       ) : (

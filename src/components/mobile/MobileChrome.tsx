@@ -27,9 +27,9 @@ export function MobileChrome() {
   );
 }
 
-const GLASS = "pointer-events-auto border border-line-strong/70 shadow-lg backdrop-blur-xl";
-const MINI_GLASS = `${GLASS} bg-[color-mix(in_srgb,var(--panel-2)_86%,transparent)]`;
-const NAV_GLASS = `${GLASS} bg-[color-mix(in_srgb,var(--raised)_86%,transparent)]`;
+const GLASS = "pointer-events-auto border border-line-strong/60 shadow-[0_10px_36px_rgba(0,0,0,0.28)] backdrop-blur-2xl backdrop-saturate-150";
+const MINI_GLASS = `${GLASS} bg-[color-mix(in_srgb,var(--panel-2)_44%,transparent)]`;
+const NAV_GLASS = `${GLASS} bg-[color-mix(in_srgb,var(--raised)_80%,transparent)]`;
 
 function MiniPlayer() {
   const track = usePlayerStore((state) => state.snapshot.track);
@@ -47,7 +47,8 @@ function MiniPlayer() {
 
   return (
     <div className={`${MINI_GLASS} relative overflow-hidden rounded-[12px]`}>
-      <div className="flex h-[64px] items-center gap-2 px-2.5">
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/12 via-white/[0.03] to-transparent" aria-hidden />
+      <div className="relative flex h-[64px] items-center gap-2 px-2.5">
         <button
           type="button"
           aria-label="Open full player"
