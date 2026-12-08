@@ -2,14 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { Artwork } from "@/components/artwork/Artwork";
-import { MobileEmpty, MobileScreen, SkeletonList, SymbolIcon } from "@/components/mobile/MobileUI";
+import { MobileEmpty, MobileScreen, SkeletonList } from "@/components/mobile/MobileUI";
 import { historyService } from "@/services/history";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useToastStore } from "@/stores/toastStore";
 import { libraryKeys } from "@/stores/libraryStore";
 import type { PlayStats, SongStat } from "@/types/library";
 import type { PlayRef } from "@/types/models";
-import { formatDuration } from "@/utils/format";
 import { parsePlayRef } from "@/utils/online";
 import { PullToRefresh } from "@/components/mobile/PullToRefresh";
 
@@ -19,6 +18,8 @@ function listeningLabel(ms: number): string {
   const hours = minutes / 60;
   return `${hours >= 10 ? Math.round(hours) : hours.toFixed(1)} hrs`;
 }
+
+const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 
 function refFor(song: SongStat): PlayRef | null {
   if (song.trackId) return { kind: "local", trackId: song.trackId };
@@ -36,7 +37,7 @@ export function MobileStatsScreen() {
   });
   const history = useQuery({
     queryKey: libraryKeys.history(),
-    queryFn: () => historyService.played(),
+    queryFn: () => historyService.played(500),
     staleTime: 0,
   });
   const playRefs = usePlayerStore((state) => state.playRefs);
@@ -45,16 +46,27 @@ export function MobileStatsScreen() {
   // All-time stats from the backend
   const totalMs = stats.data?.totalListenedMs ?? 0;
   const totalPlays = stats.data?.totalPlays ?? 0;
-  const uniqueSongs = stats.data?.uniqueSongs ?? 0;
 
   // Top songs from all-time stats (already aggregated by backend)
   const topSongs = useMemo(() => (stats.data?.songs ?? []).slice(0, 10), [stats.data]);
 
-  // Top artists from all-time stats
-  const topArtists = useMemo(() => (stats.data?.artists ?? []).slice(0, 4), [stats.data]);
-
-  // Recent activity from history (last 10 entries)
-  const recentActivity = useMemo(() => (history.data ?? []).slice(0, 10), [history.data]);
+  // Last 7 days of listening, in minutes per day (drives the graph)
+  const days = useMemo(() => {
+    const buckets = Array.from({ length: 7 }, () => 0);
+    const now = new Date();
+    for (const entry of history.data ?? []) {
+      const age = Math.floor((now.getTime() - new Date(entry.playedAt).getTime()) / 86_400_000);
+      if (age >= 0 && age < 7) {
+        const slot = 6 - age;
+        buckets[slot] = (buckets[slot] ?? 0) + Math.max(1, Math.round((entry.msPlayed || 0) / 60_000));
+      }
+    }
+    const max = Math.max(1, ...buckets);
+    return buckets.map((value, index) => {
+      const date = new Date(now.getTime() - (6 - index) * 86_400_000);
+      return { value, max, letter: DAY_LETTERS[date.getDay()]!, today: index === 6 };
+    });
+  }, [history.data]);
 
   const play = (song: SongStat) => {
     const ref = refFor(song);
@@ -112,19 +124,26 @@ export function MobileStatsScreen() {
                   {totalPlays} {totalPlays === 1 ? "play" : "plays"}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-[12px] bg-panel-2 p-3">
-                  <span className="stitch-mono-sm text-ink-3">Unique Songs</span>
-                  <p className="stitch-headline-sm tabular-nums">{uniqueSongs}</p>
-                </div>
-                <div className="rounded-[12px] bg-panel-2 p-3">
-                  <span className="stitch-mono-sm text-ink-3">Total Plays</span>
-                  <p className="stitch-headline-sm tabular-nums">{totalPlays}</p>
-                </div>
-                <div className="rounded-[12px] bg-panel-2 p-3">
-                  <span className="stitch-mono-sm text-ink-3">Time Listened</span>
-                  <p className="stitch-headline-sm tabular-nums">{listeningLabel(totalMs)}</p>
-                </div>
+              <div
+                className="grid h-28 grid-cols-7 items-end gap-2 pt-2"
+                role="img"
+                aria-label="Listening activity for the last seven days"
+              >
+                {days.map((day, index) => (
+                  <div key={index} className="flex h-full flex-col items-center justify-end gap-1.5">
+                    <div
+                      className="w-full rounded-[4px]"
+                      style={{
+                        height: `${Math.max(8, Math.round((day.value / day.max) * 100))}%`,
+                        background:
+                          day.value === 0
+                            ? "var(--panel-2)"
+                            : `color-mix(in srgb, var(--accent) ${day.today ? 100 : 55}%, transparent)`,
+                      }}
+                    />
+                    <span className={day.today ? "stitch-mono-sm text-accent" : "stitch-mono-sm"}>{day.letter}</span>
+                  </div>
+                ))}
               </div>
             </section>
 
@@ -152,67 +171,9 @@ export function MobileStatsScreen() {
                 </ol>
               </section>
             )}
-
-            {topArtists.length > 0 && (
-              <section aria-labelledby="top-artists-heading" className="flex flex-col gap-2.5">
-                <h2 id="top-artists-heading" className="stitch-headline-md">
-                  Top Artists
-                </h2>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {topArtists.map((artist) => (
-                    <div key={artist.artist} className="stitch-card flex items-center gap-2.5 p-3">
-                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-panel-2 text-accent">
-                        <SymbolIcon name="person" filled className="text-[20px]" />
-                      </span>
-                      <span className="flex min-w-0 flex-col">
-                        <span className="stitch-title-md truncate">{artist.artist}</span>
-                        <span className="stitch-mono-sm">
-                          {artist.plays} {artist.plays === 1 ? "play" : "plays"}
-                          {artist.songs > 1 ? ` · ${artist.songs} songs` : ""}
-                        </span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            <section aria-labelledby="recent-activity-heading" className="flex flex-col gap-2">
-              <h2 id="recent-activity-heading" className="stitch-headline-md">
-                Recent Activity
-              </h2>
-              <ul className="stitch-divide">
-                {recentActivity.map((entry) => (
-                  <li key={entry.id} className="flex items-center justify-between gap-3 py-2">
-                    <div className="min-w-0 flex flex-col">
-                      <span className="stitch-body-md truncate">
-                        {entry.title} · {entry.artist}
-                      </span>
-                      <span className="stitch-body-sm">
-                        {entry.sourceId ?? (entry.trackId ? "Local" : "Online")} · {relative(entry.playedAt)}
-                      </span>
-                    </div>
-                    <span className="stitch-mono-sm shrink-0">
-                      {formatDuration(entry.durationMs ?? entry.msPlayed)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
           </>
         )}
       </PullToRefresh>
     </MobileScreen>
   );
-}
-
-function relative(iso: string): string {
-  const then = Date.parse(iso);
-  if (!Number.isFinite(then)) return "";
-  const minutes = Math.max(0, Math.round((Date.now() - then) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.round(hours / 24)}d ago`;
 }

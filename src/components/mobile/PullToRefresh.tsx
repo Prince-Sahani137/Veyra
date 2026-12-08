@@ -93,11 +93,9 @@ export function PullToRefresh({
     requestAnimationFrame(animate);
   };
 
-  const pullStyle: React.CSSProperties = {
-    transform: `translateY(${pullDistance}px)`,
-    transition: animating.current ? "none" : "transform 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94)",
-    willChange: "transform",
-  };
+  const refreshing = shouldRefresh || isRefreshing;
+  // The indicator takes no space at rest; it only grows while pulling/refreshing.
+  const indicatorHeight = refreshing ? Math.max(pullDistance, 44) : pullDistance;
 
   const indicatorOpacity = Math.min(1, pullDistance / (threshold ?? 80));
   const isArmed = pullDistance >= (threshold ?? 80) && !isRefreshing && !shouldRefresh;
@@ -110,14 +108,13 @@ export function PullToRefresh({
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
-      style={pullStyle}
     >
       {/* Pull-to-refresh indicator */}
       <div
-        className="flex h-16 items-center justify-center gap-2"
+        className="flex shrink-0 items-center justify-center gap-2 overflow-hidden"
         style={{
+          height: indicatorHeight,
           opacity: isPulling || shouldRefresh ? indicatorOpacity : 0,
-          transform: `translateY(${-16 + pullDistance * 0.5}px)`,
           pointerEvents: "none",
         }}
         aria-hidden="true"

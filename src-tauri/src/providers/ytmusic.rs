@@ -36,11 +36,11 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// query string itself is URL-decoded by the server (matching yt-dlp's own
 /// tests for `music.youtube.com/search`).
 const MUSIC_FILTER: &str = "EgWKAQIIAWoKEAoQAxAEEAkQBQ%3D%3D";
-/// Format fallback chain. AAC-in-MP4 comes first (`140`, any m4a, any `mp4a`),
-/// then progressive MP4 `18`, then WebM/Opus (Symphonia's `mkv` feature plus the
-/// libopus adapter play it). Only plain HTTPS files are accepted: HLS/DASH
+/// Format fallback chain. WebM/Opus comes first (Symphonia's `mkv` feature plus
+/// the libopus adapter play it), then AAC-LC (`140`, which Symphonia can decode;
+/// HE-AAC fails with "aac too complex"), then progressive MP4 `18`. Only plain HTTPS files are accepted: HLS/DASH
 /// manifests have no byte stream for the decoder to probe.
-const AUDIO_FORMAT: &str = "251/bestaudio[ext=webm][acodec=opus][protocol=https]/250/bestaudio[ext=webm][acodec=opus][protocol=https]/249/bestaudio[ext=webm][acodec=opus][protocol=https]/140/bestaudio[ext=m4a][protocol=https]/bestaudio[acodec^=mp4a][protocol=https]/18/bestaudio[protocol=https]/best[protocol=https]";
+const AUDIO_FORMAT: &str = "251/bestaudio[ext=webm][acodec=opus][protocol=https]/250/bestaudio[ext=webm][acodec=opus][protocol=https]/249/bestaudio[ext=webm][acodec=opus][protocol=https]/140/bestaudio[ext=m4a][acodec!^=mp4a.40.5][acodec!^=mp4a.40.29][protocol=https]/bestaudio[acodec^=mp4a.40.2][protocol=https]/18/bestaudio[protocol=https]/best[protocol=https]";
 /// Extra places to look when the process `PATH` is minimal (desktop launches).
 /// Covers distro packages, `pipx`/`pip --user`, snap and Homebrew installs.
 const FALLBACK_BINARIES: &[&str] = &[

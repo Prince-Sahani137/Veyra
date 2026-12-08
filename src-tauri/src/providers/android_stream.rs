@@ -107,12 +107,18 @@ fn is_media_host(url: &str) -> bool {
         .is_some_and(|host| host.ends_with(".googlevideo.com") || host.ends_with(".youtube.com"))
 }
 
-/// Higher is better. AAC in MP4 first (what the desktop build prefers and what
-/// seeks cheaply), then Opus in WebM, each ordered by bitrate.
+/// Symphonia only decodes AAC-LC. HE-AAC (`mp4a.40.5`) and HE-AACv2
+/// (`mp4a.40.29`) fail with "aac too complex", so they are never picked.
+fn is_decodable(mime: &str) -> bool {
+    !(mime.contains("mp4a.40.5") || mime.contains("mp4a.40.29"))
+}
+
+/// Higher is better. Opus in WebM first (always decodable), then AAC-LC in MP4,
+/// each ordered by bitrate.
 fn score(mime: &str, bitrate: u64) -> u64 {
-    let family = if mime.starts_with("audio/mp4") {
+    let family = if mime.starts_with("audio/webm") {
         2
-    } else if mime.starts_with("audio/webm") {
+    } else if mime.starts_with("audio/mp4") {
         1
     } else {
         0
@@ -142,7 +148,7 @@ pub fn pick_audio(response: &Value) -> Result<Picked, AppError> {
         .iter()
         .filter_map(|format| {
             let mime = format.get("mimeType")?.as_str()?;
-            if !mime.starts_with("audio/") {
+            if !mime.starts_with("audio/") || !is_decodable(mime) {
                 return None;
             }
             // Ciphered formats carry `signatureCipher` instead of `url`.
@@ -262,20 +268,32 @@ mod tests {
     }
 
     #[test]
-    fn prefers_aac_in_mp4_and_skips_video_and_ciphered_formats() {
+    fn prefers_opus_and_skips_video_and_ciphered_formats() {
         let picked = pick_audio(&fixture()).expect("a format");
-        assert!(picked.url.ends_with("itag=140"), "{picked:?}");
+        assert!(picked.url.ends_with("itag=251"), "{picked:?}");
         assert_eq!(picked.bitrate, 130_000);
     }
 
     #[test]
-    fn falls_back_to_opus_when_there_is_no_mp4_audio() {
+    fn never_picks_he_aac() {
+        let body = json!({
+            "playabilityStatus": { "status": "OK" },
+            "streamingData": { "adaptiveFormats": [
+                { "itag": 139, "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"", "bitrate": 48_000,
+                  "url": "https://rr1---sn-a.googlevideo.com/videoplayback?itag=139" },
+            ] },
+        });
+        assert!(pick_audio(&body).is_err());
+    }
+
+    #[test]
+    fn falls_back_to_aac_lc_when_there_is_no_opus() {
         let mut body = fixture();
         body["streamingData"]["adaptiveFormats"]
             .as_array_mut()
             .unwrap()
-            .retain(|format| format["itag"] != 140);
-        assert!(pick_audio(&body).unwrap().url.ends_with("itag=251"));
+            .retain(|format| format["itag"] != 251);
+        assert!(pick_audio(&body).unwrap().url.ends_with("itag=140"));
     }
 
     #[test]

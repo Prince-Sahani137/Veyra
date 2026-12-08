@@ -5,6 +5,7 @@ import { Artwork } from "@/components/artwork/Artwork";
 import { historyService } from "@/services/history";
 import { libraryKeys, useLibraryStore } from "@/stores/libraryStore";
 import { usePlayerStore } from "@/stores/playerStore";
+import { useOnlineLikesStore } from "@/stores/onlineLikesStore";
 import { recommendService } from "@/services/recommend";
 import { useToastStore } from "@/stores/toastStore";
 import { PullToRefresh } from "@/components/mobile/PullToRefresh";
@@ -13,6 +14,7 @@ import type {
   LibraryTrack,
   PlayHistoryEntry,
   PlayStats,
+  SongStat,
 } from "@/types/library";
 import type { PlayRef } from "@/types/models";
 import type { RecommendedTrack, Shelf } from "@/types/recommend";
@@ -27,7 +29,7 @@ import {
   trackKey,
   type HeroPool,
 } from "@/utils/discovery";
-import { parsePlayRef } from "@/utils/online";
+import { parsePlayRef, providerToRecommended } from "@/utils/online";
 
 interface DiscoveryPoolView {
   shelves: Shelf[];
@@ -55,6 +57,24 @@ interface TrackPresentation {
   durationMs: number;
   plays?: number;
   ref: PlayRef;
+}
+
+/** A most-played song as a playable recommendation (local or online). */
+function statToRecommended(song: SongStat): RecommendedTrack | null {
+  const ref: PlayRef | null = parsePlayRef(song.playRef) ?? (song.trackId ? { kind: "local", trackId: song.trackId } : null);
+  if (!ref) return null;
+  if (ref.kind === "provider") return { ...providerToRecommended(ref.track), artworkUrl: song.artworkUrl ?? ref.track.artworkUrl };
+  return {
+    id: ref.trackId,
+    title: song.title,
+    artist: song.artist,
+    album: song.album || null,
+    durationMs: 0,
+    artworkUrl: song.artworkUrl,
+    provider: "local",
+    isLocal: true,
+    reference: ref,
+  };
 }
 
 const iconClass = "material-symbols-outlined select-none";
@@ -299,15 +319,45 @@ export function MobileStitchHome({
     return quickPicks(tracks, played, excluded, 8).map(localToRecommended);
   }, [pool.shelves, pool.hidden, tracks, played, recent]);
 
-  const hasListeningData = played.length > 0 || tracks.some((track) => track.playCount > 0);
+  const statSongs = stats.data?.songs;
+  const hasListeningData =
+    played.length > 0 || (stats.data?.totalPlays ?? 0) > 0 || tracks.some((track) => track.playCount > 0);
+
+  // The artist heard most, from all-time stats first, then history, then the local library.
+  const heardArtist = useMemo(() => {
+    const fromStats = stats.data?.artists?.[0]?.artist?.trim();
+    if (fromStats) return fromStats;
+    const counts = new Map<string, number>();
+    for (const entry of played) {
+      const name = entry.artist.trim();
+      if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    const fromHistory = [...counts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
+    return fromHistory ?? topArtists(tracks, played, 1)[0]?.artist ?? null;
+  }, [stats.data, played, tracks]);
+
+  const playedSongs = useMemo(() => (statSongs ?? []).map(statToRecommended).filter((track): track is RecommendedTrack => track !== null), [statSongs]);
+
   const becauseShelf = hasListeningData ? pool.shelves.find((shelf) => shelf.kind === "because" && shelf.tracks.length > 0) : undefined;
   const localBecause = useMemo(() => hasListeningData ? becauseYouListen(tracks, played, 8) : null, [tracks, played, hasListeningData]);
-  const becauseTracks = useMemo(
-    () => becauseShelf?.tracks.slice(0, 6) ?? localBecause?.tracks.map(localToRecommended) ?? [],
-    [becauseShelf, localBecause],
-  );
+  const becauseTracks = useMemo(() => {
+    if (!hasListeningData) return [];
+    if (becauseShelf) return becauseShelf.tracks.slice(0, 6);
+    if (localBecause?.tracks.length) return localBecause.tracks.map(localToRecommended).slice(0, 6);
+    // Works from a single listen: pool of everything we can suggest, same artist first.
+    const seen = new Set<string>();
+    const pooled = [...pool.shelves.flatMap((shelf) => shelf.tracks), ...pool.fresh, ...playedSongs, ...recent].filter((track) => {
+      const key = `${track.provider}:${track.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const mine = heardArtist?.toLowerCase();
+    pooled.sort((x, y) => Number(y.artist.toLowerCase() === mine) - Number(x.artist.toLowerCase() === mine));
+    return pooled.slice(0, 6);
+  }, [hasListeningData, becauseShelf, localBecause, pool.shelves, pool.fresh, playedSongs, recent, heardArtist]);
   const becauseArtist = hasListeningData
-    ? becauseShelf?.subtitle?.trim() || localBecause?.artist || topArtists(tracks, played, 1)[0]?.artist || null
+    ? becauseShelf?.subtitle?.trim() || localBecause?.artist || heardArtist
     : null;
 
   const heardKeys = useMemo(
@@ -324,18 +374,40 @@ export function MobileStitchHome({
       .map(localToRecommended);
   }, [pool.fresh, heardKeys, played, tracks]);
 
-  const spotlight = artists[0] ?? null;
-  const likedTracks = useMemo(() => {
+  const artistArt = (name: string | null): string | null => {
+    if (!name) return null;
+    const lower = name.toLowerCase();
+    return (
+      statSongs?.find((song) => song.artist.toLowerCase() === lower && song.artworkUrl)?.artworkUrl ??
+      played.find((entry) => entry.artist.toLowerCase() === lower && entry.artworkUrl)?.artworkUrl ??
+      tracks.find((track) => track.artist.toLowerCase() === lower && track.artworkUrl)?.artworkUrl ??
+      null
+    );
+  };
+  const spotlight = useMemo(() => {
+    const lower = heardArtist?.toLowerCase();
+    return (lower ? artists.find((artist) => artist.name.toLowerCase() === lower) : null) ?? artists[0] ?? null;
+  }, [artists, heardArtist]);
+  const spotlightName = spotlight?.name ?? heardArtist;
+  const spotlightArt = spotlight?.imageUrl ?? artistArt(spotlightName);
+  const spotlightTopSong = playedSongs.find((track) => track.artist.toLowerCase() === spotlightName?.toLowerCase()) ?? playedSongs[0] ?? null;
+  const onlineLikes = useOnlineLikesStore((state) => state.tracks);
+  const favorites = useMemo(() => {
     const liked = new Set(likedTrackIds);
-    return tracks
+    const local = tracks
       .filter((track) => liked.has(track.id))
       .sort((a, b) => {
         const aDate = a.lastPlayedAt ? Date.parse(a.lastPlayedAt) : 0;
         const bDate = b.lastPlayedAt ? Date.parse(b.lastPlayedAt) : 0;
         return aDate - bDate || a.title.localeCompare(b.title);
       })
-      .slice(0, 5);
-  }, [tracks, likedTrackIds]);
+      .map(localToRecommended);
+    const online = onlineLikes.map(providerToRecommended);
+    const likedList = [...local, ...online];
+    if (likedList.length > 0) return { items: likedList.slice(0, 5), liked: true };
+    // Nothing liked yet: revisit what you play most (works after a single listen).
+    return { items: playedSongs.slice(0, 5), liked: false };
+  }, [tracks, likedTrackIds, onlineLikes, playedSongs]);
 
   const play = (ref: PlayRef) => {
     if (!pending) void playRefs([ref]);
@@ -346,9 +418,19 @@ export function MobileStitchHome({
     void playRefs(shuffle ? shuffled(refs) : refs);
   };
 
-  const firstLibraryArt = tracks.find((track) => track.artworkUrl)?.artworkUrl ?? null;
-  const firstAlbumArt = albums.find((album) => album.artworkUrl)?.artworkUrl ?? firstLibraryArt;
-  const firstArtistArt = spotlight?.imageUrl ?? null;
+  const anyArt =
+    tracks.find((track) => track.artworkUrl)?.artworkUrl ??
+    statSongs?.find((song) => song.artworkUrl)?.artworkUrl ??
+    played.find((entry) => entry.artworkUrl)?.artworkUrl ??
+    recent.find((track) => track.artworkUrl)?.artworkUrl ??
+    pool.shelves.flatMap((shelf) => shelf.tracks).find((track) => track.artworkUrl)?.artworkUrl ??
+    null;
+  const firstLibraryArt = anyArt;
+  const firstAlbumArt =
+    albums.find((album) => album.artworkUrl)?.artworkUrl ??
+    pool.shelves.flatMap((shelf) => shelf.albums).find((album) => album.artworkUrl)?.artworkUrl ??
+    anyArt;
+  const firstArtistArt = artists.find((artist) => artist.imageUrl)?.imageUrl ?? spotlightArt ?? anyArt;
   const greeting = userName ? `Good evening, ${userName}` : "Good evening";
 
   return (
@@ -441,7 +523,7 @@ export function MobileStitchHome({
         <section aria-labelledby="stitch-because">
           <div className="mb-3 flex items-center gap-3">
             <Artwork
-              src={spotlight?.imageUrl ?? becauseTracks[0]?.artworkUrl ?? null}
+              src={artistArt(becauseArtist) ?? spotlightArt ?? becauseTracks[0]?.artworkUrl ?? null}
               alt={becauseArtist ?? "Listening inspiration"}
               className="h-10 w-10 shrink-0 rounded-full"
             />
@@ -512,15 +594,31 @@ export function MobileStitchHome({
 
         <section aria-labelledby="stitch-artist-spotlight">
           <SectionTitle><span id="stitch-artist-spotlight">Artist Spotlight</span></SectionTitle>
-          {spotlight ? (
-            <Link to={`/artist/${encodeURIComponent(spotlight.id)}`} className="stitch-spotlight-card">
-              <Artwork src={spotlight.imageUrl} alt={`${spotlight.name} portrait`} className="h-20 w-20 shrink-0 rounded-full" />
-              <span className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="stitch-fresh-provider">{hasListeningData ? "Based on your listening" : "In your library"}</span>
-                <span className="stitch-spotlight-name truncate">{spotlight.name}</span>
-                <span className="stitch-body-sm truncate">{spotlight.genres.slice(0, 2).join(" · ") || `${spotlight.trackCount} tracks in your library`}</span>
-              </span>
-            </Link>
+          {spotlightName ? (
+            spotlight ? (
+              <Link to={`/artist/${encodeURIComponent(spotlight.id)}`} className="stitch-spotlight-card">
+                <Artwork src={spotlightArt} alt={`${spotlight.name} portrait`} className="h-20 w-20 shrink-0 rounded-full" />
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span className="stitch-fresh-provider">{hasListeningData ? "Based on your listening" : "In your library"}</span>
+                  <span className="stitch-spotlight-name truncate">{spotlight.name}</span>
+                  <span className="stitch-body-sm truncate">{spotlight.genres.slice(0, 2).join(" · ") || `${spotlight.trackCount} tracks in your library`}</span>
+                </span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                className="stitch-spotlight-card w-full text-left"
+                disabled={pending || !spotlightTopSong}
+                onClick={() => spotlightTopSong && play(spotlightTopSong.reference)}
+              >
+                <Artwork src={spotlightArt} alt={`${spotlightName} portrait`} className="h-20 w-20 shrink-0 rounded-full" />
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span className="stitch-fresh-provider">Based on your listening</span>
+                  <span className="stitch-spotlight-name truncate">{spotlightName}</span>
+                  <span className="stitch-body-sm truncate">{spotlightTopSong ? `Play ${spotlightTopSong.title}` : "Your top artist"}</span>
+                </span>
+              </button>
+            )
           ) : (
             <p className="stitch-empty-note">Your most-listened artists will be featured here.</p>
           )}
@@ -530,23 +628,23 @@ export function MobileStitchHome({
           <SectionTitle>
             <span id="stitch-favorites">Favorites to Revisit</span>
           </SectionTitle>
-          {likedTracks.length ? (
+          {favorites.items.length ? (
             <ul className="stitch-favorites-list">
-              {likedTracks.map((track) => (
-                <li key={track.id}>
-                  <button type="button" onClick={() => play({ kind: "local", trackId: track.id })} className="stitch-favorite-row">
+              {favorites.items.map((track) => (
+                <li key={`${track.provider}:${track.id}`}>
+                  <button type="button" onClick={() => play(track.reference)} className="stitch-favorite-row">
                     <Artwork src={track.artworkUrl} alt={`${track.title} artwork`} className="h-11 w-11 shrink-0 rounded-[4px]" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate stitch-song-title">{track.title}</span>
-                      <span className="block truncate stitch-body-sm">{track.artist} · In your library</span>
+                      <span className="block truncate stitch-body-sm">{track.artist}{track.isLocal ? " · In your library" : ""}</span>
                     </span>
-                    <SymbolIcon name="favorite" filled className="text-[20px] text-accent" />
+                    <SymbolIcon name={favorites.liked ? "favorite" : "replay"} filled={favorites.liked} className="text-[20px] text-accent" />
                   </button>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="stitch-empty-note">Songs you like will be saved here so you can revisit them.</p>
+            <p className="stitch-empty-note">Songs you like or play often will show up here so you can revisit them.</p>
           )}
         </section>
       </main>
