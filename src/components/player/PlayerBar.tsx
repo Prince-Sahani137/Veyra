@@ -1,6 +1,7 @@
 import { ChevronUp, ListMusic, Mic2 } from "lucide-react";
 
 import { Artwork } from "@/components/artwork/Artwork";
+import GlassSurface from "@/components/common/GlassSurface.jsx";
 import { ArtworkPlaceholder } from "@/components/artwork/ArtworkPlaceholder";
 import { IconButton } from "@/components/common/IconButton";
 import { PlayerActions, type PlayerActionParts } from "@/components/player/PlayerActions";
@@ -42,7 +43,17 @@ function BarLayout({ parts }: { parts: PlayerActionParts | null }) {
 
   return (
     <footer className="dock relative z-30 shrink-0 border-t border-line">
-      <div className="grid h-16 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-3 md:h-[84px] md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] md:gap-4 md:px-5">
+      <GlassSurface
+        width="100%"
+        height="100%"
+        borderRadius={0}
+        refraction={false}
+        blur={18}
+        backgroundOpacity={0.18}
+        saturation={1.25}
+        className="veyra-glass-overlay pointer-events-none absolute inset-0 z-0"
+      />
+      <div className="relative z-10 grid h-16 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-3 md:h-[84px] md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] md:gap-4 md:px-5">
         {/* Track */}
         <div className="flex min-w-0 items-center gap-2">
           <button
