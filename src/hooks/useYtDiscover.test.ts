@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildDiscoverSeeds, toShelf } from "@/hooks/useYtDiscover";
+import { artistCreditMatches } from "@/utils/home";
 import type { PlayHistoryEntry } from "@/types/library";
 import type { TrackSummary } from "@/types/models";
 import type { ProviderShelf, ProviderTrack } from "@/types/providers";
@@ -16,6 +17,15 @@ const track = (id: string, artist = "Band"): ProviderTrack => ({
   streamUrl: null,
   externalUrl: null,
   license: null,
+});
+
+describe("artistCreditMatches", () => {
+  it("matches complete artist credits and collaborations without matching partial names", () => {
+    expect(artistCreditMatches("Chappell Roan", "chappell roan")).toBe(true);
+    expect(artistCreditMatches("Chappell Roan, Dan Nigro", "Chappell Roan")).toBe(true);
+    expect(artistCreditMatches("Another Artist", "Chappell Roan")).toBe(false);
+    expect(artistCreditMatches("Chappell Roan", "Chappell")).toBe(false);
+  });
 });
 
 describe("buildDiscoverSeeds", () => {

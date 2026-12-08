@@ -248,6 +248,39 @@ pub fn parse_song_search(root: &Value) -> Vec<ProviderTrack> {
         .collect()
 }
 
+/// True when an artist appears in a song's credited artist list.
+pub fn artist_credit_matches(credits: &str, artist: &str) -> bool {
+    fn normalized(value: &str) -> String {
+        clean_artist(value)
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect()
+    }
+
+    let target = normalized(artist);
+    !target.is_empty()
+        && credits
+            .split(',')
+            .any(|credit| normalized(credit) == target)
+}
+
+/// Songs found on an artist page, restricted to tracks credited to that artist.
+/// Some artist pages expose songs as responsive list items and others as cards.
+pub fn parse_artist_tracks(root: &Value, artist: &str) -> Vec<ProviderTrack> {
+    let mut tracks = parse_song_search(root);
+    let mut cards = Vec::new();
+    find_all(root, "musicTwoRowItemRenderer", &mut cards);
+    tracks.extend(cards.into_iter().filter_map(track_from_two_row));
+
+    let mut seen = HashSet::new();
+    tracks
+        .into_iter()
+        .filter(|track| artist_credit_matches(&track.artist, artist))
+        .filter(|track| seen.insert(track.id.clone()))
+        .collect()
+}
+
 /// Artists from a search response filtered to "Artists".
 pub fn parse_artist_search(root: &Value) -> Vec<ProviderArtist> {
     let mut items = Vec::new();
@@ -435,15 +468,19 @@ mod tests {
     }
 
     fn song_item(id: &str, title: &str) -> Value {
+        song_item_with_artist(id, title, "Radiohead")
+    }
+
+    fn song_item_with_artist(id: &str, title: &str, artist: &str) -> Value {
         json!({ "musicResponsiveListItemRenderer": {
             "playlistItemData": { "videoId": id },
             "thumbnail": thumb("https://lh3.googleusercontent.com/abc=w226-h226-l90-rj"),
             "flexColumns": [
                 column(vec![run(title)]),
                 column(vec![
-                    linked("Radiohead", "UCr_iyUANPl9xg9m8vMfLiXg"),
+                    linked(artist, "UCr_iyUANPl9xg9m8vMfLiXg"),
                     run(" • "),
-                    linked("OK Computer", "MPREb_abc"),
+                    linked("Album", "MPREb_abc"),
                     run(" • "),
                     run("4:50"),
                 ]),
@@ -512,6 +549,27 @@ mod tests {
         } });
         let tracks = parse_song_search(&json!([item]));
         assert_eq!(tracks[0].artist, "Some Band");
+    }
+
+    #[test]
+    fn artist_tracks_excludes_radio_results_from_other_artists() {
+        let root = json!({ "contents": [
+            song_item_with_artist("aaaaaaaaaaa", "Good Luck, Babe!", "Chappell Roan"),
+            song_item_with_artist("bbbbbbbbbbb", "Pink Pony Club", "Chappell Roan"),
+            song_item_with_artist("ccccccccccc", "Vaar Jaavan", "Shashwat Sachdev"),
+        ] });
+
+        let tracks = parse_artist_tracks(&root, "chappell roan");
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks.iter().all(|track| artist_credit_matches(&track.artist, "Chappell Roan")));
+        assert_eq!(tracks[0].title, "Good Luck, Babe!");
+    }
+
+    #[test]
+    fn artist_credit_matching_handles_collaborations_without_partial_matches() {
+        assert!(artist_credit_matches("Chappell Roan, Dan Nigro", "Chappell Roan"));
+        assert!(!artist_credit_matches("Chappell Roan", "Chappell"));
+        assert!(!artist_credit_matches("Another Artist", "Chappell Roan"));
     }
 
     #[test]

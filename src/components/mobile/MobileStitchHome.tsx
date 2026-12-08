@@ -20,6 +20,7 @@ import type {
 import type { PlayRef } from "@/types/models";
 import type { RecommendedTrack, Shelf } from "@/types/recommend";
 import {
+  artistCreditMatches,
   becauseYouListen,
   quickPicks,
   topArtists,
@@ -356,29 +357,45 @@ export function MobileStitchHome({
 
   const becauseShelf = hasListeningData ? pool.shelves.find((shelf) => shelf.kind === "because" && shelf.tracks.length > 0) : undefined;
   const localBecause = useMemo(() => hasListeningData ? becauseYouListen(tracks, played, 8) : null, [tracks, played, hasListeningData]);
-  const becauseTracks = useMemo(() => {
-    if (!hasListeningData) return [];
-    if (becauseShelf) return becauseShelf.tracks.slice(0, 6);
-    if (localBecause?.tracks.length) return localBecause.tracks.map(localToRecommended).slice(0, 6);
-    // Works from a single listen: pool of everything we can suggest, same artist first.
-    const seen = new Set<string>();
-    const pooled = [...pool.shelves.flatMap((shelf) => shelf.tracks), ...pool.fresh, ...playedSongs, ...recent].filter((track) => {
-      const key = `${track.provider}:${track.id}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    const mine = heardArtist?.toLowerCase();
-    pooled.sort((x, y) => Number(y.artist.toLowerCase() === mine) - Number(x.artist.toLowerCase() === mine));
-    return pooled.slice(0, 6);
-  }, [hasListeningData, becauseShelf, localBecause, pool.shelves, pool.fresh, playedSongs, recent, heardArtist]);
   const becauseArtist = hasListeningData
     ? becauseShelf?.subtitle?.trim() || localBecause?.artist || heardArtist
     : null;
+  const becauseTracks = useMemo(() => {
+    if (!hasListeningData || !becauseArtist) return [];
+    const matchesArtist = (track: RecommendedTrack) => artistCreditMatches(track.artist, becauseArtist);
+
+    // Be defensive at the presentation layer too: never put a neighbouring
+    // artist in a shelf whose heading names a single artist.
+    if (becauseShelf) {
+      const artistTracks = becauseShelf.tracks.filter(matchesArtist);
+      if (artistTracks.length) return artistTracks.slice(0, 6);
+    }
+    if (localBecause?.tracks.length) {
+      const artistTracks = localBecause.tracks
+        .map(localToRecommended)
+        .filter(matchesArtist);
+      if (artistTracks.length) return artistTracks.slice(0, 6);
+    }
+
+    // A single online listen can still supply its own row while the artist
+    // catalogue loads, but results from other artists are never mixed in.
+    const seen = new Set<string>();
+    return [...pool.shelves.flatMap((shelf) => shelf.tracks), ...pool.fresh, ...playedSongs, ...recent]
+      .filter((track) => {
+        const key = `${track.provider}:${track.id}`;
+        if (seen.has(key) || !matchesArtist(track)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 6);
+  }, [hasListeningData, becauseArtist, becauseShelf, localBecause, pool.shelves, pool.fresh, playedSongs, recent]);
 
   const heardKeys = useMemo(
-    () => new Set(played.map((entry) => trackKey(entry.title, entry.artist))),
-    [played],
+    () => new Set([
+      ...played.map((entry) => trackKey(entry.title, entry.artist)),
+      ...(currentTrack ? [trackKey(currentTrack.title, currentTrack.artist)] : []),
+    ]),
+    [played, currentTrack],
   );
   const freshTracks = useMemo(() => {
     const online = pool.fresh.filter((track) => !heardKeys.has(trackKey(track.title, track.artist))).slice(0, 6);

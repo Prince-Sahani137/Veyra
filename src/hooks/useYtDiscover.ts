@@ -16,7 +16,7 @@ import { isTauri } from "@/utils/env";
 /** Radios are one request each, so seed from a few different artists only. */
 const MAX_SEEDS = 8;
 
-const CACHE_KEY = "veyra.yt-discover.v2";
+const CACHE_KEY = "veyra.yt-discover.v3";
 
 interface CachedShelves {
   savedAt: number;
@@ -162,7 +162,7 @@ export function useYtDiscover(history: readonly PlayHistoryEntry[] = []) {
 
   const seedKey = seeds.map((seed) => `${seed.artist}\u0000${seed.title}`).join("\u0001");
   const query = useQuery({
-    queryKey: ["yt-discover", seedKey],
+    queryKey: ["yt-discover", "artist-shelves-v3", seedKey],
     queryFn: async () => {
       const shelves = (await providers.discover(seeds)).map(toShelf);
       writeCache(shelves);
