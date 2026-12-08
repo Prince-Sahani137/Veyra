@@ -7,6 +7,7 @@ import { isDemoEnabled, isTauri } from "@/utils/env";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import { humanizeError } from "@/types/errors";
+import { offerLocalCopy } from "@/utils/decodeFix";
 
 export const IDLE_SNAPSHOT: PlayerSnapshot = {
   status: "idle", track: null, positionMs: 0, durationMs: 0, volume: 0.8,
@@ -83,6 +84,7 @@ export const usePlayerStore = create<PlayerStore>()((set, get) => {
         && previous.retryable === typed.retryable && previous.detail === typed.detail;
       set({ error: typed });
       if (!duplicate) {
+        if (typed.code === "AUDIO_DECODE" && offerLocalCopy(get().snapshot.track)) return;
         const prefix = humanizeError(typed.code);
         const detail = typed.message.trim();
         useToastStore.getState().push(detail && detail !== prefix ? `${prefix} ${detail}` : prefix);

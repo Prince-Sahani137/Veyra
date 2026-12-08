@@ -107,13 +107,32 @@ fn is_media_host(url: &str) -> bool {
         .is_some_and(|host| host.ends_with(".googlevideo.com") || host.ends_with(".youtube.com"))
 }
 
-/// Higher is better. AAC in MP4 first (what the desktop build prefers and what
-/// seeks cheaply), then Opus in WebM, each ordered by bitrate.
-fn score(mime: &str, bitrate: u64) -> u64 {
+/// Symphonia only decodes AAC-LC. HE-AAC (`mp4a.40.5`) and HE-AACv2
+/// (`mp4a.40.29`) fail with "aac too complex", so they are never picked.
+fn is_decodable(mime: &str) -> bool {
+    !(mime.contains("mp4a.40.5") || mime.contains("mp4a.40.29"))
+}
+
+/// Which codec family `pick_audio_with` tries first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preference {
+    /// AAC-LC in MP4 first (starts and seeks fastest), then Opus.
+    AacFirst,
+    /// Opus in WebM first. Used to retry a track whose AAC stream the decoder
+    /// rejected ("aac too complex").
+    OpusFirst,
+}
+
+/// Higher is better, then by bitrate within a family.
+fn score(mime: &str, bitrate: u64, preference: Preference) -> u64 {
+    let (mp4, webm) = match preference {
+        Preference::AacFirst => (2, 1),
+        Preference::OpusFirst => (1, 2),
+    };
     let family = if mime.starts_with("audio/mp4") {
-        2
+        mp4
     } else if mime.starts_with("audio/webm") {
-        1
+        webm
     } else {
         0
     };
@@ -122,6 +141,11 @@ fn score(mime: &str, bitrate: u64) -> u64 {
 
 /// Picks the best audio-only format that carries a ready-to-use URL.
 pub fn pick_audio(response: &Value) -> Result<Picked, AppError> {
+    pick_audio_with(response, Preference::AacFirst)
+}
+
+/// Like `pick_audio`, with the codec order chosen by the caller.
+pub fn pick_audio_with(response: &Value, preference: Preference) -> Result<Picked, AppError> {
     let status = response
         .pointer("/playabilityStatus/status")
         .and_then(Value::as_str)
@@ -142,7 +166,7 @@ pub fn pick_audio(response: &Value) -> Result<Picked, AppError> {
         .iter()
         .filter_map(|format| {
             let mime = format.get("mimeType")?.as_str()?;
-            if !mime.starts_with("audio/") {
+            if !mime.starts_with("audio/") || !is_decodable(mime) {
                 return None;
             }
             // Ciphered formats carry `signatureCipher` instead of `url`.
@@ -157,7 +181,7 @@ pub fn pick_audio(response: &Value) -> Result<Picked, AppError> {
                 bitrate,
             })
         })
-        .max_by_key(|picked| score(&picked.mime, picked.bitrate))
+        .max_by_key(|picked| score(&picked.mime, picked.bitrate, preference))
         .ok_or_else(|| AppError::unavailable("YouTube returned no directly playable audio."))
 }
 
@@ -216,9 +240,14 @@ fn ask(client: &Client, video_id: &str) -> Result<Value, AppError> {
 /// The User-Agent the URL was issued for is registered so the audio source
 /// sends it, exactly as the yt-dlp path does.
 pub fn resolve(video_id: &str) -> Result<String, AppError> {
+    resolve_with(video_id, Preference::AacFirst)
+}
+
+/// `resolve` with an explicit codec preference.
+pub fn resolve_with(video_id: &str, preference: Preference) -> Result<String, AppError> {
     let mut last = AppError::unavailable("YouTube would not give out an audio stream.");
     for client in CLIENTS {
-        let attempt = ask(client, video_id).and_then(|body| pick_audio(&body));
+        let attempt = ask(client, video_id).and_then(|body| pick_audio_with(&body, preference));
         match attempt {
             Ok(picked) if url_is_served(&picked.url, client.user_agent) => {
                 tracing::debug!(client = client.name, mime = %picked.mime, "stream resolved");
@@ -262,20 +291,49 @@ mod tests {
     }
 
     #[test]
-    fn prefers_aac_in_mp4_and_skips_video_and_ciphered_formats() {
+    fn prefers_aac_lc_and_skips_video_and_ciphered_formats() {
         let picked = pick_audio(&fixture()).expect("a format");
         assert!(picked.url.ends_with("itag=140"), "{picked:?}");
         assert_eq!(picked.bitrate, 130_000);
     }
 
     #[test]
-    fn falls_back_to_opus_when_there_is_no_mp4_audio() {
+    fn never_picks_he_aac() {
+        let body = json!({
+            "playabilityStatus": { "status": "OK" },
+            "streamingData": { "adaptiveFormats": [
+                { "itag": 139, "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"", "bitrate": 48_000,
+                  "url": "https://rr1---sn-a.googlevideo.com/videoplayback?itag=139" },
+            ] },
+        });
+        assert!(pick_audio(&body).is_err());
+    }
+
+    #[test]
+    fn falls_back_to_opus_when_there_is_no_aac_lc() {
         let mut body = fixture();
         body["streamingData"]["adaptiveFormats"]
             .as_array_mut()
             .unwrap()
             .retain(|format| format["itag"] != 140);
         assert!(pick_audio(&body).unwrap().url.ends_with("itag=251"));
+    }
+
+    #[test]
+    fn opus_first_preference_picks_webm() {
+        let picked = pick_audio_with(&fixture(), Preference::OpusFirst).expect("a format");
+        assert!(picked.url.ends_with("itag=251"), "{picked:?}");
+    }
+
+    #[test]
+    fn opus_first_still_falls_back_to_aac_lc() {
+        let mut body = fixture();
+        body["streamingData"]["adaptiveFormats"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|format| format["itag"] != 251);
+        let picked = pick_audio_with(&body, Preference::OpusFirst).expect("a format");
+        assert!(picked.url.ends_with("itag=140"), "{picked:?}");
     }
 
     #[test]

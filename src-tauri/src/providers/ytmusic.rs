@@ -36,11 +36,17 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// query string itself is URL-decoded by the server (matching yt-dlp's own
 /// tests for `music.youtube.com/search`).
 const MUSIC_FILTER: &str = "EgWKAQIIAWoKEAoQAxAEEAkQBQ%3D%3D";
-/// Format fallback chain. AAC-in-MP4 comes first (`140`, any m4a, any `mp4a`),
-/// then progressive MP4 `18`, then WebM/Opus (Symphonia's `mkv` feature plus the
-/// libopus adapter play it). Only plain HTTPS files are accepted: HLS/DASH
-/// manifests have no byte stream for the decoder to probe.
-const AUDIO_FORMAT: &str = "140/bestaudio[ext=m4a][protocol=https]/bestaudio[acodec^=mp4a][protocol=https]/18/bestaudio[protocol=https]/best[protocol=https]";
+/// Format fallback chain. AAC-LC in MP4 comes first (`140`, any m4a, any LC
+/// `mp4a`): it resolves and starts fastest and seeks cheaply. HE-AAC is skipped
+/// (Symphonia fails on it with "aac too complex"). Then progressive MP4 `18`,
+/// then WebM/Opus (Symphonia's `mkv` feature plus the libopus adapter play it).
+/// Only plain HTTPS files are accepted: HLS/DASH manifests have no byte stream
+/// for the decoder to probe.
+const AUDIO_FORMAT: &str = "140/bestaudio[ext=m4a][acodec!^=mp4a.40.5][acodec!^=mp4a.40.29][protocol=https]/bestaudio[acodec^=mp4a.40.2][protocol=https]/18/bestaudio[protocol=https]/best[protocol=https]";
+/// Retry chain for a track whose AAC stream the decoder rejected ("aac too
+/// complex"): WebM/Opus first, then AAC-LC. Slower to start than AAC, so it is
+/// only used after a decode failure.
+const AUDIO_FORMAT_OPUS: &str = "bestaudio[acodec=opus][protocol=https]/bestaudio[ext=webm][protocol=https]/140/bestaudio[ext=m4a][acodec!^=mp4a.40.5][acodec!^=mp4a.40.29][protocol=https]/bestaudio[protocol=https]";
 /// Extra places to look when the process `PATH` is minimal (desktop launches).
 /// Covers distro packages, `pipx`/`pip --user`, snap and Homebrew installs.
 const FALLBACK_BINARIES: &[&str] = &[
@@ -790,6 +796,19 @@ impl YtMusicProvider {
         self.resolve_shared(video_id)
     }
 
+    /// Resolves a stream that prefers Opus, bypassing the cached URL. The
+    /// player calls this once when the AAC stream from `stream_url` failed to
+    /// decode, then plays the result. The new URL replaces the cached one so a
+    /// replay does not hit the same bad stream again.
+    pub fn stream_url_opus(&self, video_id: &str) -> Result<String, AppError> {
+        if !valid_video_id(video_id) {
+            return Err(AppError::invalid_input("Invalid YouTube video id"));
+        }
+        let result = self.resolve_stream_url_with(video_id, true);
+        store_stream(video_id, &result.as_ref().map(Clone::clone).map_err(|e| e.to_string()));
+        result
+    }
+
     /// Resolves at most once per video id at a time. Followers wait for the
     /// leader's result instead of spawning a second multi-second `yt-dlp` run.
     fn resolve_shared(&self, video_id: &str) -> Result<String, AppError> {
@@ -844,14 +863,23 @@ impl YtMusicProvider {
     }
 
     fn resolve_stream_url(&self, video_id: &str) -> Result<String, AppError> {
+        self.resolve_stream_url_with(video_id, false)
+    }
+
+    fn resolve_stream_url_with(&self, video_id: &str, opus_first: bool) -> Result<String, AppError> {
         // Android: the embedded yt-dlp first (same behaviour as desktop), then the
         // native InnerTube resolver when yt-dlp is missing or every client fails.
         #[cfg(target_os = "android")]
         return self
-            .resolve_stream_url_ytdlp(video_id)
+            .resolve_stream_url_ytdlp(video_id, opus_first)
             .or_else(|ytdlp_error| {
                 tracing::debug!(%ytdlp_error, "yt-dlp failed; trying the native resolver");
-                super::android_stream::resolve(video_id).map_err(|native_error| {
+                let preference = if opus_first {
+                    super::android_stream::Preference::OpusFirst
+                } else {
+                    super::android_stream::Preference::AacFirst
+                };
+                super::android_stream::resolve_with(video_id, preference).map_err(|native_error| {
                     if matches!(ytdlp_error, AppError::Unsupported(_)) {
                         native_error
                     } else {
@@ -860,16 +888,17 @@ impl YtMusicProvider {
                 })
             });
         #[cfg(not(target_os = "android"))]
-        self.resolve_stream_url_ytdlp(video_id)
+        self.resolve_stream_url_ytdlp(video_id, opus_first)
     }
 
-    fn resolve_stream_url_ytdlp(&self, video_id: &str) -> Result<String, AppError> {
+    fn resolve_stream_url_ytdlp(&self, video_id: &str, opus_first: bool) -> Result<String, AppError> {
         let watch = format!("https://www.youtube.com/watch?v={video_id}");
         // `--print` instead of `-g`: the headers yt-dlp reports next to the URL
         // (the client's User-Agent above all) decide whether the CDN answers 403.
+        let format = if opus_first { AUDIO_FORMAT_OPUS } else { AUDIO_FORMAT };
         let args = [
             "-f",
-            AUDIO_FORMAT,
+            format,
             "--print",
             "%(url)s",
             "--print",

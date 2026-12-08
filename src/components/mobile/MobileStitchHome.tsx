@@ -6,6 +6,7 @@ import { historyService } from "@/services/history";
 import { libraryKeys, useLibraryStore } from "@/stores/libraryStore";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useOnlineLikesStore } from "@/stores/onlineLikesStore";
+import { useFavoriteArtistsStore } from "@/stores/favoriteArtistsStore";
 import { recommendService } from "@/services/recommend";
 import { useToastStore } from "@/stores/toastStore";
 import { PullToRefresh } from "@/components/mobile/PullToRefresh";
@@ -430,7 +431,14 @@ export function MobileStitchHome({
     albums.find((album) => album.artworkUrl)?.artworkUrl ??
     pool.shelves.flatMap((shelf) => shelf.albums).find((album) => album.artworkUrl)?.artworkUrl ??
     anyArt;
-  const firstArtistArt = artists.find((artist) => artist.imageUrl)?.imageUrl ?? spotlightArt ?? anyArt;
+  // The Artists tile shows the artist you favourited most recently.
+  const favoriteArtists = useFavoriteArtistsStore((state) => state.artists);
+  const latestFavoriteArt =
+    [...favoriteArtists]
+      .sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt))
+      .find((artist) => artist.imageUrl)?.imageUrl ?? null;
+  const firstArtistArt =
+    latestFavoriteArt ?? artists.find((artist) => artist.imageUrl)?.imageUrl ?? spotlightArt ?? anyArt;
   const greeting = userName ? `Good evening, ${userName}` : "Good evening";
 
   return (

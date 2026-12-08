@@ -276,7 +276,21 @@ pub(crate) fn resolve_provider_playback(
             .map(|license| license.attribution.clone()),
     };
 
-    Ok(PlaybackTrack::remote(summary, url, resolve))
+    #[allow(unused_mut)]
+    let mut playback = PlaybackTrack::remote(summary, url, resolve);
+    #[cfg(feature = "ytmusic")]
+    if track.provider == ProviderId::YtMusic {
+        // The first stream can be AAC that Symphonia rejects ("aac too
+        // complex"). The engine then retries once with an Opus-first stream.
+        if let Some(provider) = crate::providers::ytmusic::YtMusicProvider::detect() {
+            let provider = std::sync::Arc::new(provider);
+            let video_id = track.id.clone();
+            playback = playback.with_decode_fallback(std::sync::Arc::new(move || {
+                provider.stream_url_opus(&video_id)
+            }));
+        }
+    }
+    Ok(playback)
 }
 
 /// Play a single provider track. Kept for the explicit “Play now” action; row

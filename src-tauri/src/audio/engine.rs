@@ -72,6 +72,10 @@ impl TrackSource {
 pub struct RemoteTrack {
     pub url: String,
     pub resolve: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>,
+    /// Called once when the stream opens but the decoder rejects it (for
+    /// example "aac too complex"). It returns a URL for a different codec,
+    /// and playback is retried with that instead of failing.
+    pub decode_fallback: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>,
 }
 
 impl std::fmt::Debug for RemoteTrack {
@@ -118,8 +122,20 @@ impl PlaybackTrack {
             source: TrackSource::Remote(RemoteTrack {
                 url: url.into(),
                 resolve,
+                decode_fallback: None,
             }),
         }
+    }
+
+    /// Adds a retry used when the decoder rejects the first stream.
+    pub fn with_decode_fallback(
+        mut self,
+        fallback: Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>,
+    ) -> Self {
+        if let TrackSource::Remote(remote) = &mut self.source {
+            remote.decode_fallback = Some(fallback);
+        }
+        self
     }
 
     pub fn is_local(&self) -> bool {
@@ -2011,19 +2027,34 @@ fn symphonia_factory() -> DecoderFactory {
                 seek_ms,
             )?)),
             TrackSource::Remote(remote) => {
+                let open = |url: String,
+                            resolve: Option<
+                    Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>,
+                >|
+                 -> Result<Box<dyn AudioDecoderWorker>, AppError> {
+                    let mut config = RemoteConfig::new(url, "remote stream");
+                    config = config.with_cancel(Arc::clone(&cancel));
+                    if let Some(resolve) = resolve {
+                        config = config.with_resolve(resolve);
+                    }
+                    let source = Source::remote(config)?;
+                    Ok(Box::new(SymphoniaDecoder::open_remote(
+                        source,
+                        output_rate,
+                        channels,
+                        seek_ms,
+                    )?))
+                };
                 let url = initial_remote_url(remote)?;
-                let mut config = RemoteConfig::new(url, "remote stream");
-                config = config.with_cancel(cancel);
-                if let Some(resolve) = remote.resolve.clone() {
-                    config = config.with_resolve(resolve);
+                match open(url, remote.resolve.clone()) {
+                    Err(AppError::AudioDecode(reason)) if remote.decode_fallback.is_some() => {
+                        tracing::debug!(%reason, "decoder rejected the stream; retrying with another codec");
+                        let fallback = remote.decode_fallback.clone().expect("checked above");
+                        let url = fallback()?;
+                        open(url, Some(fallback))
+                    }
+                    other => other,
                 }
-                let source = Source::remote(config)?;
-                Ok(Box::new(SymphoniaDecoder::open_remote(
-                    source,
-                    output_rate,
-                    channels,
-                    seek_ms,
-                )?))
             }
         },
     )
@@ -2065,6 +2096,7 @@ mod tests {
         let remote = RemoteTrack {
             url: String::new(),
             resolve: Some(Arc::new(|| Ok("https://example.com/stream".to_owned()))),
+            decode_fallback: None,
         };
         assert_eq!(
             initial_remote_url(&remote).expect("resolved"),
@@ -2074,6 +2106,7 @@ mod tests {
         let eager = RemoteTrack {
             url: "https://example.com/ready".to_owned(),
             resolve: None,
+            decode_fallback: None,
         };
         assert_eq!(
             initial_remote_url(&eager).expect("ready"),
@@ -2083,6 +2116,7 @@ mod tests {
         let unresolvable = RemoteTrack {
             url: String::new(),
             resolve: None,
+            decode_fallback: None,
         };
         assert!(initial_remote_url(&unresolvable).is_err());
     }
