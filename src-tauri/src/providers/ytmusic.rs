@@ -28,6 +28,12 @@ use crate::util::error::AppError;
 
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(25);
 const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
+/// Windows may spend several seconds cold-starting the bundled executable while
+/// Defender inspects it. A packaged install measured 8.27 seconds for `--version`,
+/// so give Windows a larger one-time detection window without slowing other OSes.
+#[cfg(windows)]
+const DETECT_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(not(windows))]
 const DETECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Downloads include the full transfer, so this is deliberately generous.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -1423,6 +1429,20 @@ fn run_streaming(
         return Err(AppError::network(format!("yt-dlp failed: {line}")));
     }
     Ok(lines)
+}
+
+#[cfg(test)]
+mod detection_timeout_tests {
+    use super::*;
+
+    #[test]
+    fn timeout_allows_a_slow_windows_sidecar_cold_start() {
+        #[cfg(windows)]
+        assert_eq!(DETECT_TIMEOUT, Duration::from_secs(20));
+
+        #[cfg(not(windows))]
+        assert_eq!(DETECT_TIMEOUT, Duration::from_secs(5));
+    }
 }
 
 #[cfg(all(test, unix))]
