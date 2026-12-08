@@ -1,5 +1,5 @@
 import { useScrub } from "@/hooks/useScrub";
-import { AnimatePresence, motion, useDragControls } from "framer-motion";
+import { AnimatePresence, motion, useDragControls, useReducedMotion } from "framer-motion";
 import { createPortal } from "react-dom";
 import { useCallback, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
@@ -10,6 +10,8 @@ import { LikeButton } from "@/components/cards/LikeButton";
 import { DropdownMenu, type MenuItem } from "@/components/common/DropdownMenu";
 import { Equalizer, SymbolIcon } from "@/components/mobile/MobileUI";
 import { LyricsPanel } from "@/components/player/LyricsPanel";
+import { PlayerActions } from "@/components/player/PlayerActions";
+import { SleepTimer } from "@/components/player/SleepTimer";
 import { QueueList } from "@/components/player/QueueList";
 import { useBackClose } from "@/hooks/useBackClose";
 import { usePlayerStore } from "@/stores/playerStore";
@@ -31,6 +33,9 @@ const FADE_MASK = "linear-gradient(to bottom, transparent 0%, #000 8%, #000 90%,
  */
 export function MobileNowPlaying() {
   const open = useUiStore((state) => state.nowPlayingOpen);
+  const ambientGlow = useUiStore((state) => state.artworkAmbientGlow);
+  const manualReduceMotion = useUiStore((state) => state.reduceMotion);
+  const reduceMotion = useReducedMotion() || manualReduceMotion;
   const setOpen = useUiStore((state) => state.setNowPlayingOpen);
   const snapshot = usePlayerStore((state) => state.snapshot);
   const [view, setView] = useState<View>("player");
@@ -85,7 +90,7 @@ export function MobileNowPlaying() {
 
   const menuItems: MenuItem[] = [
     {
-      id: "queue",
+      id: "queue-view",
       label: "Queue",
       icon: <SymbolIcon name="queue_music" className="text-[16px]" />,
       onSelect: () => setView("queue"),
@@ -105,16 +110,6 @@ export function MobileNowPlaying() {
         navigate("/queue");
       },
     },
-    {
-      id: "sound",
-      label: "Equalizer & sound",
-      separatorBefore: true,
-      icon: <SymbolIcon name="graphic_eq" className="text-[16px]" />,
-      onSelect: () => {
-        close();
-        navigate("/settings");
-      },
-    },
   ];
 
   return createPortal(
@@ -129,7 +124,7 @@ export function MobileNowPlaying() {
           initial={{ y: "100%" }}
           animate={{ y: 0 }}
           exit={{ y: "100%" }}
-          transition={{ type: "spring", stiffness: 380, damping: 42 }}
+          transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 380, damping: 42 }}
           drag="y"
           dragControls={drag}
           dragListener={false}
@@ -140,7 +135,7 @@ export function MobileNowPlaying() {
           }}
         >
           {/* Ambient wash from the cover, blurred behind the glass. */}
-          {track?.artworkUrl && (
+          {ambientGlow && track?.artworkUrl && (
             <img
               src={track.artworkUrl}
               alt=""
@@ -171,15 +166,34 @@ export function MobileNowPlaying() {
                 </span>
               </div>
               {view === "player" ? (
-                <DropdownMenu
-                  align="end"
-                  items={menuItems}
-                  trigger={(props) => (
-                    <button {...props} type="button" aria-label="More options" className="stitch-icon-btn">
-                      <SymbolIcon name="more_horiz" className="text-[24px]" />
-                    </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <SleepTimer />
+                  {track ? (
+                    <PlayerActions track={track} extraItems={menuItems}>
+                      {({ more }) => more ?? (
+                        <DropdownMenu
+                          align="end"
+                          items={menuItems}
+                          trigger={(props) => (
+                            <button {...props} type="button" aria-label="More options" className="stitch-icon-btn">
+                              <SymbolIcon name="more_horiz" className="text-[24px]" />
+                            </button>
+                          )}
+                        />
+                      )}
+                    </PlayerActions>
+                  ) : (
+                    <DropdownMenu
+                      align="end"
+                      items={menuItems}
+                      trigger={(props) => (
+                        <button {...props} type="button" aria-label="More options" className="stitch-icon-btn">
+                          <SymbolIcon name="more_horiz" className="text-[24px]" />
+                        </button>
+                      )}
+                    />
                   )}
-                />
+                </div>
               ) : (
                 <button
                   type="button"

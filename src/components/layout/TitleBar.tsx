@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Minus, Moon, Square, Sun, X } from "lucide-react";
+import { Copy, Laptop, Minus, Moon, Square, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -118,16 +118,22 @@ function WindowControls({ maximized }: { maximized: boolean }) {
 function ThemeToggle() {
   const theme = useUiStore((state) => state.theme);
   const setTheme = useUiStore((state) => state.setTheme);
-  const next = theme === "dark" ? "light" : "dark";
+  const resolvedTheme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  const next = resolvedTheme === "dark" ? "light" : "dark";
   return (
     <button
       type="button"
-      aria-label={`Switch to ${next} theme`}
-      title={`Switch to ${next} theme`}
-      onClick={() => setTheme(next)}
+      aria-label={theme === "system" ? `System theme active; switch to ${next}` : `Switch to ${next} theme`}
+      title={theme === "system" ? `System theme · switch to ${next}` : `Switch to ${next} theme`}
+      onClick={() => {
+        const current = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+        setTheme(current === "dark" ? "light" : "dark");
+      }}
       className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink"
     >
-      {theme === "dark" ? (
+      {theme === "system" ? (
+        <Laptop size={15} strokeWidth={1.7} aria-hidden />
+      ) : resolvedTheme === "dark" ? (
         <Sun size={15} strokeWidth={1.7} aria-hidden />
       ) : (
         <Moon size={15} strokeWidth={1.7} aria-hidden />

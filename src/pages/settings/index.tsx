@@ -209,6 +209,28 @@ export function SettingsPage() {
         <RecommendationSettings />
       </Section>
 
+      <Section title="Keyboard shortcuts" description="Desktop shortcuts available while focus is not inside a text field.">
+        <dl className="max-w-[620px] divide-y divide-line/50 border-t border-line/50">
+          {[
+            ["Ctrl / ⌘ + K", "Open search"],
+            ["Space", "Play or pause"],
+            ["Q", "Show or hide queue"],
+            ["M", "Mute or unmute"],
+            ["↑ / ↓", "Adjust volume by 5%"],
+            ["Shift + ← / →", "Previous or next track"],
+            ["S", "Shuffle"],
+            ["R", "Cycle repeat mode"],
+            ["L", "Like or unlike the current track"],
+            ["Esc", "Close queue or full player"],
+          ].map(([keys, label]) => (
+            <div key={keys} className="flex items-center justify-between gap-6 py-2.5">
+              <dt className="text-[12px] text-ink-2">{label}</dt>
+              <dd><kbd className="rounded-md border border-line-strong bg-raised px-2 py-1 font-mono text-[10.5px] text-ink">{keys}</kbd></dd>
+            </div>
+          ))}
+        </dl>
+      </Section>
+
       <Section title="About" description="Read from the Rust side over the typed IPC bridge.">
         <div className="mb-3 flex items-center gap-3">
           <img src={appIcon} alt="" aria-hidden draggable={false} className="h-10 w-10 rounded-[11px]" />

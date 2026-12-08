@@ -3,21 +3,20 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import appIcon from "@/assets/brand/app-icon.svg";
-import {
-  MobileScreen,
-  SymbolIcon,
-} from "@/components/mobile/MobileUI";
+import { MobileScreen, SymbolIcon } from "@/components/mobile/MobileUI";
 import { EqualizerSettings } from "@/components/settings/EqualizerSettings";
 import { IntegrationSettings } from "@/components/settings/IntegrationSettings";
 import { LibraryFolders } from "@/components/settings/LibraryFolders";
 import { PlaybackSettings } from "@/components/settings/PlaybackSettings";
 import { ProviderSettings } from "@/components/settings/ProviderSettings";
 import { RecommendationSettings } from "@/components/settings/RecommendationSettings";
+import { HistoryPrivacySettings } from "@/components/settings/HistoryPrivacySettings";
+import { StoragePathsSettings } from "@/components/settings/StoragePathsSettings";
 import { APP_IDENTITY } from "@/config/app";
 import { call } from "@/services/ipc";
-import { useUiStore } from "@/stores/uiStore";
+import { useUiStore, type ThemeMode } from "@/stores/uiStore";
 
-type Panel = "appearance" | "playback" | "equalizer" | "library" | "providers" | "integrations" | "recommendations" | "about" | null;
+type Panel = "appearance" | "playback" | "equalizer" | "library" | "providers" | "integrations" | "recommendations" | "storage" | "privacy" | "about" | null;
 
 interface TileProps {
   id: Exclude<Panel, null>;
@@ -61,15 +60,45 @@ function SettingsTile({ id, title, caption, icon, open, onToggle, children }: Ti
   );
 }
 
-const THEMES = [
+const THEMES: { value: ThemeMode; label: string; icon: string }[] = [
   { value: "dark", label: "Dark", icon: "dark_mode" },
   { value: "light", label: "Light", icon: "light_mode" },
-] as const;
+  { value: "system", label: "System", icon: "contrast" },
+];
+
+
+function SettingSwitch({
+  checked,
+  label,
+  description,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  description: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-2">
+      <span className="min-w-0">
+        <span className="block stitch-title-md">{label}</span>
+        <span className="mt-0.5 block stitch-caption leading-relaxed">{description}</span>
+      </span>
+      <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} className={`relative h-7 w-12 shrink-0 rounded-full border transition-colors ${checked ? "border-accent bg-accent" : "border-line-strong bg-panel-2"}`}>
+        <span className={`absolute top-[3px] h-[19px] w-[19px] rounded-full bg-white shadow-sm transition-transform ${checked ? "translate-x-[23px]" : "translate-x-[3px]"}`} />
+      </button>
+    </div>
+  );
+}
 
 /** Phone settings: every desktop preference and diagnostic, behind Stitch tiles. */
 export function MobileSettingsScreen() {
   const theme = useUiStore((state) => state.theme);
   const setTheme = useUiStore((state) => state.setTheme);
+  const artworkAmbientGlow = useUiStore((state) => state.artworkAmbientGlow);
+  const setArtworkAmbientGlow = useUiStore((state) => state.setArtworkAmbientGlow);
+  const reduceMotion = useUiStore((state) => state.reduceMotion);
+  const setReduceMotion = useUiStore((state) => state.setReduceMotion);
   const [open, setOpen] = useState<Panel>("appearance");
   const toggle = (id: Exclude<Panel, null>) => setOpen((current) => (current === id ? null : id));
 
@@ -98,12 +127,12 @@ export function MobileSettingsScreen() {
         <SettingsTile
           id="appearance"
           title="Theme"
-          caption={theme === "dark" ? "Dark — following your choice" : "Light — following your choice"}
+          caption={`${THEMES.find((entry) => entry.value === theme)?.label ?? "System"} theme · ${reduceMotion ? "Reduced motion" : "Motion enabled"}`}
           icon="palette"
           open={open}
           onToggle={toggle}
         >
-          <div role="radiogroup" aria-label="Theme" className="grid grid-cols-2 gap-2">
+          <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2">
             {THEMES.map((entry) => {
               const active = theme === entry.value;
               return (
@@ -123,9 +152,10 @@ export function MobileSettingsScreen() {
               );
             })}
           </div>
-          <p className="stitch-caption-3 mt-2.5">
-            Reduced motion and reduced transparency follow your device settings.
-          </p>
+          <div className="mt-3 divide-y divide-line/40">
+            <SettingSwitch checked={artworkAmbientGlow} label="Artwork ambient lighting" description="Use soft reflections from the active cover behind the player and featured music." onChange={setArtworkAmbientGlow} />
+            <SettingSwitch checked={reduceMotion} label="Reduce motion" description="Simplify page transitions and player animations. System accessibility settings are also respected." onChange={setReduceMotion} />
+          </div>
         </SettingsTile>
       </section>
 
@@ -198,6 +228,16 @@ export function MobileSettingsScreen() {
           onToggle={toggle}
         >
           <IntegrationSettings />
+        </SettingsTile>
+      </section>
+
+      <section aria-labelledby="settings-storage" className="flex flex-col gap-2.5">
+        <h2 id="settings-storage" className="stitch-overline">Storage &amp; Privacy</h2>
+        <SettingsTile id="storage" title="Downloads & storage" caption="Device paths for downloads, data and cache" icon="database" open={open} onToggle={toggle}>
+          <StoragePathsSettings compact />
+        </SettingsTile>
+        <SettingsTile id="privacy" title="Privacy & listening history" caption="Clear listening history and recent searches" icon="shield_lock" open={open} onToggle={toggle}>
+          <HistoryPrivacySettings compact />
         </SettingsTile>
       </section>
 

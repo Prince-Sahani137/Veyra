@@ -3,6 +3,7 @@ import { CircleDot, Play } from "lucide-react";
 import { Artwork } from "@/components/artwork/Artwork";
 import { TrackRow } from "@/components/home/HomeCards";
 import { usePlayerStore } from "@/stores/playerStore";
+import { useUiStore } from "@/stores/uiStore";
 import type { RecommendedTrack } from "@/types/recommend";
 import { refsOf } from "@/utils/discovery";
 
@@ -17,14 +18,22 @@ interface HeroPanelProps {
 export function HeroPanel({ label, tracks, onRadio, moreLabel = "More for you" }: HeroPanelProps) {
   const playRefs = usePlayerStore((state) => state.playRefs);
   const pending = usePlayerStore((state) => state.pending);
+  const ambientGlow = useUiStore((state) => state.artworkAmbientGlow);
   const lead = tracks[0];
   if (!lead) return null;
   const refs = refsOf(tracks);
   const more = tracks.slice(1, 4);
 
   return (
-    <section className="overflow-hidden rounded-[22px] border border-line bg-surface">
-      <div className="grid gap-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-0">
+    <section className="hero-glass-panel relative overflow-hidden rounded-[22px] border border-line bg-surface">
+      {ambientGlow && lead.artworkUrl && (
+        <div
+          aria-hidden
+          className="hero-ambient-art"
+          style={{ backgroundImage: `url("${lead.artworkUrl}")` }}
+        />
+      )}
+      <div className="relative z-10 grid gap-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-0">
         <div className="flex min-w-0 items-center gap-5 sm:gap-6">
           <span className="art-frame block h-[120px] w-[120px] shrink-0 overflow-hidden rounded-[14px] bg-raised sm:h-[176px] sm:w-[176px]">
             <Artwork src={lead.artworkUrl} alt="" className="h-full w-full" priority />

@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { Artwork } from "@/components/artwork/Artwork";
+import { Button } from "@/components/common/Button";
+import { Modal } from "@/components/common/Modal";
 import { DropdownMenu, type MenuItem } from "@/components/common/DropdownMenu";
 import {
   Equalizer,
@@ -35,6 +37,7 @@ export function MobileQueueScreen() {
   const snapshot = usePlayerStore((state) => state.snapshot);
   const setNowPlayingOpen = useUiStore((state) => state.setNowPlayingOpen);
   const [saving, setSaving] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const entries = queue.data?.entries ?? [];
   const currentIndex = queue.data?.currentIndex ?? null;
@@ -206,7 +209,7 @@ export function MobileQueueScreen() {
             <button
               type="button"
               disabled={entries.length === 0}
-              onClick={() => void clearQueue().then(() => pushToast("Queue cleared"))}
+              onClick={() => setConfirmClear(true)}
               className="stitch-glass-chip disabled:opacity-45"
             >
               <SymbolIcon name="delete_sweep" className="text-[16px]" />
@@ -281,6 +284,20 @@ export function MobileQueueScreen() {
         )}
       </section>
       </PullToRefresh>
+      <Modal
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        title="Clear the queue?"
+        description="This removes the upcoming queue. It does not delete music or saved playlists."
+        footer={
+          <>
+            <Button size="sm" onClick={() => setConfirmClear(false)}>Keep queue</Button>
+            <Button size="sm" variant="danger" onClick={() => { void clearQueue().then(() => { setConfirmClear(false); void queryClient.invalidateQueries({ queryKey: libraryKeys.queue() }); }); }}>Clear queue</Button>
+          </>
+        }
+      >
+        <p className="text-[12px] leading-relaxed text-ink-2">You can add songs again at any time.</p>
+      </Modal>
     </MobileScreen>
   );
 }

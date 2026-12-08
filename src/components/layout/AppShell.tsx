@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from "framer-motion";
+import { MotionConfig, motion, useReducedMotion } from "framer-motion";
 import { Suspense, useEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 
@@ -23,14 +23,16 @@ import { installExternalLinkHandler } from "@/utils/externalLinks";
 
 function PageTransition() {
   const location = useLocation();
-  const reduceMotion = useReducedMotion();
+  const systemReduceMotion = useReducedMotion();
+  const manualReduceMotion = useUiStore((state) => state.reduceMotion);
+  const reduced = systemReduceMotion || manualReduceMotion;
 
   return (
     <motion.div
       key={location.pathname}
-      initial={{ opacity: 0, y: reduceMotion ? 0 : 6 }}
+      initial={{ opacity: reduced ? 1 : 0, y: reduced ? 0 : 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, ease: [0.22, 0.61, 0.36, 1] }}
+      transition={{ duration: reduced ? 0 : 0.2, ease: [0.22, 0.61, 0.36, 1] }}
     >
       <Outlet />
     </motion.div>
@@ -39,6 +41,7 @@ function PageTransition() {
 
 export function AppShell() {
   const theme = useUiStore((state) => state.theme);
+  const reduceMotion = useUiStore((state) => state.reduceMotion);
   const main = useRef<HTMLElement>(null);
   const location = useLocation();
   const { pathname } = location;
@@ -54,8 +57,24 @@ export function AppShell() {
   useLibrarySync();
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    const root = document.documentElement;
+    const applyTheme = () => {
+      root.dataset.theme = theme === "system"
+        ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+        : theme;
+    };
+
+    applyTheme();
+    if (theme !== "system") return;
+
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.reduceMotion = reduceMotion ? "true" : "false";
+  }, [reduceMotion]);
 
   useEffect(() => installExternalLinkHandler(), []);
 
@@ -64,7 +83,8 @@ export function AppShell() {
   }, [pathname]);
 
   return (
-    <div data-mobile-ui={mobile ? "true" : undefined} className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
+    <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>
+      <div data-mobile-ui={mobile ? "true" : undefined} className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
       <KeyboardShortcuts />
 
       <div className="flex min-h-0 flex-1">
@@ -97,7 +117,8 @@ export function AppShell() {
           <NowPlaying />
         </>
       )}
-      <Toaster />
-    </div>
+        <Toaster />
+      </div>
+    </MotionConfig>
   );
 }

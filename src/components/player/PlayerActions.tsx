@@ -47,9 +47,11 @@ export interface PlayerActionParts {
  */
 export function PlayerActions({
   track,
+  extraItems = [],
   children,
 }: {
   track: TrackSummary;
+  extraItems?: MenuItem[];
   children: (parts: PlayerActionParts) => ReactNode;
 }) {
   const navigate = useNavigate();
@@ -235,6 +237,7 @@ export function PlayerActions({
         },
         { id: "sound", label: "Equalizer & sound", icon: <SlidersHorizontal />, onSelect: () => navigate("/settings") },
       ];
+      items.push(...extraItems);
 
   const heart = (
     <IconButton

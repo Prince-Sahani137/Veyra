@@ -17,6 +17,17 @@ export default tseslint.config(
     },
   },
   {
+    files: ["npm-package/**/*.js"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: {
+        ...globals.node,
+        fetch: "readonly",
+        AbortSignal: "readonly",
+      },
+    },
+  },
+  {
     files: ["src/**/*.{ts,tsx}", "vite.config.ts"],
     languageOptions: {
       ecmaVersion: 2022,

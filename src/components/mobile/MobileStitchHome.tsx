@@ -439,7 +439,7 @@ export function MobileStitchHome({
       .find((artist) => artist.imageUrl)?.imageUrl ?? null;
   const firstArtistArt =
     latestFavoriteArt ?? artists.find((artist) => artist.imageUrl)?.imageUrl ?? spotlightArt ?? anyArt;
-  const greeting = userName ? `Good evening, ${userName}` : "Good evening";
+  const greeting = hasListeningData ? (userName ? `Good evening, ${userName}` : "Good evening") : "Welcome";
 
   return (
     <div className="stitch-mobile-home">
@@ -460,50 +460,78 @@ export function MobileStitchHome({
 
       <PullToRefresh onRefresh={refreshAll}>
         <main className="flex flex-col gap-7 px-4 pb-2 pt-2">
-        <section aria-labelledby="stitch-made-for-you" className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <h1 id="stitch-made-for-you" className="stitch-headline-lg">Made for You</h1>
-            <span className="stitch-eyebrow shrink-0">{featured?.plays ? "Your Most Played" : "Picked for You"}</span>
-          </div>
-          {featured ? (
-            <article className="stitch-feature-card">
-              <button
-                type="button"
-                onClick={() => play(featured.ref)}
-                className="block aspect-square w-full overflow-hidden rounded-[8px] text-left"
-                aria-label={`Play ${featured.title} by ${featured.artist}`}
-              >
-                <Artwork src={featured.artworkUrl} alt={`${featured.title} artwork`} className="h-full w-full" priority />
-              </button>
-              <div className="flex flex-col gap-3">
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <h2 className="stitch-feature-title">{featured.title}</h2>
-                  <p className="stitch-body-md truncate">{featured.artist}{featured.plays ? ` · ${featured.plays.toLocaleString()} plays` : ""}</p>
+        {hasListeningData ? (
+          <section aria-labelledby="stitch-made-for-you" className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h1 id="stitch-made-for-you" className="stitch-headline-lg">Made for You</h1>
+              <span className="stitch-eyebrow shrink-0">{featured?.plays ? "Your Most Played" : "Picked for You"}</span>
+            </div>
+            {featured ? (
+              <article className="stitch-feature-card">
+                <button
+                  type="button"
+                  onClick={() => play(featured.ref)}
+                  className="block aspect-square w-full overflow-hidden rounded-[8px] text-left"
+                  aria-label={`Play ${featured.title} by ${featured.artist}`}
+                >
+                  <Artwork src={featured.artworkUrl} alt={`${featured.title} artwork`} className="h-full w-full" priority />
+                </button>
+                <div className="flex flex-col gap-3">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <h2 className="stitch-feature-title">{featured.title}</h2>
+                    <p className="stitch-body-md truncate">{featured.artist}{featured.plays ? ` · ${featured.plays.toLocaleString()} plays` : ""}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => play(featured.ref)} className="stitch-primary-button" disabled={pending}>
+                      <SymbolIcon name="play_arrow" filled className="text-[20px]" />
+                      Play
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => playList(quickPickTracks.length ? quickPickTracks : recent, true)}
+                      aria-label="Shuffle recommendations"
+                      className="stitch-secondary-icon"
+                      disabled={pending || (quickPickTracks.length === 0 && recent.length === 0)}
+                    >
+                      <SymbolIcon name="shuffle" className="text-[21px]" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => play(featured.ref)} className="stitch-primary-button" disabled={pending}>
-                    <SymbolIcon name="play_arrow" filled className="text-[20px]" />
-                    Play
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => playList(quickPickTracks.length ? quickPickTracks : recent, true)}
-                    aria-label="Shuffle recommendations"
-                    className="stitch-secondary-icon"
-                    disabled={pending || (quickPickTracks.length === 0 && recent.length === 0)}
-                  >
-                    <SymbolIcon name="shuffle" className="text-[21px]" />
-                  </button>
+              </article>
+            ) : (
+              <div className="stitch-empty-note">Play a few songs and Veyra will build your personal listening pick here.</div>
+            )}
+            <p className="sr-only">{subtitle}</p>
+          </section>
+  
+  
+        ) : (
+          <section aria-labelledby="stitch-welcome-title" className="flex flex-col gap-3">
+            <div className="relative overflow-hidden rounded-[18px] border border-line bg-raised p-5">
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.07] via-transparent to-transparent" aria-hidden />
+              <div className="relative flex flex-col gap-3">
+                <span className="stitch-eyebrow">Welcome to Veyra</span>
+                <h1 id="stitch-welcome-title" className="stitch-headline-lg">Your listening space is ready</h1>
+                <p className="stitch-body-sm max-w-[38ch]">
+                  Find music, scan folders on this device, or import a playlist. As you listen, Veyra will build a home around your taste.
+                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <Link to="/search" className="stitch-primary-button">
+                    <SymbolIcon name="search" className="text-[18px]" />
+                    Find music
+                  </Link>
+                  <Link to="/import" className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-line px-4 text-[13px] font-semibold text-ink">
+                    <SymbolIcon name="playlist_add" className="text-[18px]" />
+                    Import music
+                  </Link>
                 </div>
               </div>
-            </article>
-          ) : (
-            <div className="stitch-empty-note">Play a few songs and Veyra will build your personal listening pick here.</div>
-          )}
-          <p className="sr-only">{subtitle}</p>
-        </section>
+            </div>
+          </section>
+        )}
 
         <section aria-label="Quick access" className="grid grid-cols-2 gap-2">
+          <h2 className="stitch-headline-md col-span-2">Quick Access</h2>
           <QuickAccessTile to="/stats" label="Most Played" icon="trending_up" />
           <QuickAccessTile to="/liked" label="Liked Songs" icon="favorite" />
           <QuickAccessTile to="/library" label="Library" artwork={{ src: firstLibraryArt, alt: "Your library" }} />

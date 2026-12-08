@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronRight, ListMusic, Mic2, Minus, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -28,6 +28,9 @@ export function NowPlaying() {
   const setOpen = useUiStore((state) => state.setNowPlayingOpen);
   const tab = useUiStore((state) => state.nowPlayingTab);
   const setTab = useUiStore((state) => state.setNowPlayingTab);
+  const manualReduceMotion = useUiStore((state) => state.reduceMotion);
+  const ambientGlow = useUiStore((state) => state.artworkAmbientGlow);
+  const reduceMotion = useReducedMotion() || manualReduceMotion;
   const snapshot = usePlayerStore((state) => state.snapshot);
   const panel = useRef<HTMLDivElement>(null);
   const [offsetMs, setOffsetMs] = useState(0);
@@ -71,13 +74,19 @@ export function NowPlaying() {
           aria-modal="true"
           aria-label="Now Playing"
           tabIndex={-1}
-          className="fixed inset-0 z-[70] flex flex-col bg-canvas outline-none"
-          initial={{ opacity: 0 }}
+          className="fixed inset-0 z-[70] isolate flex flex-col overflow-hidden bg-canvas outline-none"
+          initial={{ opacity: reduceMotion ? 1 : 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.24 }}
+          exit={{ opacity: reduceMotion ? 1 : 0 }}
+          transition={{ duration: reduceMotion ? 0 : 0.24 }}
         >
-          <div className="relative mx-auto grid min-h-0 w-full max-w-[1200px] flex-1 grid-rows-[auto_minmax(0,1fr)] px-5 pt-4 sm:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:gap-x-14">
+          {ambientGlow && track?.artworkUrl && (
+            <div className="now-playing-backdrop" aria-hidden>
+              <img src={track.artworkUrl} alt="" draggable={false} />
+            </div>
+          )}
+          <div className="now-playing-backdrop-shade" aria-hidden />
+          <div className="relative z-10 mx-auto grid min-h-0 w-full max-w-[1200px] flex-1 grid-rows-[auto_minmax(0,1fr)] px-5 pt-4 sm:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:gap-x-14">
             {/* Toolbar, top right */}
             <div className="flex items-center justify-between gap-3 lg:col-start-2">
               <div className="min-w-0 lg:hidden">
