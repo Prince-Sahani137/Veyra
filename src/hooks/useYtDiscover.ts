@@ -5,7 +5,9 @@ import { useLocalCatalogue } from "@/hooks/useLibraryData";
 import { providers } from "@/services/providers";
 import { useFavoriteArtistsStore } from "@/stores/favoriteArtistsStore";
 import { useOnlineLikesStore } from "@/stores/onlineLikesStore";
+import { usePlayerStore } from "@/stores/playerStore";
 import type { PlayHistoryEntry, LibraryTrack } from "@/types/library";
+import type { TrackSummary } from "@/types/models";
 import type { DiscoverSeed, ProviderShelf, ProviderTrack } from "@/types/providers";
 import type { Shelf } from "@/types/recommend";
 import { parsePlayRef } from "@/utils/online";
@@ -28,11 +30,13 @@ interface DiscoverSeedInput {
   history: readonly PlayHistoryEntry[];
   onlineLikes: readonly ProviderTrack[];
   favoriteArtists: readonly { name: string }[];
+  currentTrack: TrackSummary | null;
 }
 
 /**
  * Build YouTube Music radio seeds from all of the listener's activity.
- * Provider listens and online likes matter just as much as local-library plays.
+ * Provider listens, online likes and the current track matter just as much as
+ * local-library plays.
  */
 export function buildDiscoverSeeds({
   recent,
@@ -41,6 +45,7 @@ export function buildDiscoverSeeds({
   history,
   onlineLikes,
   favoriteArtists,
+  currentTrack,
 }: DiscoverSeedInput): DiscoverSeed[] {
   const artists = new Set<string>();
   const picked: DiscoverSeed[] = [];
@@ -50,6 +55,9 @@ export function buildDiscoverSeeds({
     artists.add(key);
     picked.push({ title: title.trim(), artist: artist.trim() });
   };
+
+  // A newly started stream may not have a history row yet.
+  if (currentTrack) add(currentTrack.title, currentTrack.artist);
 
   // History is newest-first and includes provider tracks that do not live in
   // the local catalogue. Keep those seeds so streaming-only listeners work.
@@ -137,6 +145,7 @@ export function useYtDiscover(history: readonly PlayHistoryEntry[] = []) {
   const liked = useLocalCatalogue({ sort: "recent", filter: { liked: true }, pageSize: 10 });
   const favoriteArtists = useFavoriteArtistsStore((state) => state.artists);
   const onlineLikes = useOnlineLikesStore((state) => state.tracks);
+  const currentTrack = usePlayerStore((state) => state.snapshot.track);
 
   const seeds = useMemo(
     () => buildDiscoverSeeds({
@@ -146,8 +155,9 @@ export function useYtDiscover(history: readonly PlayHistoryEntry[] = []) {
       history,
       onlineLikes,
       favoriteArtists,
+      currentTrack,
     }),
-    [recent.data, top.data, liked.data, history, onlineLikes, favoriteArtists],
+    [recent.data, top.data, liked.data, history, onlineLikes, favoriteArtists, currentTrack],
   );
 
   const seedKey = seeds.map((seed) => `${seed.artist}\u0000${seed.title}`).join("\u0001");

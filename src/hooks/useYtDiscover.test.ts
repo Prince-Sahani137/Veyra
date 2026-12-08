@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildDiscoverSeeds, toShelf } from "@/hooks/useYtDiscover";
 import type { PlayHistoryEntry } from "@/types/library";
+import type { TrackSummary } from "@/types/models";
 import type { ProviderShelf, ProviderTrack } from "@/types/providers";
 
 const track = (id: string, artist = "Band"): ProviderTrack => ({
@@ -18,6 +19,29 @@ const track = (id: string, artist = "Band"): ProviderTrack => ({
 });
 
 describe("buildDiscoverSeeds", () => {
+  it("uses the currently playing track before a history row exists", () => {
+    const currentTrack: TrackSummary = {
+      id: "ytmusic:current-song",
+      title: "Current Song",
+      artist: "Current Artist",
+      album: null,
+      artworkUrl: null,
+      durationMs: 180_000,
+      provider: "ytmusic",
+      isLocal: false,
+    };
+
+    expect(buildDiscoverSeeds({
+      recent: [],
+      top: [],
+      liked: [],
+      history: [],
+      onlineLikes: [],
+      favoriteArtists: [],
+      currentTrack,
+    })).toEqual([{ title: "Current Song", artist: "Current Artist" }]);
+  });
+
   it("uses provider playback history even when the local library is empty", () => {
     const online = track("pinkponyclub", "Chappell Roan");
     const history = [{
@@ -41,6 +65,7 @@ describe("buildDiscoverSeeds", () => {
       history,
       onlineLikes: [],
       favoriteArtists: [],
+      currentTrack: null,
     })).toEqual([{ title: online.title, artist: online.artist }]);
   });
 
@@ -56,6 +81,7 @@ describe("buildDiscoverSeeds", () => {
       history: [],
       onlineLikes: [first, duplicate, other],
       favoriteArtists: [],
+      currentTrack: null,
     })).toEqual([
       { title: first.title, artist: first.artist },
       { title: other.title, artist: other.artist },

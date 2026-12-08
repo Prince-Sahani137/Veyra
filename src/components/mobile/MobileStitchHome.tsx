@@ -30,7 +30,7 @@ import {
   trackKey,
   type HeroPool,
 } from "@/utils/discovery";
-import { parsePlayRef, providerToRecommended } from "@/utils/online";
+import { parsePlayRef, providerToRecommended, summaryToProviderTrack } from "@/utils/online";
 
 interface DiscoveryPoolView {
   shelves: Shelf[];
@@ -244,6 +244,7 @@ export function MobileStitchHome({
 }: MobileStitchHomeProps) {
   const likedTrackIds = useLibraryStore((state) => state.likedTrackIds);
   const playRefs = usePlayerStore((state) => state.playRefs);
+  const currentTrack = usePlayerStore((state) => state.snapshot.track);
   const pending = usePlayerStore((state) => state.pending);
   const queryClient = useQueryClient();
   const pushToast = useToastStore((state) => state.push);
@@ -289,6 +290,17 @@ export function MobileStitchHome({
         };
       }
     }
+    if (currentTrack) {
+      return {
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        artworkUrl: currentTrack.artworkUrl,
+        durationMs: currentTrack.durationMs,
+        ref: currentTrack.isLocal
+          ? { kind: "local", trackId: currentTrack.id }
+          : { kind: "provider", track: summaryToProviderTrack(currentTrack) },
+      };
+    }
     if (localMostPlayed) {
       return {
         title: localMostPlayed.title,
@@ -310,7 +322,7 @@ export function MobileStitchHome({
           ref: fallback.reference,
         }
       : null;
-  }, [topStat, tracks, localMostPlayed, recent, pool.hero, pool.shelves]);
+  }, [topStat, tracks, localMostPlayed, currentTrack, recent, pool.hero, pool.shelves]);
 
   const quickPickTracks = useMemo(() => {
     const serverShelf = pool.shelves.find((shelf) => shelf.kind === "quick-picks" && shelf.tracks.length > 0)
@@ -325,7 +337,7 @@ export function MobileStitchHome({
 
   const statSongs = stats.data?.songs;
   const hasListeningData =
-    played.length > 0 || (stats.data?.totalPlays ?? 0) > 0 || tracks.some((track) => track.playCount > 0);
+    Boolean(currentTrack) || played.length > 0 || (stats.data?.totalPlays ?? 0) > 0 || tracks.some((track) => track.playCount > 0);
 
   // The artist heard most, from all-time stats first, then history, then the local library.
   const heardArtist = useMemo(() => {
