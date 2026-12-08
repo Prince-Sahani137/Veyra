@@ -1169,18 +1169,28 @@ const GlassSurface = ({
   }, [boxSize, width, height, borderRadius, borderWidth, brightness, opacity, blur, mixBlendMode]);
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    const element = containerRef.current;
+    if (!element) return undefined;
 
-    const resizeObserver = new ResizeObserver(() => {
-      const element = containerRef.current;
-      if (element) setBoxSize(`${element.offsetWidth}x${element.offsetHeight}`);
-    });
-
-    resizeObserver.observe(containerRef.current);
-
-    return () => {
-      resizeObserver.disconnect();
+    const updateSize = () => {
+      const current = containerRef.current;
+      if (current) setBoxSize(`${current.offsetWidth}x${current.offsetHeight}`);
     };
+
+    // ResizeObserver is not available in jsdom and may be absent in older
+    // embedded webviews. Keep the component testable and retain a resize
+    // fallback for those environments.
+    if (typeof window.ResizeObserver === 'function') {
+      const resizeObserver = new window.ResizeObserver(updateSize);
+      resizeObserver.observe(element);
+
+      return () => {
+        resizeObserver.disconnect();
+      };
+    }
+
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
   }, []);
 
   useEffect(() => {
