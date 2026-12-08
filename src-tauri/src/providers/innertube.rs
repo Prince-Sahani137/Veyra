@@ -34,6 +34,19 @@ const MAX_BODY: u64 = 8 * 1024 * 1024;
 const MAX_ARTIST_SHELVES: usize = 6;
 const SHELF_TRACK_LIMIT: usize = 30;
 
+/// Stable, filesystem-safe identity for an artist shelf and duplicate seeds.
+fn artist_key(name: &str) -> String {
+    let mut out = String::new();
+    for character in name.chars() {
+        if character.is_alphanumeric() {
+            out.extend(character.to_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
 pub struct InnerTube {
     agent: Agent,
 }
@@ -259,7 +272,7 @@ impl InnerTube {
             return Ok(None);
         }
 
-        let artist_key = slug(&artist_name);
+        let artist_key = artist_key(&artist_name);
         let shelf = ProviderShelf {
             key: format!("yt-because-{artist_key}"),
             title: format!("Because you listened to {artist_name}"),
