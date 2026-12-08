@@ -63,13 +63,72 @@ export function MobileStatsScreen() {
   );
 
   const songs = useMemo(() => {
-    const cutoff = cutoffFor(period);
-    const list = (stats.data?.songs ?? []).filter((song) => {
-      const at = Date.parse(song.lastPlayedAt);
-      return !Number.isFinite(at) || at >= cutoff;
-    });
-    return (list.length > 0 ? list : stats.data?.songs ?? []).slice(0, 5);
-  }, [stats.data, period]);
+    // Aggregate play counts from filtered entries for accurate period-specific stats
+    const songMap = new Map<string, { key: string; title: string; artist: string; album: string; artworkUrl: string | null; trackId: string | null; playRef: any; plays: number; listenedMs: number; lastPlayedAt: string }>();
+    for (const entry of entries) {
+      const key = entry.trackId ?? `${entry.title}|${entry.artist}`;
+      const existing = songMap.get(key);
+      if (existing) {
+        existing.plays += 1;
+        existing.listenedMs += entry.msPlayed || 0;
+        if (Date.parse(entry.playedAt) > Date.parse(existing.lastPlayedAt)) {
+          existing.lastPlayedAt = entry.playedAt;
+        }
+      } else {
+        songMap.set(key, {
+          key,
+          title: entry.title,
+          artist: entry.artist,
+          album: entry.album ?? "",
+          artworkUrl: entry.artworkUrl ?? null,
+          trackId: entry.trackId,
+          playRef: entry.playRef,
+          plays: 1,
+          listenedMs: entry.msPlayed || 0,
+          lastPlayedAt: entry.playedAt,
+        });
+      }
+    }
+    return Array.from(songMap.values())
+      .sort((a, b) => b.plays - a.plays || Date.parse(b.lastPlayedAt) - Date.parse(a.lastPlayedAt))
+      .slice(0, 5);
+  }, [entries]);
+
+  const artists = useMemo(() => {
+    interface ArtistAccumulator {
+      artist: string;
+      plays: number;
+      songs: number;
+      listenedMs: number;
+      songIds: Set<string>;
+    }
+    const artistMap = new Map<string, ArtistAccumulator>();
+    for (const entry of entries) {
+      const existing = artistMap.get(entry.artist);
+      if (existing) {
+        existing.plays += 1;
+        existing.listenedMs += entry.msPlayed || 0;
+        if (!existing.songIds.has(entry.trackId ?? entry.title)) {
+          existing.songIds.add(entry.trackId ?? entry.title);
+          existing.songs += 1;
+        }
+      } else {
+        const songIds = new Set<string>();
+        songIds.add(entry.trackId ?? entry.title);
+        artistMap.set(entry.artist, {
+          artist: entry.artist,
+          plays: 1,
+          songs: 1,
+          listenedMs: entry.msPlayed || 0,
+          songIds,
+        });
+      }
+    }
+    return Array.from(artistMap.values())
+      .map(({ songIds, ...rest }) => rest)
+      .sort((a, b) => b.plays - a.plays)
+      .slice(0, 4);
+  }, [entries]);
 
   const playedMs = entries.reduce((sum, entry) => sum + Math.max(0, entry.msPlayed || 0), 0);
   const totalMs = period === "all" ? stats.data?.totalListenedMs ?? playedMs : playedMs;
@@ -214,13 +273,13 @@ export function MobileStatsScreen() {
           </section>
           )}
 
-          {(stats.data?.artists?.length ?? 0) > 0 && (
+          {artists.length > 0 && (
             <section aria-labelledby="top-artists-heading" className="flex flex-col gap-2.5">
               <h2 id="top-artists-heading" className="stitch-headline-md">
                 Top Artists
               </h2>
               <div className="grid grid-cols-2 gap-2.5">
-                {(stats.data?.artists ?? []).slice(0, 4).map((artist) => (
+                {artists.map((artist) => (
                   <div key={artist.artist} className="stitch-card flex items-center gap-2.5 p-3">
                     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-panel-2 text-accent">
                       <SymbolIcon name="person" filled className="text-[20px]" />
@@ -229,6 +288,7 @@ export function MobileStatsScreen() {
                       <span className="stitch-title-md truncate">{artist.artist}</span>
                       <span className="stitch-mono-sm">
                         {artist.plays} {artist.plays === 1 ? "play" : "plays"}
+                        {artist.songs > 1 ? ` · ${artist.songs} songs` : ""}
                       </span>
                     </span>
                   </div>
