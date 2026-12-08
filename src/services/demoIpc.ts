@@ -9,6 +9,7 @@ export function createDemoIpcTransport(): IpcTransport {
   let queue: string[] = [];
   let searches: string[] = [];
   let history: PlayHistoryEntry[] = RECENTLY_PLAYED.map((entry, index) => ({ id: index + 1, trackId: entry.trackId, track: backendTrack(entry.trackId), title: "", artist: "", album: "", playedAt: entry.playedAt, msPlayed: 0, completed: true }));
+  let historyEnabled = true;
   function backendTrack(id: string): LibraryTrack | null {
     const track = getTrack(id);
     if (!track) return null;
@@ -99,6 +100,8 @@ export function createDemoIpcTransport(): IpcTransport {
       case "history_list": value = history; break;
       case "history_record": { const input = args as CommandMap["history_record"]["args"]; const track = backendTrack(input.trackId); if (!track) return missing(); const entry = { id: Date.now(), trackId: input.trackId, track, title: track.title, artist: track.artist, album: track.album, playedAt: new Date().toISOString(), msPlayed: input.msPlayed ?? 0, completed: input.completed ?? false, sourceId: null, playRef: null, artworkUrl: null, durationMs: 0 }; history = [entry, ...history.filter((item) => item.trackId !== input.trackId)].slice(0, 100); value = entry; break; }
       case "history_clear": history = []; value = null; break;
+      case "history_enabled_get": value = historyEnabled; break;
+      case "history_enabled_set": historyEnabled = (args as CommandMap["history_enabled_set"]["args"]).enabled; value = historyEnabled; break;
       case "stats_get": value = { totalPlays: 0, totalListenedMs: 0, uniqueSongs: 0, songs: [], artists: [] }; break;
       // The browser preview has no network, credentials or OS access, so these are
       // reported as unavailable rather than faked.

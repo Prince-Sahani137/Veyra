@@ -36,6 +36,7 @@ pub struct AppState {
 
 pub const DISCORD_ENABLED_KEY: &str = "discord.enabled";
 pub const AUDIO_SETTINGS_KEY: &str = "audio.settings";
+pub const HISTORY_ENABLED_KEY: &str = "history.enabled";
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn start_discord(database: &Database) -> Option<crate::discord::DiscordPresence> {
@@ -137,8 +138,18 @@ impl PlayerHandle {
         let engine = crate::audio::engine::AudioEngine::start_with_history_and_device(
             sink,
             Arc::new(move |report| {
-                if let Err(error) = database.record_listen(report) {
-                    tracing::warn!(%error, "could not record audible playback");
+                // Privacy preference is read only when a session crosses a
+                // listening threshold, not on every audio position tick.
+                let history_enabled = database
+                    .setting(HISTORY_ENABLED_KEY)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    != Some("false");
+                if history_enabled {
+                    if let Err(error) = database.record_listen(report) {
+                        tracing::warn!(%error, "could not record audible playback");
+                    }
                 }
             }),
             preferred_device,

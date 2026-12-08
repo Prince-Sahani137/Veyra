@@ -84,6 +84,8 @@ export interface CommandMap {
   history_list: { args: { limit?: number; offset?: number }; result: PlayHistoryEntry[] };
   history_record: { args: { trackId: string; msPlayed?: number; completed?: boolean }; result: PlayHistoryEntry };
   history_clear: { args: Record<string, never>; result: null };
+  history_enabled_get: { args: Record<string, never>; result: boolean };
+  history_enabled_set: { args: { enabled: boolean }; result: boolean };
   stats_get: { args: { limit?: number }; result: PlayStats };
   provider_list: { args: Record<string, never>; result: ProviderOverview };
   /** An empty `clientId` clears the saved ID. */

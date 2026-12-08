@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Button } from "@/components/common/Button";
@@ -15,6 +15,28 @@ export function HistoryPrivacySettings({ compact = false }: { compact?: boolean 
   const pushToast = useToastStore((state) => state.push);
   const [intent, setIntent] = useState<ClearIntent>(null);
   const [pending, setPending] = useState(false);
+  const [savingPreference, setSavingPreference] = useState(false);
+  const historyPreference = useQuery({
+    queryKey: ["history-enabled"],
+    queryFn: historyService.recordingEnabled,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const historyEnabled = historyPreference.data ?? true;
+
+  const setHistoryEnabled = async (enabled: boolean) => {
+    if (savingPreference) return;
+    setSavingPreference(true);
+    try {
+      const saved = await historyService.setRecordingEnabled(enabled);
+      queryClient.setQueryData(["history-enabled"], saved);
+      pushToast(saved ? "Listening history enabled" : "Listening history paused");
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Could not update listening history");
+    } finally {
+      setSavingPreference(false);
+    }
+  };
 
   const clear = async () => {
     if (!intent || pending) return;
@@ -48,8 +70,30 @@ export function HistoryPrivacySettings({ compact = false }: { compact?: boolean 
 
   return (
     <div>
-      <p className={compact ? "stitch-caption leading-relaxed" : "max-w-[560px] text-[12px] leading-relaxed text-ink-3"}>
-        Veyra keeps listening history and recent searches on this device. Listening history powers Stats and personal recommendations; search history provides recent-search suggestions.
+      <div className={compact ? "flex items-center justify-between gap-4 rounded-lg bg-panel p-3" : "flex max-w-[620px] items-center justify-between gap-6 border-b border-line/40 py-3"}>
+        <span className="min-w-0">
+          <span className={compact ? "block stitch-title-md" : "block text-[12.5px] font-medium text-ink"}>Save listening history</span>
+          <span className={compact ? "block stitch-caption leading-relaxed" : "mt-0.5 block text-[11.5px] leading-relaxed text-ink-3"}>
+            {historyEnabled
+              ? "New listening sessions are saved locally and used for Stats and Made for You."
+              : "New listening sessions are not saved. Existing history remains until you clear it."}
+          </span>
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={historyEnabled}
+          aria-label="Save listening history"
+          disabled={savingPreference || historyPreference.isPending || historyPreference.isError}
+          onClick={() => void setHistoryEnabled(!historyEnabled)}
+          className={`relative h-7 w-12 shrink-0 rounded-full border transition-colors disabled:opacity-45 ${historyEnabled ? "border-accent bg-accent" : "border-line-strong bg-panel-2"}`}
+        >
+          <span className={`absolute top-[3px] h-[19px] w-[19px] rounded-full bg-white shadow-sm transition-transform ${historyEnabled ? "translate-x-[23px]" : "translate-x-[3px]"}`} />
+        </button>
+      </div>
+      <p className={compact ? "mt-3 stitch-caption leading-relaxed" : "mt-3 max-w-[560px] text-[12px] leading-relaxed text-ink-3"}>
+        Listening history and recent searches stay on this device. Recent searches provide search suggestions; listening history powers Stats and personal recommendations.
+        {historyPreference.isError ? " The recording preference could not be loaded, so it was left unchanged." : ""}
       </p>
       <div className={compact ? "mt-3 flex flex-col gap-2" : "mt-3 max-w-[620px] divide-y divide-line/40 border-t border-line/50"}>
         <div className={rowClass}>

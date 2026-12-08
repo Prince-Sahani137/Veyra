@@ -5,7 +5,6 @@ import { createPortal } from "react-dom";
 
 import { IconButton } from "@/components/common/IconButton";
 import { useUiStore } from "@/stores/uiStore";
-import { useUiStore } from "@/stores/uiStore";
 
 interface ModalProps {
   open: boolean;
@@ -21,9 +20,6 @@ export function Modal({ open, onClose, title, description, children, footer }: M
   const manualReduceMotion = useUiStore((state) => state.reduceMotion);
   const reduceMotion = useReducedMotion() || manualReduceMotion;
   const onCloseRef = useRef(onClose);
-  const systemReduceMotion = useReducedMotion();
-  const manualReduceMotion = useUiStore((state) => state.reduceMotion);
-  const reduceMotion = systemReduceMotion || manualReduceMotion;
 
   useEffect(() => {
     onCloseRef.current = onClose;

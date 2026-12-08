@@ -218,6 +218,8 @@ pub fn run() {
             commands::history_list,
             commands::history_record,
             commands::history_clear,
+            commands::history_enabled_get,
+            commands::history_enabled_set,
             commands::stats_get,
             commands::provider_list,
             commands::provider_set_client_id,
