@@ -1378,10 +1378,7 @@ impl EngineWorker {
         // is still blocked on the previous one. Every earlier open or prebuffer
         // is already superseded by this generation, so drop those instead of
         // failing with "queue is full".
-        let job = match self.jobs.push(job) {
-            Ok(()) => None,
-            Err(job) => Some(job),
-        };
+        let job = self.jobs.push(job).err();
         if let Some(job) = job {
             let mut keep = Vec::new();
             while let Some(old) = self.jobs.pop() {
