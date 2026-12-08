@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 
 import { GlobalSearch } from "@/components/layout/GlobalSearch";
+import GlassSurface from "@/components/common/GlassSurface.jsx";
 import { useUiStore } from "@/stores/uiStore";
 import { isTauri } from "@/utils/env";
 
@@ -141,9 +142,19 @@ export function TitleBar() {
   const maximized = useMaximized();
 
   return (
+    <GlassSurface
+      width="100%"
+      height={56}
+      borderRadius={0}
+      refraction={false}
+      blur={16}
+      backgroundOpacity={0.14}
+      saturation={1.2}
+      className="desktop-glass-surface w-full shrink-0"
+    >
     <header
       data-tauri-drag-region
-      className="relative flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
+      className="relative flex h-14 w-full shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
     >
       <div data-tauri-drag-region className="flex min-w-0 select-none items-center gap-2.5">
         <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
@@ -164,5 +175,6 @@ export function TitleBar() {
         <WindowControls maximized={maximized} />
       </div>
     </header>
+    </GlassSurface>
   );
 }
