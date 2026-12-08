@@ -25,7 +25,7 @@ use super::source::{CancelSignal, RemoteConfig, Source};
 
 const COMMAND_CAPACITY: usize = 64;
 const JOB_CAPACITY: usize = 4;
-const RING_FRAMES: usize = 192_000; // Four seconds at 48 kHz; absorbs brief source/network stalls.
+const RING_FRAMES: usize = 480_000; // Ten seconds at 48 kHz; absorbs network stalls on a phone.
 
 fn remote_buffer_target_frames(sample_rate: u32) -> u64 {
     let preferred = u64::from(sample_rate) * 1_250 / 1_000;
@@ -76,6 +76,9 @@ pub struct RemoteTrack {
     /// example "aac too complex"). It returns a URL for a different codec,
     /// and playback is retried with that instead of failing.
     pub decode_fallback: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>,
+    /// Used to open the stream (play, seek) when `url` is empty. It may return
+    /// a cached URL. `resolve` stays the "URL expired, get a fresh one" hook.
+    pub initial_resolve: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>,
 }
 
 impl std::fmt::Debug for RemoteTrack {
@@ -123,8 +126,20 @@ impl PlaybackTrack {
                 url: url.into(),
                 resolve,
                 decode_fallback: None,
+                initial_resolve: None,
             }),
         }
+    }
+
+    /// Sets how the stream is opened for play and seek (cached URL allowed).
+    pub fn with_initial_resolve(
+        mut self,
+        initial: Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>,
+    ) -> Self {
+        if let TrackSource::Remote(remote) = &mut self.source {
+            remote.initial_resolve = Some(initial);
+        }
+        self
     }
 
     /// Adds a retry used when the decoder rejects the first stream.
@@ -1352,18 +1367,37 @@ impl EngineWorker {
         self.shared.playing.store(true, Ordering::Release);
         self.starved_since = None;
         self.finished = false;
-        self.jobs
-            .push(DecodeJob::Open {
-                generation,
-                track,
-                seek_ms,
-                force: false,
-                cancel,
-            })
-            .map_err(|_| {
+        let job = DecodeJob::Open {
+            generation,
+            track,
+            seek_ms,
+            force: false,
+            cancel,
+        };
+        // Scrubbing the progress bar queues one open per step while the decoder
+        // is still blocked on the previous one. Every earlier open or prebuffer
+        // is already superseded by this generation, so drop those instead of
+        // failing with "queue is full".
+        let job = match self.jobs.push(job) {
+            Ok(()) => None,
+            Err(job) => Some(job),
+        };
+        if let Some(job) = job {
+            let mut keep = Vec::new();
+            while let Some(old) = self.jobs.pop() {
+                match old {
+                    DecodeJob::Open { .. } | DecodeJob::Prebuffer { .. } => {}
+                    other => keep.push(other),
+                }
+            }
+            for other in keep {
+                self.jobs.push(other).ok();
+            }
+            self.jobs.push(job).map_err(|_| {
                 self.snapshot.status = PlaybackStatus::Paused;
                 AppError::unavailable("The decoder work queue is full")
             })?;
+        }
         // The public state remains Buffering until the callback accepts a frame.
         Ok(())
     }
@@ -2067,7 +2101,7 @@ fn initial_remote_url(remote: &RemoteTrack) -> Result<String, AppError> {
     if !remote.url.trim().is_empty() {
         return Ok(remote.url.clone());
     }
-    match &remote.resolve {
+    match remote.initial_resolve.as_ref().or(remote.resolve.as_ref()) {
         Some(resolve) => resolve(),
         None => Err(AppError::network(
             "The provider stream could not be resolved.",
@@ -2097,6 +2131,7 @@ mod tests {
             url: String::new(),
             resolve: Some(Arc::new(|| Ok("https://example.com/stream".to_owned()))),
             decode_fallback: None,
+            initial_resolve: None,
         };
         assert_eq!(
             initial_remote_url(&remote).expect("resolved"),
@@ -2107,6 +2142,7 @@ mod tests {
             url: "https://example.com/ready".to_owned(),
             resolve: None,
             decode_fallback: None,
+            initial_resolve: None,
         };
         assert_eq!(
             initial_remote_url(&eager).expect("ready"),
@@ -2117,6 +2153,7 @@ mod tests {
             url: String::new(),
             resolve: None,
             decode_fallback: None,
+            initial_resolve: None,
         };
         assert!(initial_remote_url(&unresolvable).is_err());
     }

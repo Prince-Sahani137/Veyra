@@ -1,3 +1,4 @@
+import { useScrub } from "@/hooks/useScrub";
 import { AnimatePresence, motion, useDragControls } from "framer-motion";
 import { createPortal } from "react-dom";
 import { useCallback, useState, type CSSProperties } from "react";
@@ -308,8 +309,10 @@ function SeekBar() {
   const durationMs = usePlayerStore((state) => state.snapshot.durationMs);
   const seek = usePlayerStore((state) => state.seek);
   const pending = usePlayerStore((state) => state.pending);
-  const percent = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
-  const remaining = Math.max(0, durationMs - positionMs);
+  const scrub = useScrub(positionMs, seek);
+  const shown = scrub.value;
+  const percent = durationMs > 0 ? Math.min(100, (shown / durationMs) * 100) : 0;
+  const remaining = Math.max(0, durationMs - shown);
   return (
     <section aria-label="Playback progress" className="flex flex-col gap-2">
       <input
@@ -317,16 +320,16 @@ function SeekBar() {
         min={0}
         max={Math.max(0, Math.round(durationMs))}
         step={100}
-        value={Math.min(positionMs, durationMs)}
+        value={Math.min(shown, durationMs)}
         disabled={!durationMs || pending}
         aria-label="Seek track position"
-        aria-valuetext={`${formatClock(positionMs)} of ${formatClock(durationMs)}`}
-        onChange={(event) => void seek(Number(event.target.value))}
+        aria-valuetext={`${formatClock(shown)} of ${formatClock(durationMs)}`}
+        {...scrub.inputProps}
         style={{ "--pct": `${percent}%` } as CSSProperties}
         className="stitch-range"
       />
       <div className="flex justify-between">
-        <span className="stitch-mono-sm">{formatClock(positionMs)}</span>
+        <span className="stitch-mono-sm">{formatClock(shown)}</span>
         <span className="stitch-mono-sm">{durationMs > 0 ? `-${formatClock(remaining)}` : "0:00"}</span>
       </div>
     </section>

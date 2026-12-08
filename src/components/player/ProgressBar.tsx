@@ -1,5 +1,6 @@
 import { useRef, useState, type CSSProperties } from "react";
 
+import { useScrub } from "@/hooks/useScrub";
 import { usePlayerStore } from "@/stores/playerStore";
 import { formatDuration } from "@/utils/format";
 
@@ -8,7 +9,9 @@ export function ProgressBar() {
   const durationMs = usePlayerStore((state) => state.snapshot.durationMs);
   const seek = usePlayerStore((state) => state.seek);
   const pending = usePlayerStore((state) => state.pending);
-  const percent = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
+  const scrub = useScrub(positionMs, seek);
+  const shown = scrub.value;
+  const percent = durationMs > 0 ? Math.min(100, (shown / durationMs) * 100) : 0;
   const track = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
 
@@ -21,7 +24,7 @@ export function ProgressBar() {
 
   return (
     <div className="flex w-full items-center gap-2.5 text-[10.5px] tabular-nums text-ink-3">
-      <span className="w-9 shrink-0 text-right">{formatDuration(positionMs)}</span>
+      <span className="w-9 shrink-0 text-right">{formatDuration(shown)}</span>
       <div
         ref={track}
         className="relative flex-1 py-1.5"
@@ -33,11 +36,11 @@ export function ProgressBar() {
           min={0}
           max={Math.max(0, Math.round(durationMs))}
           step={100}
-          value={Math.min(positionMs, durationMs)}
+          value={Math.min(shown, durationMs)}
           disabled={!durationMs || pending}
           aria-label="Playback position"
-          aria-valuetext={`${formatDuration(positionMs)} of ${formatDuration(durationMs)}`}
-          onChange={(event) => void seek(Number(event.target.value))}
+          aria-valuetext={`${formatDuration(shown)} of ${formatDuration(durationMs)}`}
+          {...scrub.inputProps}
           style={{ "--pct": `${percent}%` } as CSSProperties}
           className="volume-range w-full"
         />

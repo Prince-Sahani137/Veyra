@@ -173,33 +173,27 @@ pub async fn player_play_context(
 
 /// YouTube Music needs a `yt-dlp` run per stream, so a multi-row context
 /// defers each run until that row actually starts.
+///
+/// Returns `(url, refresh, initial)`. `initial` opens the stream for play and
+/// for every seek, and may reuse a URL resolved recently (a seek must not cost
+/// a new yt-dlp run). `refresh` is the engine recovering an expired URL after a
+/// 403/410, so it always resolves again.
 #[cfg(feature = "ytmusic")]
-fn youtube_stream_lazy(track: &ProviderTrack) -> Result<(String, ResolveStream), AppError> {
+fn youtube_stream_lazy(
+    track: &ProviderTrack,
+) -> Result<(String, ResolveStream, ResolveStream), AppError> {
     use crate::providers::ytmusic::YtMusicProvider;
 
     let provider = std::sync::Arc::new(YtMusicProvider::detect().ok_or_else(|| {
         AppError::unsupported("The bundled yt-dlp executable is unavailable. Reinstall Veyra or install yt-dlp separately, then retry.")
     })?);
     let video_id = track.id.clone();
-    // The first call may use a URL that a search prefetch or an earlier play
-    // already resolved. A second call is the engine recovering an expired URL
-    // after a 403/410, so it must resolve again instead of reusing the entry.
-    let opened = std::sync::Arc::new(std::sync::Mutex::new(false));
+    let refresh_provider = provider.clone();
+    let refresh_id = video_id.clone();
     Ok((
         String::new(),
-        std::sync::Arc::new(move || {
-            let mut opened = opened
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let refresh = *opened;
-            *opened = true;
-            drop(opened);
-            if refresh {
-                provider.stream_url_fresh(&video_id)
-            } else {
-                provider.stream_url(&video_id)
-            }
-        }),
+        std::sync::Arc::new(move || refresh_provider.stream_url_fresh(&refresh_id)),
+        std::sync::Arc::new(move || provider.stream_url(&video_id)),
     ))
 }
 
@@ -209,6 +203,8 @@ pub(crate) fn resolve_provider_playback(
     state: &AppState,
     track: &ProviderTrack,
 ) -> Result<PlaybackTrack, AppError> {
+    #[allow(unused_mut)]
+    let mut initial_resolve: Option<ResolveStream> = None;
     let (url, resolve): (String, Option<ResolveStream>) = match track.provider {
         ProviderId::Jamendo => {
             if track.license.is_none() {
@@ -242,7 +238,8 @@ pub(crate) fn resolve_provider_playback(
         ProviderId::YtMusic => {
             #[cfg(feature = "ytmusic")]
             {
-                let (url, resolve) = youtube_stream_lazy(track)?;
+                let (url, resolve, initial) = youtube_stream_lazy(track)?;
+                initial_resolve = Some(initial);
                 (url, Some(resolve))
             }
             #[cfg(not(feature = "ytmusic"))]
@@ -278,6 +275,9 @@ pub(crate) fn resolve_provider_playback(
 
     #[allow(unused_mut)]
     let mut playback = PlaybackTrack::remote(summary, url, resolve);
+    if let Some(initial) = initial_resolve {
+        playback = playback.with_initial_resolve(initial);
+    }
     #[cfg(feature = "ytmusic")]
     if track.provider == ProviderId::YtMusic {
         // The first stream can be AAC that Symphonia rejects ("aac too
