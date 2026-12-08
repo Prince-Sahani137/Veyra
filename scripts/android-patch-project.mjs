@@ -253,7 +253,9 @@ if (!appGradle.includes("com.chaquo.python")) {
 if (appGradle.includes("chaquopy {")) {
   appGradle = appGradle
     .replace(/install\s*\(?["']yt-dlp["']\)?/g, `install("yt-dlp==${YTDLP_VERSION}")`)
-    .replace(/install\s*\(?["']certifi["']\)?/g, `install("certifi==${CERTIFI_VERSION}")`);
+    .replace(/install\s*\(?["']certifi["']\)?/g, `install("certifi==${CERTIFI_VERSION}")`)
+    // Remove any hardcoded buildPython path (let Chaquopy auto-detect from PATH)
+    .replace(/buildPython\s*\([^)]*\)\s*;?\s*\n?/g, "");
 } else {
   appGradle += appIsKotlinDsl
     ? `\n\nchaquopy {\n    defaultConfig {\n        version = "${PYTHON_VERSION}"\n        pip {\n            install("yt-dlp==${YTDLP_VERSION}")\n            install("certifi==${CERTIFI_VERSION}")\n        }\n    }\n}\n`

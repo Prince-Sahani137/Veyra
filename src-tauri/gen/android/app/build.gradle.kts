@@ -88,7 +88,7 @@ apply(from = file("tauri.build.gradle.kts"))
 chaquopy {
     defaultConfig {
         version = "3.12"
-        buildPython("/home/prince/.local/share/uv/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12")
+        // Let Chaquopy auto-detect Python from PATH (works on local and CI)
         pip {
             install("yt-dlp==2026.12.6")
             install("certifi==2026.10.23")
