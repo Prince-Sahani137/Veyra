@@ -1,5 +1,7 @@
 name: Cross-platform preview builds
 
+# This branch builds Linux, Windows and Android installable previews.
+
 on:
   push:
     branches:
