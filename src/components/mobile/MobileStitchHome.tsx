@@ -235,6 +235,7 @@ export function MobileStitchHome({
       await recommendService.refresh(true);
       queryClient.invalidateQueries({ queryKey: ["recommend", "shelves"] });
       queryClient.invalidateQueries({ queryKey: ["yt-discover"] });
+      queryClient.invalidateQueries({ queryKey: ["providers"] });
       queryClient.invalidateQueries({ queryKey: libraryKeys.queue() });
       queryClient.invalidateQueries({ queryKey: libraryKeys.history() });
       queryClient.invalidateQueries({ queryKey: libraryKeys.playStats() });
