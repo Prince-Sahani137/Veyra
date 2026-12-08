@@ -62,6 +62,30 @@ function findFilesRecursively(directory, filename) {
   return found;
 }
 
+// Tauri's Android template ships the default green launcher icon. Copy the
+// branded icons from src-tauri/icons/android into the generated res tree so
+// fresh `tauri android init` runs (local or CI) keep the Veyra mark.
+function syncLauncherIcons(source, target) {
+  if (!existsSync(source)) fail(`missing ${source}`);
+  let changed = false;
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const from = `${source}/${entry.name}`;
+    const to = `${target}/${entry.name}`;
+    if (entry.isDirectory()) {
+      mkdirSync(to, { recursive: true });
+      changed = syncLauncherIcons(from, to) || changed;
+    } else if (entry.isFile()) {
+      const next = readFileSync(from);
+      const current = existsSync(to) ? readFileSync(to) : null;
+      if (!current || !next.equals(current)) {
+        copyFileSync(from, to);
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
 function restrictTauriRustFlavorsToArm64() {
   const searchRoot = `${generatedRoot}/buildSrc/src/main/java`;
   const candidates = findFilesRecursively(searchRoot, "RustPlugin.kt");
@@ -270,6 +294,10 @@ const patchedSettings = ensureMavenCentral(settings);
 writeIfChanged(settingsPath, settings, patchedSettings, "Ensured mavenCentral() is available for Gradle plugins.");
 
 restrictTauriRustFlavorsToArm64();
+
+if (syncLauncherIcons("src-tauri/icons/android", `${appRoot}/src/main/res`)) {
+  console.log("Synced the Veyra launcher icons into the Android res tree.");
+}
 
 const pythonSource = "src-tauri/plugins/veyra-android/python/veyra_ytdlp.py";
 const pythonTarget = `${appRoot}/src/main/python/veyra_ytdlp.py`;
