@@ -122,5 +122,9 @@ export function useYtDiscover() {
     staleTime: 30 * 60_000,
     gcTime: 60 * 60_000,
   });
-  return { connected, ...query };
+  // Until the provider list has answered we cannot tell whether YouTube Music
+  // is enabled, so callers must treat that window as "still loading" rather
+  // than "not connected" (otherwise Home flashes its empty state on refresh).
+  const resolving = isTauri() && overview.isPending;
+  return { ...query, connected, resolving };
 }

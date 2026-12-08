@@ -134,7 +134,11 @@ export function HomePage() {
           <EmptyState
             icon={Music}
             title="Nothing to show yet"
-            description="Add a music folder, or turn on YouTube Music in Settings, and Home fills up with music picked from your taste."
+            description={
+              pool.ytConnected
+                ? "YouTube Music is on, but it has no picks yet. Play or like a few songs, or pull down to refresh."
+                : "Add a music folder, or turn on YouTube Music in Settings, and Home fills up with music picked from your taste."
+            }
             action={
               <Link
                 to="/settings"

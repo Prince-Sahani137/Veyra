@@ -39,6 +39,6 @@ export function useDiscoveryPool(tracks: readonly LibraryTrack[]) {
     libraryArtists,
     owned,
     ytConnected: yt.connected,
-    loading: (yt.connected && yt.isPending) || native.isLoading,
+    loading: yt.resolving || (yt.connected && yt.isPending) || native.isLoading,
   };
 }
