@@ -3,7 +3,7 @@ name: Cross-platform preview builds
 on:
   push:
     branches:
-      - android/liquid-glass-cross-platform
+      - "android/**"
   workflow_dispatch:
 
 permissions:
