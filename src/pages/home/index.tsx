@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Music, Pause, Play, Search, Settings } from "lucide-react";
+import { Music } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
-import { Artwork } from "@/components/artwork/Artwork";
+import { MobileStitchHome } from "@/components/mobile/MobileStitchHome";
 import { CatalogueState } from "@/components/common/CatalogueState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { HeroPanel } from "@/components/home/HeroPanel";
@@ -23,8 +23,6 @@ import { useUserName } from "@/hooks/useUserName";
 import { historyService } from "@/services/history";
 import { libraryService } from "@/services/library";
 import { libraryKeys } from "@/stores/libraryStore";
-import { usePlayerStore } from "@/stores/playerStore";
-import { useUiStore } from "@/stores/uiStore";
 import type { PlayHistoryEntry } from "@/types/library";
 import {
   buildMixItems,
@@ -48,10 +46,6 @@ export function HomePage() {
   const artists = useQuery({
     queryKey: [...libraryKeys.artists(), "home"],
     queryFn: () => libraryService.artists({ sort: "recent", limit: 24 }),
-  });
-  const libraryStats = useQuery({
-    queryKey: libraryKeys.stats(),
-    queryFn: () => libraryService.stats(),
   });
   const history = useQuery({
     queryKey: libraryKeys.history(),
@@ -117,9 +111,7 @@ export function HomePage() {
 
   return (
     <div className={mobile ? "space-y-7" : "space-y-10"}>
-      {mobile ? (
-        <MobileHomeHeader userName={userName} subtitle={subtitle} />
-      ) : (
+      {!mobile && (
         <header className="pt-1">
           <h1 className="text-[26px] font-semibold leading-[1.1] tracking-[-0.03em] text-ink sm:text-[28px]">
             {userName ? `${homeGreeting()}, ${userName}` : homeGreeting()}
@@ -155,28 +147,16 @@ export function HomePage() {
         )}
 
         {mobile ? (
-          <div className="space-y-8">
-            <MobileListeningStats
-              plays={played.length}
-              tracks={libraryStats.data?.tracks ?? tracks.length}
-              artists={libraryStats.data?.artists ?? artists.data?.length ?? 0}
-              albums={libraryStats.data?.albums ?? albums.data?.length ?? 0}
-            />
-            <MobileCurrentTrack />
-            {!nothing && (
-              <MobileTrackSection title="Recently played" tracks={recent} refs={recentRefs} empty="Play a few songs and your recent rotation will appear here." />
-            )}
-            {fresh.length > 0 && (
-              <MobileTrackSection title="Picked for you" tracks={fresh} refs={freshRefs} />
-            )}
-            <Link
-              to="/import"
-              className="flex min-h-12 items-center justify-between rounded-2xl bg-surface px-4 text-[13px] font-medium text-ink transition-colors active:bg-hover"
-            >
-              <span>Import music from Spotify</span>
-              <ArrowUpRight size={17} strokeWidth={1.7} aria-hidden />
-            </Link>
-          </div>
+          <MobileStitchHome
+            userName={userName}
+            subtitle={subtitle}
+            tracks={tracks}
+            played={played}
+            recent={recent}
+            pool={pool}
+            albums={albums.data ?? []}
+            artists={forYouArtists}
+          />
         ) : (
           <>
         {hero && <HeroPanel label={hero.label} tracks={hero.tracks} onRadio={() => void startRadio()} />}
@@ -269,124 +249,5 @@ export function HomePage() {
         )}
       </CatalogueState>
     </div>
-  );
-}
-
-
-function MobileHomeHeader({ userName, subtitle }: { userName: string | null; subtitle: string }) {
-  return (
-    <header className="flex items-center justify-between gap-3 pt-1">
-      <div className="min-w-0">
-        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-ink-3">Your listening space</p>
-        <h1 className="mt-1 truncate text-[28px] font-semibold leading-[1.05] tracking-[-0.04em] text-ink">
-          {userName ? `${homeGreeting()}, ${userName}` : homeGreeting()}
-        </h1>
-        <p className="mt-1.5 truncate text-[11.5px] text-ink-3">{subtitle}</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <Link
-          to="/search"
-          aria-label="Search music"
-          className="grid h-11 w-11 place-items-center rounded-full bg-surface text-ink transition-colors active:bg-hover"
-        >
-          <Search size={19} strokeWidth={1.8} aria-hidden />
-        </Link>
-        <Link
-          to="/settings"
-          aria-label="Settings"
-          className="grid h-11 w-11 place-items-center rounded-full bg-surface text-ink transition-colors active:bg-hover"
-        >
-          <Settings size={19} strokeWidth={1.8} aria-hidden />
-        </Link>
-      </div>
-    </header>
-  );
-}
-
-function MobileListeningStats({ plays, tracks, artists, albums }: { plays: number; tracks: number; artists: number; albums: number }) {
-  return (
-    <section className="rounded-[24px] bg-surface px-4 py-4">
-      <div className="mb-3 flex items-center justify-between">
-        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-ink-3">Your listening stats</p>
-        <Link to="/stats" className="inline-flex items-center gap-1 text-[11.5px] text-ink-2 active:text-ink">
-          Stats <ArrowUpRight size={13} aria-hidden />
-        </Link>
-      </div>
-      <div className="flex items-end gap-2">
-        <p className="text-[42px] font-semibold leading-none tracking-[-0.055em] tabular-nums text-ink">{plays.toLocaleString()}</p>
-        <p className="pb-1 text-[12px] text-ink-3">plays</p>
-      </div>
-      <div className="mt-4 grid grid-cols-3 border-t border-line/80 pt-3">
-        {[{ label: "Tracks", value: tracks }, { label: "Artists", value: artists }, { label: "Albums", value: albums }].map(({ label, value }, index) => (
-          <div key={label} className={index === 0 ? "min-w-0" : "min-w-0 border-l border-line pl-3"}>
-            <p className="text-[20px] font-semibold leading-none tabular-nums text-ink">{value.toLocaleString()}</p>
-            <p className="mt-1.5 text-[10.5px] text-ink-3">{label}</p>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function MobileCurrentTrack() {
-  const track = usePlayerStore((state) => state.snapshot.track);
-  const playing = usePlayerStore((state) => state.snapshot.status === "playing");
-  const pending = usePlayerStore((state) => state.pending);
-  const toggle = usePlayerStore((state) => state.toggle);
-  const setNowPlayingOpen = useUiStore((state) => state.setNowPlayingOpen);
-  if (!track) return null;
-
-  return (
-    <section>
-      <p className="mb-3 text-[11px] font-medium uppercase tracking-[0.12em] text-ink-3">Now playing</p>
-      <div className="flex items-center gap-3">
-        <button type="button" onClick={() => setNowPlayingOpen(true)} className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-80">
-          <Artwork src={track.artworkUrl} alt={`${track.title} artwork`} className="h-[68px] w-[68px] shrink-0 rounded-[15px]" priority />
-          <span className="min-w-0">
-            <span className="block truncate text-[15px] font-semibold text-ink">{track.title}</span>
-            <span className="mt-1 block truncate text-[12.5px] text-ink-2">{track.artist}</span>
-          </span>
-        </button>
-        <button
-          type="button"
-          aria-label={playing ? "Pause" : "Play"}
-          disabled={pending}
-          onClick={() => void toggle()}
-          className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-accent text-on-accent active:scale-95 disabled:opacity-40"
-        >
-          {playing ? <Pause size={20} fill="currentColor" aria-hidden /> : <Play size={20} fill="currentColor" aria-hidden />}
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function MobileTrackSection({
-  title,
-  tracks,
-  refs,
-  empty,
-}: {
-  title: string;
-  tracks: ReturnType<typeof playedRecommended>;
-  refs: ReturnType<typeof refsOf>;
-  empty?: string;
-}) {
-  return (
-    <section>
-      <div className="mb-2.5 flex items-center justify-between gap-3">
-        <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-ink">{title}</h2>
-        <span className="text-[11px] tabular-nums text-ink-3">{tracks.length}</span>
-      </div>
-      {tracks.length > 0 ? (
-        <div className="divide-y divide-line/70">
-          {tracks.slice(0, 6).map((track, index) => (
-            <TrackRow key={track.id} track={track} refs={refs} index={index} artClassName="h-12 w-12 rounded-[10px]" className="rounded-none px-0 py-2.5" />
-          ))}
-        </div>
-      ) : (
-        <p className="text-[12.5px] leading-relaxed text-ink-3">{empty ?? "Nothing here yet."}</p>
-      )}
-    </section>
   );
 }

@@ -4,8 +4,10 @@ import { BarChart3 } from "lucide-react";
 import { CatalogueState } from "@/components/common/CatalogueState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { PageHeader } from "@/components/common/PageHeader";
+import { MobileStatsScreen } from "@/components/mobile/MobileStats";
 import { PlayedRows, type PlayedRow } from "@/components/track/PlayedRows";
 import { historyService } from "@/services/history";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { libraryKeys } from "@/stores/libraryStore";
 import type { SongStat } from "@/types/library";
 import { parsePlayRef } from "@/utils/online";
@@ -55,6 +57,8 @@ export function StatsPage() {
   const totalPlays = finiteNumber(data?.totalPlays);
   const totalListenedMs = finiteNumber(data?.totalListenedMs);
   const uniqueSongs = finiteNumber(data?.uniqueSongs);
+  const mobile = useMediaQuery("(max-width: 767px)");
+  if (mobile) return <MobileStatsScreen />;
   return (
     <div>
       <PageHeader eyebrow="Listening" title="Stats" description="A song counts once you have heard half of it, up to four minutes. Skipping or jumping to the end does not count, and each listen counts once." />

@@ -4,12 +4,14 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { Chip } from "@/components/common/Chip";
 import { EmptyState } from "@/components/common/EmptyState";
+import { MobileSearchScreen } from "@/components/mobile/MobileSearch";
 import { PageHeader } from "@/components/common/PageHeader";
 import { SectionHeader } from "@/components/common/SectionHeader";
 import { ProviderResults } from "@/components/search/ProviderResults";
 import { SearchInput } from "@/components/search/SearchInput";
 import { useOnlineSearch } from "@/hooks/useOnlineSearch";
 import { useLibraryStore } from "@/stores/libraryStore";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 /** Search shows YouTube Music (yt-dlp) results only; the local library is never mixed in. */
 export function SearchPage() {
@@ -32,6 +34,20 @@ export function SearchPage() {
     void addRecentSearch(trimmed);
   };
   const noResults = enabled && online.ready && !online.isPending && online.total === 0;
+  const mobile = useMediaQuery("(max-width: 767px)");
+
+  if (mobile) {
+    return (
+      <MobileSearchScreen
+        query={query}
+        onChange={change}
+        onSubmit={submit}
+        online={online}
+        recentSearches={recentSearches}
+        onClearRecent={() => void clearRecentSearches()}
+      />
+    );
+  }
 
   return (
     <div>

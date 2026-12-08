@@ -1,28 +1,18 @@
 import { AnimatePresence, motion, useDragControls } from "framer-motion";
-import {
-  ChevronDown,
-  ListMusic,
-  Mic2,
-  Pause,
-  Play,
-  Repeat,
-  Repeat1,
-  Shuffle,
-  SkipBack,
-  SkipForward,
-} from "lucide-react";
 import { createPortal } from "react-dom";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type CSSProperties } from "react";
+import { Link } from "react-router-dom";
 
 import { Artwork } from "@/components/artwork/Artwork";
 import { LikeButton } from "@/components/cards/LikeButton";
+import { Equalizer, SymbolIcon } from "@/components/mobile/MobileUI";
 import { LyricsPanel } from "@/components/player/LyricsPanel";
-import { ProgressBar } from "@/components/player/ProgressBar";
 import { QueueList } from "@/components/player/QueueList";
 import { useBackClose } from "@/hooks/useBackClose";
 import { usePlayerStore } from "@/stores/playerStore";
 import { useUiStore } from "@/stores/uiStore";
 import { cn } from "@/utils/cn";
+import { formatClock } from "@/utils/mobileFormat";
 import { summaryToProviderTrack } from "@/utils/online";
 
 type View = "player" | "lyrics" | "queue";
@@ -30,8 +20,8 @@ type View = "player" | "lyrics" | "queue";
 const FADE_MASK = "linear-gradient(to bottom, transparent 0%, #000 8%, #000 90%, transparent 100%)";
 
 /**
- * Phone Now Playing: a full-screen sheet over the mini player. Cover first,
- * lyrics and queue one tap away, swipe the top bar down (or press back) to close.
+ * Phone Now Playing, Stitch layout: ambient artwork wash, dominant cover,
+ * title + like, seek bar, transport row, provider chip and queue access.
  */
 export function MobileNowPlaying() {
   const open = useUiStore((state) => state.nowPlayingOpen);
@@ -40,6 +30,7 @@ export function MobileNowPlaying() {
   const [view, setView] = useState<View>("player");
   const drag = useDragControls();
   const track = snapshot.track;
+  const lyricsOpen = view === "lyrics";
 
   // A stable callback, so the history entry is pushed exactly once per open.
   const close = useCallback(() => setOpen(false), [setOpen]);
@@ -52,7 +43,8 @@ export function MobileNowPlaying() {
           role="dialog"
           aria-modal="true"
           aria-label="Now Playing"
-          className="fixed inset-0 z-[70] flex flex-col overflow-hidden bg-canvas text-ink"
+          data-mobile-ui="true"
+          className="stitch-screen fixed inset-0 z-[70] max-w-none overflow-hidden bg-canvas text-ink"
           initial={{ y: "100%" }}
           animate={{ y: 0 }}
           exit={{ y: "100%" }}
@@ -66,55 +58,105 @@ export function MobileNowPlaying() {
             if (info.offset.y > 120 || info.velocity.y > 700) setOpen(false);
           }}
         >
-          {/* Artwork wash: the cover's own colours, blurred, stay behind everything. */}
+          {/* Ambient wash from the cover, blurred behind the glass. */}
           {track?.artworkUrl && (
             <img
               src={track.artworkUrl}
               alt=""
               aria-hidden
               draggable={false}
-              className="pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover opacity-45 blur-[70px]"
+              className="pointer-events-none absolute inset-x-0 top-0 h-96 w-full scale-150 object-cover opacity-25 blur-3xl"
             />
           )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-canvas/20 via-canvas/55 to-canvas" aria-hidden />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-canvas/10 via-canvas/55 to-canvas" aria-hidden />
 
-          <header
-            onPointerDown={(event) => drag.start(event)}
-            className="relative flex h-14 shrink-0 touch-none items-center justify-between px-2 pt-[env(safe-area-inset-top,0px)] box-content"
-          >
-            <button
-              type="button"
-              aria-label="Close Now Playing"
-              onClick={close}
-              className="grid h-12 w-12 place-items-center rounded-full text-ink active:bg-hover"
+          <div className="relative flex min-h-0 flex-1 flex-col gap-5 px-4 pb-[max(env(safe-area-inset-bottom,0px),1.25rem)] pt-[max(env(safe-area-inset-top,0px),1rem)]">
+            <header
+              onPointerDown={(event) => drag.start(event)}
+              className="flex shrink-0 touch-none items-center justify-between gap-3"
             >
-              <ChevronDown size={26} strokeWidth={1.8} aria-hidden />
-            </button>
-            <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-2">Now playing</span>
-            <span className="h-12 w-12" aria-hidden />
-          </header>
-
-          <div className="relative flex min-h-0 flex-1 flex-col px-5">
-            {view === "player" ? (
-              <div className="flex min-h-0 flex-1 flex-col justify-center gap-5 py-2">
-                <div className="flex min-h-0 flex-1 items-center justify-center">
-                  <Artwork
-                    src={track?.artworkUrl}
-                    alt={track ? `${track.title} artwork` : "No track selected"}
-                    priority
-                    className="art-frame aspect-square h-full max-h-[min(42vh,calc(100dvh-22rem))] w-auto max-w-full rounded-[24px]"
-                  />
-                </div>
-                <TrackTitle />
+              <button
+                type="button"
+                aria-label="Collapse player"
+                onClick={close}
+                className="stitch-icon-btn"
+              >
+                <SymbolIcon name="keyboard_arrow_down" className="text-[24px]" />
+              </button>
+              <div className="flex min-w-0 flex-col items-center text-center">
+                <span className="stitch-label-md uppercase tracking-[0.08em] text-ink-2">Playing From</span>
+                <span className="stitch-title-md max-w-[26ch] truncate">
+                  {snapshot.source ?? (track?.isLocal ? "Local library" : "Veyra")}
+                </span>
               </div>
+              {view === "player" ? (
+                <Link to="/queue" aria-label="More options" className="stitch-icon-btn">
+                  <SymbolIcon name="more_horiz" className="text-[24px]" />
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Back to player"
+                  onClick={() => setView("player")}
+                  className="stitch-icon-btn"
+                >
+                  <SymbolIcon name="close" className="text-[22px]" />
+                </button>
+              )}
+            </header>
+
+            {view === "player" ? (
+              <>
+                <div className="flex min-h-0 flex-1 flex-col justify-center gap-5">
+                  <div className="flex min-h-0 flex-1 items-center justify-center">
+                    <Artwork
+                      src={track?.artworkUrl}
+                      alt={track ? `${track.title} artwork` : "No track selected"}
+                      priority
+                      className="aspect-square h-auto w-full max-w-full rounded-xl shadow-2xl"
+                    />
+                  </div>
+                  <TrackTitle trackId={track?.id ?? null} />
+                </div>
+
+                <SeekBar />
+
+                <Transport />
+
+                <footer className="flex items-center justify-between gap-3 pt-1">
+                  <span className="stitch-glass-chip max-w-[58%] truncate px-3.5 py-1.5">
+                    <SymbolIcon name={track?.isLocal ? "album" : "podcasts"} className="text-[17px] text-accent" />
+                    <span className="stitch-mono-sm truncate">
+                      {track ? (track.isLocal ? "Local file" : snapshot.source ?? "Streaming") : "Nothing playing"}
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-pressed={lyricsOpen}
+                      onClick={() => setView(lyricsOpen ? "player" : "lyrics")}
+                      className="stitch-glass-chip px-3.5 py-1.5 text-ink data-[on=true]:text-accent"
+                      data-on={lyricsOpen ? "true" : undefined}
+                    >
+                      <SymbolIcon name="lyrics" className="text-[17px]" />
+                      <span className="stitch-label-md">Lyrics</span>
+                    </button>
+                    <Link to="/queue" className="stitch-glass-chip px-3.5 py-1.5 text-ink">
+                      <SymbolIcon name="queue_music" className="text-[17px]" />
+                      <span className="stitch-label-md">Queue</span>
+                    </Link>
+                  </div>
+                </footer>
+              </>
             ) : (
               <>
-                <div className="flex shrink-0 items-center gap-3 pb-3">
-                  <Artwork src={track?.artworkUrl} alt="" className="h-12 w-12 shrink-0 rounded-[12px]" />
-                  <div className="min-w-0">
-                    <p className="truncate text-[15px] font-semibold">{track?.title ?? "Nothing playing"}</p>
-                    <p className="truncate text-[12.5px] text-ink-2">{track?.artist ?? ""}</p>
+                <div className="flex shrink-0 items-center gap-3">
+                  <Artwork src={track?.artworkUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg" />
+                  <div className="flex min-w-0 flex-col">
+                    <p className="stitch-title-md truncate">{track?.title ?? "Nothing playing"}</p>
+                    <p className="stitch-body-sm truncate">{track?.artist ?? ""}</p>
                   </div>
+                  {view === "lyrics" && <Equalizer paused={snapshot.status !== "playing"} />}
                 </div>
                 <div
                   className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -129,15 +171,6 @@ export function MobileNowPlaying() {
               </>
             )}
           </div>
-
-          <footer className="relative shrink-0 px-5 pb-[max(env(safe-area-inset-bottom,0px),1rem)] pt-2">
-            <ProgressBar />
-            <Transport />
-            <div className="mt-2 flex items-center justify-center gap-3">
-              <ViewButton current={view} value="lyrics" label="Lyrics" icon={Mic2} onPick={setView} />
-              <ViewButton current={view} value="queue" label="Up next" icon={ListMusic} onPick={setView} />
-            </div>
-          </footer>
         </motion.div>
       )}
     </AnimatePresence>,
@@ -145,56 +178,54 @@ export function MobileNowPlaying() {
   );
 }
 
-function TrackTitle() {
+function TrackTitle({ trackId }: { trackId: string | null }) {
   const track = usePlayerStore((state) => state.snapshot.track);
   const buffering = usePlayerStore((state) => state.snapshot.status === "buffering");
   return (
-    <div className="flex items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[24px] font-bold leading-tight tracking-[-0.01em]">{track?.title ?? "Nothing playing"}</p>
-        <p className="mt-0.5 truncate text-[15px] text-ink-2">
-          {buffering ? "Buffering audio…" : track?.artist ?? ""}
-        </p>
+    <section aria-label="Track details" className="flex items-center justify-between gap-4">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <h1 className="stitch-display truncate">{track?.title ?? "Nothing playing"}</h1>
+        <p className="stitch-body-md truncate text-ink-2">{buffering ? "Buffering audio…" : track?.artist ?? ""}</p>
       </div>
-      {track && (
+      {track && trackId && (
         <LikeButton
-          trackId={track.id}
-          size={24}
+          trackId={trackId}
+          size={22}
           online={track.isLocal ? undefined : summaryToProviderTrack(track)}
-          className="grid h-12 w-12 shrink-0 place-items-center"
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-raised"
         />
       )}
-    </div>
+    </section>
   );
 }
 
-function ViewButton({
-  current,
-  value,
-  label,
-  icon: Icon,
-  onPick,
-}: {
-  current: View;
-  value: Exclude<View, "player">;
-  label: string;
-  icon: typeof Mic2;
-  onPick: (view: View) => void;
-}) {
-  const active = current === value;
+function SeekBar() {
+  const positionMs = usePlayerStore((state) => state.snapshot.positionMs);
+  const durationMs = usePlayerStore((state) => state.snapshot.durationMs);
+  const seek = usePlayerStore((state) => state.seek);
+  const pending = usePlayerStore((state) => state.pending);
+  const percent = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
+  const remaining = Math.max(0, durationMs - positionMs);
   return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={() => onPick(active ? "player" : value)}
-      className={cn(
-        "flex h-11 items-center gap-2 rounded-full px-5 text-[13px] font-medium transition-colors active:scale-95",
-        active ? "bg-ink text-canvas" : "bg-hover text-ink-2",
-      )}
-    >
-      <Icon size={16} strokeWidth={1.8} aria-hidden />
-      {label}
-    </button>
+    <section aria-label="Playback progress" className="flex flex-col gap-2">
+      <input
+        type="range"
+        min={0}
+        max={Math.max(0, Math.round(durationMs))}
+        step={100}
+        value={Math.min(positionMs, durationMs)}
+        disabled={!durationMs || pending}
+        aria-label="Seek track position"
+        aria-valuetext={`${formatClock(positionMs)} of ${formatClock(durationMs)}`}
+        onChange={(event) => void seek(Number(event.target.value))}
+        style={{ "--pct": `${percent}%` } as CSSProperties}
+        className="stitch-range"
+      />
+      <div className="flex justify-between">
+        <span className="stitch-mono-sm">{formatClock(positionMs)}</span>
+        <span className="stitch-mono-sm">{durationMs > 0 ? `-${formatClock(remaining)}` : "0:00"}</span>
+      </div>
+    </section>
   );
 }
 
@@ -208,48 +239,45 @@ function Transport() {
   const cycleRepeat = usePlayerStore((state) => state.cycleRepeat);
   const disabled = pending || !snapshot.track;
   const playing = snapshot.status === "playing" || snapshot.status === "buffering";
-  const side = "grid h-12 w-12 place-items-center rounded-full transition-transform active:scale-90 disabled:opacity-35";
+  const side = "grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink transition-transform active:scale-90 disabled:opacity-35";
+  const idle = "text-ink-2";
 
   return (
-    <div className="mt-2 flex items-center justify-between">
+    <section aria-label="Playback controls" className="flex items-center justify-between px-1">
       <button
         type="button"
         aria-label={snapshot.shuffle ? "Disable shuffle" : "Enable shuffle"}
         aria-pressed={snapshot.shuffle}
         disabled={pending}
         onClick={() => void toggleShuffle()}
-        className={cn(side, snapshot.shuffle ? "text-ink" : "text-ink-3")}
+        className={cn(side, snapshot.shuffle ? "text-accent" : idle)}
       >
-        <Shuffle size={20} strokeWidth={1.8} aria-hidden />
+        <SymbolIcon name="shuffle" className="text-[22px]" />
       </button>
-      <button type="button" aria-label="Previous track" disabled={disabled} onClick={() => void previous()} className={cn(side, "text-ink")}>
-        <SkipBack size={28} fill="currentColor" aria-hidden />
+      <button type="button" aria-label="Previous track" disabled={disabled} onClick={() => void previous()} className={side}>
+        <SymbolIcon name="skip_previous" filled className="text-[30px]" />
       </button>
       <button
         type="button"
         aria-label={playing ? "Pause" : "Play"}
         disabled={disabled}
         onClick={() => void toggle()}
-        className="grid h-16 w-16 place-items-center rounded-full bg-accent text-on-accent transition-transform active:scale-95 disabled:opacity-40"
+        className="grid h-16 w-16 place-items-center rounded-full bg-accent text-on-accent shadow-lg transition-transform active:scale-95 disabled:opacity-40"
       >
-        {playing ? (
-          <Pause size={30} fill="currentColor" aria-hidden />
-        ) : (
-          <Play size={30} fill="currentColor" className="translate-x-[2px]" aria-hidden />
-        )}
+        <SymbolIcon name={playing ? "pause" : "play_arrow"} filled className="text-[32px]" />
       </button>
-      <button type="button" aria-label="Next track" disabled={disabled} onClick={() => void next()} className={cn(side, "text-ink")}>
-        <SkipForward size={28} fill="currentColor" aria-hidden />
+      <button type="button" aria-label="Next track" disabled={disabled} onClick={() => void next()} className={side}>
+        <SymbolIcon name="skip_next" filled className="text-[30px]" />
       </button>
       <button
         type="button"
         aria-label={`Repeat ${snapshot.repeat}`}
         disabled={pending}
         onClick={() => void cycleRepeat()}
-        className={cn(side, snapshot.repeat !== "off" ? "text-ink" : "text-ink-3")}
+        className={cn(side, snapshot.repeat !== "off" ? "text-accent" : idle)}
       >
-        {snapshot.repeat === "one" ? <Repeat1 size={20} strokeWidth={1.8} aria-hidden /> : <Repeat size={20} strokeWidth={1.8} aria-hidden />}
+        <SymbolIcon name={snapshot.repeat === "one" ? "repeat_one" : "repeat"} className="text-[22px]" />
       </button>
-    </div>
+    </section>
   );
 }

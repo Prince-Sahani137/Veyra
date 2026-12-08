@@ -1,0 +1,224 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+
+import { Artwork } from "@/components/artwork/Artwork";
+import { DropdownMenu, type MenuItem } from "@/components/common/DropdownMenu";
+import {
+  Equalizer,
+  MobileEmpty,
+  MobileScreen,
+  SkeletonList,
+  SymbolIcon,
+} from "@/components/mobile/MobileUI";
+import { queueService } from "@/services/queue";
+import { libraryKeys, useLibraryStore } from "@/stores/libraryStore";
+import { usePlayerStore } from "@/stores/playerStore";
+import { useToastStore } from "@/stores/toastStore";
+import { useUiStore } from "@/stores/uiStore";
+import { formatTotalDuration } from "@/utils/format";
+import { formatClock } from "@/utils/mobileFormat";
+
+/** Queue screen: now playing, reorderable up-next list, save/clear actions. */
+export function MobileQueueScreen() {
+  const queue = useQuery({ queryKey: libraryKeys.queue(), queryFn: queueService.list });
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const pushToast = useToastStore((state) => state.push);
+  const removeAt = useLibraryStore((state) => state.removeFromQueueAt);
+  const clearQueue = useLibraryStore((state) => state.clearQueue);
+  const hydrateSocial = useLibraryStore((state) => state.hydrateSocial);
+  const playQueue = usePlayerStore((state) => state.playQueue);
+  const snapshot = usePlayerStore((state) => state.snapshot);
+  const setNowPlayingOpen = useUiStore((state) => state.setNowPlayingOpen);
+  const [saving, setSaving] = useState(false);
+
+  const entries = queue.data?.entries ?? [];
+  const currentIndex = queue.data?.currentIndex ?? null;
+  const total = entries.reduce((sum, entry) => sum + entry.durationMs, 0);
+  const current = snapshot.track;
+  const playing = snapshot.status === "playing" || snapshot.status === "buffering";
+
+  const reorder = async (from: number, to: number) => {
+    try {
+      await queueService.reorder(from, to);
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Could not reorder queue.");
+    }
+    await queryClient.invalidateQueries({ queryKey: libraryKeys.queue() });
+  };
+
+  const saveQueue = async () => {
+    if (saving || entries.length === 0) return;
+    setSaving(true);
+    try {
+      const playlist = await queueService.saveAsPlaylist(`Queue · ${new Date().toLocaleDateString()}`);
+      await hydrateSocial();
+      pushToast("Queue saved as a playlist");
+      navigate(`/playlist/${playlist.id}`);
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Could not save the queue.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const rowMenu = (index: number): MenuItem[] => [
+    { id: "play", label: "Play now", onSelect: () => void playQueue(index) },
+    { id: "up", label: "Move up", disabled: index === 0, onSelect: () => void reorder(index, index - 1) },
+    {
+      id: "down",
+      label: "Move down",
+      disabled: index === entries.length - 1,
+      onSelect: () => void reorder(index, index + 1),
+    },
+    { id: "remove", label: "Remove", danger: true, separatorBefore: true, onSelect: () => void removeAt(index) },
+  ];
+
+  return (
+    <MobileScreen
+      title="Queue"
+      bodyClassName="stitch-screen-body--compact"
+      actions={
+        <>
+          <Link to="/settings" aria-label="Settings" className="stitch-icon-btn">
+            <SymbolIcon name="tune" className="text-[22px]" />
+          </Link>
+          <DropdownMenu
+            align="end"
+          items={[
+            { id: "save", label: saving ? "Saving…" : "Save as playlist", disabled: saving || entries.length === 0, onSelect: () => void saveQueue() },
+            { id: "search", label: "Search", onSelect: () => navigate("/search") },
+            { id: "settings", label: "Settings", onSelect: () => navigate("/settings") },
+          ]}
+            trigger={(props) => (
+              <button {...props} type="button" aria-label="Queue options" className="stitch-icon-btn">
+                <SymbolIcon name="more_vert" className="text-[22px]" />
+              </button>
+            )}
+          />
+        </>
+      }
+    >
+      <section aria-labelledby="queue-now" className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <h2 id="queue-now" className="stitch-overline text-accent">
+            Now Playing
+          </h2>
+          <div className="flex items-center gap-2 text-accent">
+            <SymbolIcon name="shuffle" className="text-[18px]" />
+            <SymbolIcon name="repeat" className="text-[18px]" />
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => current && setNowPlayingOpen(true)}
+          className="stitch-inset-card text-left"
+          aria-label={current ? `Now playing ${current.title}` : "Nothing playing"}
+        >
+          <Artwork src={current?.artworkUrl} alt="" className="h-12 w-12 shrink-0 rounded-[4px]" />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="stitch-title-md truncate">{current?.title ?? "Nothing playing"}</span>
+            <span className="stitch-body-sm truncate">
+              {current ? `${current.artist}${snapshot.source ? ` · ${snapshot.source}` : ""}` : "Pick a song to start the queue"}
+            </span>
+          </span>
+          {current ? (
+            <span className="flex shrink-0 items-center gap-2 text-accent">
+              {playing && <Equalizer />}
+              <span className="stitch-mono-sm text-accent">{formatClock(snapshot.positionMs)}</span>
+            </span>
+          ) : null}
+        </button>
+      </section>
+
+      <section aria-labelledby="queue-upnext" className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 id="queue-upnext" className="stitch-headline-md">
+              Up Next
+            </h2>
+            <span className="stitch-mono-sm shrink-0">
+              {entries.length} {entries.length === 1 ? "track" : "tracks"}
+              {total > 0 ? ` · ${formatTotalDuration(total)}` : ""}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={entries.length === 0}
+            onClick={() => void clearQueue().then(() => pushToast("Queue cleared"))}
+            className="stitch-glass-chip disabled:opacity-45"
+          >
+            <SymbolIcon name="delete_sweep" className="text-[16px]" />
+            Clear
+          </button>
+        </div>
+
+        {queue.isPending ? (
+          <SkeletonList rows={4} />
+        ) : queue.isError ? (
+          <MobileEmpty
+            icon="cloud_off"
+            title="Could not load the queue"
+            description={queue.error instanceof Error ? queue.error.message : "Try again in a moment."}
+          />
+        ) : entries.length === 0 ? (
+          <MobileEmpty
+            icon="queue_music"
+            title="Your queue is empty"
+            description="Pick a song, open its menu and choose “Add to queue” — it shows up here."
+          />
+        ) : (
+          <ul className="flex flex-col gap-1">
+            {entries.map((entry, index) => {
+              const isCurrent = currentIndex === index;
+              return (
+                <li key={`${entry.trackId}-${index}`} aria-current={isCurrent ? "true" : undefined}>
+                  <div className="stitch-list-row">
+                    <button
+                      type="button"
+                      onClick={() => void playQueue(index)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      aria-label={`Play ${entry.title}`}
+                    >
+                      <Artwork src={entry.artworkUrl} alt="" className="h-11 w-11 shrink-0 rounded-[4px]" />
+                      <span className="min-w-0 flex-1">
+                        <span className={`block truncate ${isCurrent ? "stitch-title-md text-accent" : "stitch-title-md"}`}>
+                          {entry.title}
+                        </span>
+                        <span className="stitch-body-sm block truncate">
+                          {entry.artist}
+                          {!entry.isLocal && entry.provider ? ` · ${entry.provider}` : ""}
+                        </span>
+                      </span>
+                    </button>
+                    <DropdownMenu
+                      align="end"
+                      items={rowMenu(index)}
+                      trigger={(props) => (
+                        <button
+                          {...props}
+                          type="button"
+                          aria-label={`Options for ${entry.title}`}
+                          className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink-3"
+                        >
+                          <SymbolIcon name="more_vert" className="text-[19px]" />
+                        </button>
+                      )}
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {entries.length > 0 && (
+          <p className="stitch-caption-3 flex items-center gap-1.5">
+            <SymbolIcon name="info" className="text-[14px]" />
+            The queue persists between sessions.
+          </p>
+        )}
+      </section>
+    </MobileScreen>
+  );
+}

@@ -44,6 +44,9 @@ export function AppShell() {
   const { pathname } = location;
   // Same breakpoint as Tailwind `md`: below it the phone layout replaces the desktop chrome.
   const mobile = useMediaQuery("(max-width: 767px)");
+  // These routes render a full-bleed Stitch screen that supplies its own gutters.
+  const stitchRoute = ["/", "/search", "/queue", "/stats", "/playlists", "/settings"].includes(pathname);
+  const fullBleed = mobile && stitchRoute;
 
   // One subscription for the whole shell: navigation never remounts the player.
   usePlayerState();
@@ -61,7 +64,7 @@ export function AppShell() {
   }, [pathname]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
+    <div data-mobile-ui={mobile ? "true" : undefined} className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
       <KeyboardShortcuts />
 
       <div className="flex min-h-0 flex-1">
@@ -69,7 +72,7 @@ export function AppShell() {
         <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
           {!mobile && <TitleBar />}
           <main ref={main} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            <div className={`mx-auto w-full max-w-[1440px] px-5 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 md:pb-14 ${mobile ? "pt-[calc(1rem+env(safe-area-inset-top,0px))]" : "pt-6"}`}>
+            <div className={`mx-auto w-full max-w-[1440px] pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] md:pb-14 ${fullBleed ? "" : "px-5 sm:px-6"} ${mobile ? "pt-[calc(1rem+env(safe-area-inset-top,0px))]" : "pt-6"}`}>
               <ErrorBoundary resetKey={location.key}>
                 <DataState>
                   <Suspense fallback={<LoadingState rows={5} />}>
