@@ -58,7 +58,7 @@ export function HomePage() {
 
   const tracks = catalogue.data;
   const played = history.data ?? EMPTY_HISTORY;
-  const pool = useDiscoveryPool(tracks);
+  const pool = useDiscoveryPool(tracks, played);
 
   const recent = useMemo(
     () => playedRecommended(played, 6, localToRecommended),
@@ -130,14 +130,16 @@ export function HomePage() {
           void history.refetch();
         }}
       >
-        {nothing && (
+        {nothing && !mobile && (
           <EmptyState
             icon={Music}
             title="Nothing to show yet"
             description={
-              pool.ytConnected
-                ? "YouTube Music is on, but it has no picks yet. Play or like a few songs, or pull down to refresh."
-                : "Add a music folder, or turn on YouTube Music in Settings, and Home fills up with music picked from your taste."
+              pool.error
+                ? `YouTube Music recommendations could not load: ${pool.error}`
+                : pool.ytConnected
+                  ? "YouTube Music is enabled. Play or like a few songs, or pull down to refresh for recommendations."
+                  : "Add a music folder, or turn on YouTube Music in Settings, and Home fills up with music picked from your taste."
             }
             action={
               <Link

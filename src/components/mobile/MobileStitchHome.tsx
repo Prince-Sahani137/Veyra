@@ -38,6 +38,7 @@ interface DiscoveryPoolView {
   hidden: string[];
   loading: boolean;
   hero: HeroPool | null;
+  error: string | null;
 }
 
 interface MobileStitchHomeProps {
@@ -298,7 +299,8 @@ export function MobileStitchHome({
         ref: { kind: "local", trackId: localMostPlayed.id },
       };
     }
-    const fallback = pool.hero?.tracks[0];
+    // A recent online listen is a valid feature before it is counted in all-time stats.
+    const fallback = recent[0] ?? pool.hero?.tracks[0] ?? pool.shelves.flatMap((shelf) => shelf.tracks)[0];
     return fallback
       ? {
           title: fallback.title,
@@ -308,10 +310,11 @@ export function MobileStitchHome({
           ref: fallback.reference,
         }
       : null;
-  }, [topStat, tracks, localMostPlayed, pool.hero]);
+  }, [topStat, tracks, localMostPlayed, recent, pool.hero, pool.shelves]);
 
   const quickPickTracks = useMemo(() => {
-    const serverShelf = pool.shelves.find((shelf) => shelf.kind === "quick-picks");
+    const serverShelf = pool.shelves.find((shelf) => shelf.kind === "quick-picks" && shelf.tracks.length > 0)
+      ?? pool.shelves.find((shelf) => shelf.tracks.length > 0);
     if (serverShelf?.tracks.length) {
       return serverShelf.tracks.filter((track) => !pool.hidden.includes(track.id)
         && !pool.hidden.includes(`${track.provider}:${track.id}`)).slice(0, 8);
@@ -460,6 +463,19 @@ export function MobileStitchHome({
 
       <PullToRefresh onRefresh={refreshAll}>
         <main className="flex flex-col gap-7 px-4 pb-2 pt-2">
+        {pool.error && pool.shelves.length === 0 && (
+          <div role="alert" className="rounded-2xl border border-line bg-raised px-4 py-3">
+            <p className="stitch-song-title">YouTube Music recommendations could not load</p>
+            <p className="mt-1 break-words stitch-body-sm">{pool.error}</p>
+            <button
+              type="button"
+              onClick={() => void queryClient.invalidateQueries({ queryKey: ["yt-discover"] })}
+              className="mt-3 text-sm font-semibold text-accent"
+            >
+              Try again
+            </button>
+          </div>
+        )}
         {hasListeningData ? (
           <section aria-labelledby="stitch-made-for-you" className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">

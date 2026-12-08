@@ -1,19 +1,66 @@
 import { describe, expect, it } from "vitest";
 
-import { toShelf } from "@/hooks/useYtDiscover";
+import { buildDiscoverSeeds, toShelf } from "@/hooks/useYtDiscover";
+import type { PlayHistoryEntry } from "@/types/library";
 import type { ProviderShelf, ProviderTrack } from "@/types/providers";
 
-const track = (id: string): ProviderTrack => ({
+const track = (id: string, artist = "Band"): ProviderTrack => ({
   provider: "ytmusic",
   id,
   title: `Song ${id}`,
-  artist: "Band",
+  artist,
   album: null,
   durationMs: 1000,
   artworkUrl: null,
   streamUrl: null,
   externalUrl: null,
   license: null,
+});
+
+describe("buildDiscoverSeeds", () => {
+  it("uses provider playback history even when the local library is empty", () => {
+    const online = track("pinkponyclub", "Chappell Roan");
+    const history = [{
+      id: 1,
+      trackId: null,
+      track: null,
+      title: online.title,
+      artist: online.artist,
+      album: "",
+      playedAt: "2026-12-09T00:00:00Z",
+      msPlayed: 30_000,
+      completed: false,
+      sourceId: online.id,
+      playRef: JSON.stringify({ kind: "provider", track: online }),
+    }] as PlayHistoryEntry[];
+
+    expect(buildDiscoverSeeds({
+      recent: [],
+      top: [],
+      liked: [],
+      history,
+      onlineLikes: [],
+      favoriteArtists: [],
+    })).toEqual([{ title: online.title, artist: online.artist }]);
+  });
+
+  it("uses persisted online likes as seeds and only keeps one seed per artist", () => {
+    const first = track("one", "Chappell Roan");
+    const duplicate = track("two", "chappell roan");
+    const other = track("three", "Mitski");
+
+    expect(buildDiscoverSeeds({
+      recent: [],
+      top: [],
+      liked: [],
+      history: [],
+      onlineLikes: [first, duplicate, other],
+      favoriteArtists: [],
+    })).toEqual([
+      { title: first.title, artist: first.artist },
+      { title: other.title, artist: other.artist },
+    ]);
+  });
 });
 
 describe("toShelf", () => {
