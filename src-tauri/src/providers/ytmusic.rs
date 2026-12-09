@@ -379,7 +379,7 @@ const FRESH_URL_RETRY_DELAY: Duration = Duration::from_millis(1_000);
 fn verify_stream(url: &str, headers: &[(String, String)]) -> Result<String, AppError> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(3)))
             .http_status_as_error(false)
             .max_redirects(0)
             .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
