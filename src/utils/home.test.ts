@@ -108,8 +108,8 @@ describe("home taste engine", () => {
     const rail = becauseYouListen(tracks, history, 5);
     expect(rail?.artist).toBe("Artist B");
     expect(rail?.tracks[0]?.id).toBe("b1");
-    expect(rail?.tracks.slice(0, 3).every((entry) => entry.artist === "Artist B")).toBe(true);
-    expect(rail?.tracks).toHaveLength(5);
+    expect(rail?.tracks.every((entry) => entry.artist === "Artist B")).toBe(true);
+    expect(rail?.tracks).toHaveLength(3);
   });
 
   it("creates one mix per strong genre and skips tiny genres", () => {
