@@ -30,6 +30,9 @@ const RING_FRAMES: usize = 480_000; // Ten seconds at 48 kHz; absorbs network st
 /// Initial remote prebuffer. If playback still underruns, the engine grows this
 /// target geometrically up to the ring's 75% safety ceiling.
 const REMOTE_BUFFER_START_MS: u64 = 2_500;
+/// Audio callbacks are scheduled by the OS. A 100 ms synchronous deadline can
+/// reject a healthy output during scheduling jitter or a device transition.
+const OUTPUT_CALLBACK_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn remote_buffer_target_frames(sample_rate: u32) -> u64 {
     let preferred = u64::from(sample_rate) * REMOTE_BUFFER_START_MS / 1_000;
@@ -584,6 +587,8 @@ impl AudioEngine {
                     finished: false,
                     recovery: None,
                     reopen: None,
+                    awaiting_output_ack_since: None,
+                    output_ack_recovery_attempted: false,
                     gapless: true,
                     prebuffer: None,
                     gapless_fallback_since: None,
@@ -677,9 +682,14 @@ struct EngineWorker {
     starved_since: Option<std::time::Instant>,
     finished: bool,
     recovery: Option<RecoveryState>,
-    /// Set after a successful recovery so the decoder is reopened at the
-    /// consumed position once the fresh callback has acknowledged the generation.
+    /// Track waiting for the output callback before its decoder is opened.
+    /// This is also used after an output recovery.
     reopen: Option<(PlaybackTrack, u64, bool)>,
+    /// The callback acknowledgement is asynchronous; do not block play/seek
+    /// while the audio server schedules the newly-created output stream.
+    awaiting_output_ack_since: Option<Instant>,
+    /// Prevent endless restart loops if a replacement callback also never runs.
+    output_ack_recovery_attempted: bool,
     gapless: bool,
     prebuffer: Option<PrebufferPlan>,
     gapless_fallback_since: Option<Instant>,
@@ -847,6 +857,7 @@ impl EngineWorker {
             self.pump_decoder();
             self.drive_recovery();
             self.open_pending_reopen();
+            self.check_output_ack_timeout();
             self.refresh_position();
             if self.snapshot.status == PlaybackStatus::Playing
                 && self.last_position_event.elapsed() >= Duration::from_millis(500)
@@ -896,9 +907,13 @@ impl EngineWorker {
             self.shared.playing.load(Ordering::Acquire) && self.snapshot.track.is_some()
         });
         self.shared.playing.store(false, Ordering::Release);
-        // Cancel the current decoder before the old stream is dropped. This
-        // guarantees it cannot spin on a ring whose consumer disappeared.
+        // A remote decoder may be blocked inside an HTTP body read. Cancel its
+        // agent before replacing the ring, otherwise the decoder thread cannot
+        // consume the new producer handoff until the network read times out.
+        self.replace_active_cancel();
         self.cancel_prebuffer();
+        self.awaiting_output_ack_since = None;
+        self.output_ack_recovery_attempted = true;
         self.generation = self.generation.wrapping_add(1).max(1);
         self.shared
             .generation
@@ -1067,10 +1082,13 @@ impl EngineWorker {
             .seek_offset_ms
             .store(position_ms, Ordering::Release);
         self.shared.active_generation.store(0, Ordering::Release);
-        self.shared.prepared_generation.store(0, Ordering::Release);
+        // Do not clear prepared_generation here: backend.start() may already
+        // have run the first callback and acknowledged this generation. Clearing
+        // it after start would lose that one-shot acknowledgement forever.
         self.shared.finished_generation.store(0, Ordering::Release);
         self.shared.starved_generation.store(0, Ordering::Release);
         self.shared.playing.store(was_playing, Ordering::Release);
+        self.awaiting_output_ack_since = Some(Instant::now());
         // Reopen at the consumed position rather than trusting the decoder,
         // which may already have buffered frames from before the failure.
         self.reopen = self
@@ -1111,6 +1129,7 @@ impl EngineWorker {
             // Leave a healthy default stream running (idle) so the next play
             // does not depend on a later device error to rebuild it.
             self.restore_idle_output();
+            self.publish();
             return;
         }
         if let Some(state) = self.recovery.as_mut() {
@@ -1126,6 +1145,7 @@ impl EngineWorker {
         self.sink
             .send(PlayerEvent::Error(AppError::audio_device_lost(message)));
         self.stop();
+        self.publish();
     }
 
     /// After an exhausted recovery, bring the default output back up in an
@@ -1163,11 +1183,41 @@ impl EngineWorker {
         if self.shared.prepared_generation.load(Ordering::Acquire) != self.generation {
             return;
         }
-        let cancel = self.replace_active_cancel();
+        // The callback has acknowledged the new generation. Reuse the fresh
+        // cancellation token installed by begin()/begin_recovery(); replacing
+        // it here would cancel the token associated with the pending open.
+        self.awaiting_output_ack_since = None;
+        let cancel = Arc::clone(&self.active_cancel);
+        let generation = self.generation;
+        let first_job = DecodeJob::Open {
+            generation,
+            track: track.clone(),
+            seek_ms,
+            force,
+            cancel: Arc::clone(&cancel),
+        };
+        if self.jobs.push(first_job).is_ok() {
+            self.reopen = None;
+            return;
+        }
+
+        // Rapid seeks/play requests can leave obsolete opens in the bounded
+        // queue. Drop only stale Open/Prebuffer jobs, preserving producer
+        // handoffs and cancellation commands, then retry on the next loop.
+        let mut keep = Vec::new();
+        while let Some(old) = self.jobs.pop() {
+            match old {
+                DecodeJob::Open { .. } | DecodeJob::Prebuffer { .. } => {}
+                other => keep.push(other),
+            }
+        }
+        for other in keep {
+            self.jobs.push(other).ok();
+        }
         if self
             .jobs
             .push(DecodeJob::Open {
-                generation: self.generation,
+                generation,
                 track,
                 seek_ms,
                 force,
@@ -1177,6 +1227,41 @@ impl EngineWorker {
         {
             self.reopen = None;
         }
+    }
+
+    fn check_output_ack_timeout(&mut self) {
+        let Some(since) = self.awaiting_output_ack_since else {
+            return;
+        };
+        if self.shared.prepared_generation.load(Ordering::Acquire) == self.generation {
+            self.awaiting_output_ack_since = None;
+            return;
+        }
+        if since.elapsed() < OUTPUT_CALLBACK_ACK_TIMEOUT {
+            return;
+        }
+        self.awaiting_output_ack_since = None;
+
+        if !self.output_ack_recovery_attempted {
+            self.output_ack_recovery_attempted = true;
+            tracing::warn!(
+                generation = self.generation,
+                "audio callback did not acknowledge startup in time; restarting the output once"
+            );
+            self.begin_recovery("audio callback did not acknowledge the playback generation");
+            return;
+        }
+
+        tracing::error!(
+            generation = self.generation,
+            "audio callback did not acknowledge after an output restart"
+        );
+        self.sink.send(PlayerEvent::Error(AppError::audio_device_lost(
+            "The audio output did not respond after it was restarted.",
+        )));
+        self.stop();
+        self.restore_idle_output();
+        self.publish();
     }
 
     fn set_device(&mut self, device_id: Option<String>) -> Result<PlayerSnapshot, AppError> {
@@ -1196,6 +1281,16 @@ impl EngineWorker {
         })?;
         let old_device = self.snapshot.output_device.clone();
         let old_config = self.config;
+        // Reset before start(): the new callback can run immediately. Resetting
+        // prepared_generation after start() can erase its only acknowledgement.
+        self.shared.active_generation.store(0, Ordering::Release);
+        self.shared.prepared_generation.store(0, Ordering::Release);
+        self.awaiting_output_ack_since = self
+            .snapshot
+            .track
+            .as_ref()
+            .map(|_| Instant::now());
+        self.output_ack_recovery_attempted = false;
         match self.backend.start(
             next_config,
             consumer,
@@ -1250,7 +1345,6 @@ impl EngineWorker {
             .seek_offset_ms
             .store(position_ms, Ordering::Release);
         self.shared.active_generation.store(0, Ordering::Release);
-        self.shared.prepared_generation.store(0, Ordering::Release);
         self.shared.playing.store(was_playing, Ordering::Release);
         self.snapshot.position_ms = position_ms;
         self.snapshot.output_device = self.backend.active_device();
@@ -1345,12 +1439,13 @@ impl EngineWorker {
     fn begin(&mut self, track: PlaybackTrack, seek_ms: u64) -> Result<(), AppError> {
         self.flush_listen();
         self.cancel_prebuffer();
-        // Abort an in-flight HTTP read from the previous track before the new
-        // generation is announced; the decoder otherwise sits in the old read
-        // until the socket times out.
-        let cancel = self.replace_active_cancel();
+        // Cancel the previous decoder immediately. In particular, this wakes a
+        // remote HTTP body read before the next generation waits for the output.
+        self.replace_active_cancel();
         self.recovery = None;
         self.reopen = None;
+        self.awaiting_output_ack_since = Some(Instant::now());
+        self.output_ack_recovery_attempted = false;
         self.shared.playing.store(false, Ordering::Release);
         let buffer_target_frames = if matches!(&track.source, TrackSource::Remote(_)) {
             remote_buffer_target_frames(self.config.sample_rate)
@@ -1377,48 +1472,14 @@ impl EngineWorker {
         self.snapshot.source = Some("Local library".into());
         self.pending = true;
         self.decoder_eof = false;
-        let enable_at = std::time::Instant::now();
-        while self.shared.prepared_generation.load(Ordering::Acquire) != generation {
-            if enable_at.elapsed() >= Duration::from_millis(100) {
-                self.snapshot.status = PlaybackStatus::Paused;
-                return Err(AppError::audio_device_lost(
-                    "The audio output did not accept the track",
-                ));
-            }
-            thread::sleep(Duration::from_millis(1));
-        }
         self.shared.playing.store(true, Ordering::Release);
         self.starved_since = None;
         self.finished = false;
-        let job = DecodeJob::Open {
-            generation,
-            track,
-            seek_ms,
-            force: false,
-            cancel,
-        };
-        // Scrubbing the progress bar queues one open per step while the decoder
-        // is still blocked on the previous one. Every earlier open or prebuffer
-        // is already superseded by this generation, so drop those instead of
-        // failing with "queue is full".
-        let job = self.jobs.push(job).err();
-        if let Some(job) = job {
-            let mut keep = Vec::new();
-            while let Some(old) = self.jobs.pop() {
-                match old {
-                    DecodeJob::Open { .. } | DecodeJob::Prebuffer { .. } => {}
-                    other => keep.push(other),
-                }
-            }
-            for other in keep {
-                self.jobs.push(other).ok();
-            }
-            self.jobs.push(job).map_err(|_| {
-                self.snapshot.status = PlaybackStatus::Paused;
-                AppError::unavailable("The decoder work queue is full")
-            })?;
-        }
-        // The public state remains Buffering until the callback accepts a frame.
+
+        // Do not block the engine thread waiting for the OS callback. The
+        // worker loop queues this decoder open as soon as the callback confirms
+        // the generation. A delayed callback must not become a fake device loss.
+        self.reopen = Some((track, seek_ms, false));
         Ok(())
     }
 
@@ -1431,6 +1492,8 @@ impl EngineWorker {
         self.shared.buffer_target_frames.store(0, Ordering::Release);
         self.recovery = None;
         self.reopen = None;
+        self.awaiting_output_ack_since = None;
+        self.output_ack_recovery_attempted = false;
         self.generation = self.generation.wrapping_add(1).max(1);
         self.shared
             .generation
@@ -1492,12 +1555,14 @@ impl EngineWorker {
                         if let Some(next) = self.navigator.next(true) {
                             if let Some(track) = self.queue.get(next).cloned() {
                                 if self.begin(track, 0).is_ok() {
+                                    self.publish();
                                     continue;
                                 }
                             }
                         }
                     }
                     self.snapshot.status = PlaybackStatus::Paused;
+                    self.publish();
                 }
             }
         }
@@ -2506,6 +2571,69 @@ mod tests {
                 .as_ref()
                 .is_some_and(|track| track.id == "one")
         });
+    }
+
+    #[test]
+    fn delayed_output_callback_does_not_reject_track_startup() {
+        let events = Arc::new(RecordingEvents::default());
+        let backend = super::super::backend::SyntheticBackend::new()
+            .with_startup_delay(Duration::from_millis(250));
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(backend),
+            Arc::clone(&events) as Arc<dyn PlayerEventSink>,
+            scripted_factory(),
+            None,
+            None,
+        )
+        .expect("engine");
+
+        // The old synchronous 100 ms handshake returned AUDIO_DEVICE_LOST here.
+        let accepted = handle.play(vec![real_track("delayed-output")], 0);
+        assert!(accepted.is_ok(), "a delayed callback must remain a pending start");
+        assert_eq!(
+            accepted.expect("accepted").status,
+            PlaybackStatus::Buffering
+        );
+        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Playing);
+        assert!(
+            events.errors.lock().expect("errors").is_empty(),
+            "a delayed but healthy output must not report a disconnection"
+        );
+        handle.stop().expect("stop");
+    }
+
+    #[test]
+    fn decoder_open_failure_publishes_a_non_buffering_state() {
+        let events = Arc::new(RecordingEvents::default());
+        let factory: DecoderFactory =
+            Arc::new(|_, _, _, _, _| Err(AppError::internal("synthetic decoder rejection")));
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(super::super::backend::SyntheticBackend::new()),
+            Arc::clone(&events) as Arc<dyn PlayerEventSink>,
+            factory,
+            None,
+            None,
+        )
+        .expect("engine");
+
+        handle
+            .play(vec![real_track("decode-failure")], 0)
+            .expect("play request");
+        let stopped = wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Paused);
+        assert_eq!(
+            stopped.track.as_ref().map(|track| track.id.as_str()),
+            Some("decode-failure")
+        );
+        assert!(
+            events
+                .states
+                .lock()
+                .expect("states")
+                .iter()
+                .any(|snapshot| snapshot.status == PlaybackStatus::Paused),
+            "decoder failure must publish the final paused state"
+        );
+        handle.stop().expect("stop");
     }
 
     #[test]

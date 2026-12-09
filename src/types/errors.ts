@@ -8,7 +8,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   INTERNAL: "Something went wrong inside Veyra. The details are in the log file.",
   IO: "Veyra could not read or write a file. Check permissions and try again.",
   AUDIO_DEVICE: "Veyra could not open the selected audio device.",
-  AUDIO_DEVICE_LOST: "The audio device disconnected. Veyra will try another output.",
+  AUDIO_DEVICE_LOST: "The audio output became unavailable. Veyra will try another output.",
   AUDIO_DECODE: "Veyra could not decode this audio file.",
   UNAUTHORIZED: "This service needs you to connect or sign in again.",
   NETWORK: "The request to the service failed.",
