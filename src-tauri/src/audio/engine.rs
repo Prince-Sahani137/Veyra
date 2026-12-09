@@ -902,11 +902,12 @@ impl EngineWorker {
         if self.snapshot.track.is_none() {
             return;
         }
-        let position_ms = if self.shared.prepared_generation.load(Ordering::Acquire) == self.generation {
-            self.shared.position_ms(self.config.sample_rate)
-        } else {
-            self.snapshot.position_ms
-        };
+        let position_ms =
+            if self.shared.prepared_generation.load(Ordering::Acquire) == self.generation {
+                self.shared.position_ms(self.config.sample_rate)
+            } else {
+                self.snapshot.position_ms
+            };
         let was_playing = resume_override.unwrap_or_else(|| {
             self.shared.playing.load(Ordering::Acquire) && self.snapshot.track.is_some()
         });
@@ -1264,9 +1265,10 @@ impl EngineWorker {
             generation = self.generation,
             "audio callback did not acknowledge after an output restart"
         );
-        self.sink.send(PlayerEvent::Error(AppError::audio_device_lost(
-            "The audio output did not respond after it was restarted.",
-        )));
+        self.sink
+            .send(PlayerEvent::Error(AppError::audio_device_lost(
+                "The audio output did not respond after it was restarted.",
+            )));
         self.stop();
         self.restore_idle_output();
         self.publish();
@@ -1293,11 +1295,7 @@ impl EngineWorker {
         // prepared_generation after start() can erase its only acknowledgement.
         self.shared.active_generation.store(0, Ordering::Release);
         self.shared.prepared_generation.store(0, Ordering::Release);
-        self.awaiting_output_ack_since = self
-            .snapshot
-            .track
-            .as_ref()
-            .map(|_| Instant::now());
+        self.awaiting_output_ack_since = self.snapshot.track.as_ref().map(|_| Instant::now());
         self.output_ack_recovery_attempted = false;
         match self.backend.start(
             next_config,
@@ -2597,12 +2595,17 @@ mod tests {
 
         // The old synchronous 100 ms handshake returned AUDIO_DEVICE_LOST here.
         let accepted = handle.play(vec![real_track("delayed-output")], 0);
-        assert!(accepted.is_ok(), "a delayed callback must remain a pending start");
+        assert!(
+            accepted.is_ok(),
+            "a delayed callback must remain a pending start"
+        );
         assert_eq!(
             accepted.expect("accepted").status,
             PlaybackStatus::Buffering
         );
-        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Playing);
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+        });
         assert!(
             events.errors.lock().expect("errors").is_empty(),
             "a delayed but healthy output must not report a disconnection"
@@ -2627,7 +2630,9 @@ mod tests {
         handle
             .play(vec![real_track("decode-failure")], 0)
             .expect("play request");
-        let stopped = wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Paused);
+        let stopped = wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Paused
+        });
         assert_eq!(
             stopped.track.as_ref().map(|track| track.id.as_str()),
             Some("decode-failure")
@@ -3605,7 +3610,10 @@ mod tests {
         while !entered.load(Ordering::Acquire) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(1));
         }
-        assert!(entered.load(Ordering::Acquire), "worker did not enter backend");
+        assert!(
+            entered.load(Ordering::Acquire),
+            "worker did not enter backend"
+        );
 
         let mut queued_results = Vec::with_capacity(COMMAND_CAPACITY);
         for _ in 0..COMMAND_CAPACITY {
@@ -3617,7 +3625,9 @@ mod tests {
             queued_results.push(result);
         }
 
-        let error = handle.pause().expect_err("full queue must reject a command");
+        let error = handle
+            .pause()
+            .expect_err("full queue must reject a command");
         assert_eq!(error.code(), "UNAVAILABLE");
 
         release.store(true, Ordering::Release);
