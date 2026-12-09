@@ -2806,6 +2806,55 @@ mod tests {
     }
 
     #[test]
+    fn stale_saved_output_falls_back_without_reporting_a_disconnect() {
+        let events = Arc::new(RecordingEvents::default());
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(two_device_backend()),
+            Arc::clone(&events) as Arc<dyn PlayerEventSink>,
+            scripted_factory(),
+            Some("stale-session-device-id".into()),
+            None,
+        )
+        .expect("engine should use the system default");
+
+        assert_eq!(
+            handle.snapshot().expect("snapshot").output_device.unwrap().id,
+            "default"
+        );
+        assert!(
+            events.errors.lock().expect("errors").is_empty(),
+            "a successful startup fallback should not report a disconnection"
+        );
+        handle.stop().expect("stop");
+    }
+
+    #[test]
+    fn transient_stream_error_recovers_on_same_output_without_warning() {
+        let inner = Arc::new(Mutex::new(two_device_backend()));
+        let failures = Arc::new(AtomicUsize::new(0));
+        let events = Arc::new(RecordingEvents::default());
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(faulty_backend(Arc::clone(&inner), failures)),
+            Arc::clone(&events) as Arc<dyn PlayerEventSink>,
+            scripted_factory(),
+            None,
+            None,
+        )
+        .expect("engine");
+        handle.play(vec![track()], 0).expect("play");
+        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Playing);
+
+        inner.lock().expect("backend").disconnect();
+        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Playing);
+
+        assert!(
+            events.errors.lock().expect("errors").is_empty(),
+            "recovering on the same output should not show a device-disconnected warning"
+        );
+        handle.stop().expect("stop");
+    }
+
+    #[test]
     fn device_recovery_retries_and_keeps_track_and_position() {
         let inner = Arc::new(Mutex::new(two_device_backend()));
         let failures = Arc::new(AtomicUsize::new(0));
