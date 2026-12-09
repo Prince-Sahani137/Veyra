@@ -95,6 +95,21 @@ body {
 }
 
 @layer components {
+  .desktop-glass-surface {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .desktop-glass-surface > .glass-surface__content {
+    padding: 0;
+    align-items: stretch;
+    justify-content: flex-start;
+  }
+
+  .veyra-glass-overlay {
+    width: auto !important;
+    height: auto !important;
+  }
   /* Legacy glass hooks are kept as flat surfaces so every route inherits the
      monochrome system without a component-by-component rewrite. */
   .glass-1 {
@@ -157,9 +172,9 @@ body {
   }
 
   .dock {
-    background: color-mix(in srgb, var(--canvas) 84%, transparent);
-    backdrop-filter: blur(20px) saturate(120%);
-    -webkit-backdrop-filter: blur(20px) saturate(120%);
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   /* Range input used for both seek and volume: hairline track, accent fill.

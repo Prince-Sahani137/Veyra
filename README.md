@@ -29,6 +29,7 @@
   - [Providers](#providers)
   - [YouTube Music (included by default; personal use)](#youtube-music-included-by-default-personal-use)
   - [Recommendations](#recommendations)
+  - [Play counting and Stats](#play-counting-and-stats)
   - [Lyrics](#lyrics)
   - [OS integrations](#os-integrations)
   - [Data model](#data-model)
@@ -38,6 +39,7 @@
 - [Project structure](#project-structure)
 - [Frontend and backend contract](#frontend-and-backend-contract)
 - [Quality checks](#quality-checks)
+- [Changelog](#changelog)
 - [Platform status](#platform-status)
 - [Documentation](#documentation)
 - [Design principles](#design-principles)
@@ -62,19 +64,31 @@ The interface is a dark, quiet canvas where the artwork is the colour. All the r
 - **Output device selection** with automatic recovery when a device disappears.
 - **Dark and light themes.**
 - **Truthful position**: the playhead is computed from frames the device has actually consumed, not from decoder progress.
-- Queue with shuffle history, repeat modes, play next, move up and down from the track menu, and a **sleep timer** (including "end of track").
+- Queue with shuffle history, repeat modes, **play next** (a real backend command), move up and down from the track menu, and a **sleep timer** (including "end of track").
+- **Lyrics-first Now Playing**: large cover, title and *Up next* on the left, big capitalised lyrics on the right with the current line in white, a ±0.5 s timing offset, a Lyrics / Queue switch, and the transport bar at the bottom.
 
 ### Library
 - **Cancellable, incremental folder scanner** (`walkdir` + `lofty`) that only re-reads files whose size or modified time changed.
-- **Full-text search** over your library (SQLite FTS5).
+- **Full-text index** over your library (SQLite FTS5).
 - Embedded artwork extraction with a hashed on-disk cache, falling back to `cover.jpg` / `folder.jpg`.
 - **Liked songs, playlists** (create, rename, reorder, save the queue as a playlist), recently played, play history and search history, all stored locally.
-- **Playlist import** from Spotify or a file, matched against your library first, then other enabled providers. Unmatched rows are kept so you can search for them manually.
+- **Playlist-style pages** for Liked Songs and every playlist: cover, *Play all*, *Shuffle*, a filter box with a track count, an order picker, and Title / Artist / Album / Duration columns. The play button sits on the song's cover on hover.
+- **One track menu everywhere**: Play, Play next, Add to queue, Like, Download (online songs), Add to playlist, Go to album, Go to artist, Properties and Don't recommend.
+- **Instant likes for online songs**: liking a YouTube Music song stores its metadata, so the heart answers at once. Nothing is downloaded unless you choose *Download*. Liked Songs shows library and online likes together.
+- **Favourite artists**: save any online artist from their page; they appear at the top of the Artists page and feed Home and Discover.
+- An empty list simply says *No music here.* Add folders in **Settings → Library**.
+- **Playlist import** from a **public Spotify link** (no login, no API key), a Spotify account, or a file. Rows are matched against your library first, then other enabled providers, five at a time with no cap. Unmatched rows are kept so you can search for them manually. Imported rows, playlist cards and playlist headers show cover art taken from the matched song.
 
 ### Discovery
-- **Personalised Home** built from your own listening history, with an offline similarity engine that is always on.
+- **Personalised Home** built from your own listening history, with an offline similarity engine that is always on. Recommendations are seeded from recent plays, most played songs, **liked songs and favourite artists**, so people who mostly stream online still get good shelves.
+- **Recently played** lists local and online songs, newest first, and replays either kind.
 - Optional **"Local + online" mode** that also asks ListenBrainz Labs and Last.fm for similar artists. Results are cached.
 - **Don't recommend** to remove a track from future suggestions.
+- Each song appears **once** across Home and Discover shelves; thin shelves are dropped.
+
+### Stats
+- A **Stats** page with total plays, time listened, number of different songs, your most played songs and top artists.
+- **Fair counting**: a song counts once you have really heard half of it (up to 4 minutes, never less than 15 seconds). Skipping, jumping to the end or dragging the progress bar does not count, and each listen counts once. See [Play counting and Stats](#play-counting-and-stats).
 
 ### Lyrics
 - **Synced lyrics** with a highlighted current line.
@@ -83,8 +97,8 @@ The interface is a dark, quiet canvas where the artwork is the colour. All the r
 ### Providers
 - **Local files**: your own music, always available.
 - **Jamendo**: Creative Commons catalogue with per-track licence and attribution.
-- **Spotify**: metadata search and **remote control of your existing Spotify session** (no audio is streamed or decoded by Veyra).
-- **YouTube Music**: included and enabled by default, powered by bundled `yt-dlp` and Deno sidecars.
+- **Spotify**: **public playlist import by link** (no account needed), metadata search and **remote control of your existing Spotify session** (no audio is streamed or decoded by Veyra).
+- **YouTube Music**: included and enabled by default, powered by bundled `yt-dlp` and Deno sidecars. **Search shows YouTube Music results only** (Top Result, Songs, Albums, Artists), including search by a line of lyrics.
 
 ### Desktop integration
 - **MPRIS** on Linux and **System Media Transport Controls** on Windows, so media keys and `playerctl` work.
@@ -191,7 +205,7 @@ A provider is only allowed to **stream audio** if it has a documented right to. 
 |---|:---:|:---:|---|
 | **Local files** | Yes (FTS5) | Yes | Your own files, no account |
 | **Jamendo** | Yes | Yes | Creative Commons, licence and attribution shown per track. You supply your own client ID |
-| **Spotify** | Yes | No | Metadata and remote control of an existing session. PKCE login, bring your own client ID, Premium needed for control |
+| **Spotify** | Yes | No | Public playlist import by link (no login). Metadata and remote control of an existing session need PKCE login with your own client ID, and Premium for control |
 | **YouTube Music** | Yes | Yes | Included and enabled by default; bundled `yt-dlp`; personal use only |
 
 ### YouTube Music (included by default; personal use)
@@ -224,11 +238,15 @@ sequenceDiagram
   E-->>UI: player:state events
 ```
 
-- **Search** talks to YouTube Music directly for songs, artists and albums, so results arrive with artist, album, duration and artwork already filled in.
-- **Playback and downloads** go through `yt-dlp`. If YouTube answers with its bot check, Veyra retries with other client identities and remembers the one that worked.
+- **Search** talks to YouTube Music directly. Songs, albums and artists are three separate requests, so songs appear first and a slow artist lookup never holds them back. Results arrive with artist, album, duration and artwork already filled in. An empty answer is final: there is no slow `yt-dlp` fallback for it.
+- **Search by lyrics**: a phrase of four or more words is also searched as `"<phrase> lyrics"` and merged in. This relies on YouTube Music's own matching, so it will not find every song.
+- **Layout**: a Top Result artist card, the first five songs (with *Show all*), then Albums and Artists. Library songs are never mixed in.
+- **Playback and downloads** go through `yt-dlp`. Playback starts on the `android_vr` client, which needs no JavaScript challenge and is much faster than yt-dlp's default choice. If YouTube answers with its bot check, Veyra retries with other client identities and remembers the one that worked.
+- **Faster clicks**: the top results are prefetched after a search, and hovering a row warms its stream URL (up to three prefetches run at once).
 - **Still blocked?** In **Settings → Providers → YouTube Music** choose a `cookies.txt` exported from a browser where you are signed in. It stays on your machine and is only passed to `yt-dlp`.
 - Veyra bundles standalone `yt-dlp` and Deno executables for supported targets. If YouTube changes its endpoints, a newer Veyra release may be needed; you can also provide a separately updated binary through `VEYRA_YTDLP`.
-- Artist pages list an artist's songs and play them as a queue. "Made for you" rows on Home can include YouTube Music radios when the provider is enabled.
+- **Clicking an artist** opens a page with that artist's songs (up to 50), *Play all*, and an *Add to favourite artists* heart. Favourites are listed on the Artists page.
+- "Made for you" rows on Home can include YouTube Music radios when the provider is enabled.
 
 ### Recommendations
 
@@ -236,7 +254,7 @@ The engine is deliberately transparent: it ranks your own library, only asks onl
 
 ```mermaid
 flowchart LR
-  H["Your history<br/>plays · likes"] --> L["Local co-occurrence<br/>offline, always on"]
+  H["Your history<br/>plays · likes · favourite artists"] --> L["Local co-occurrence<br/>offline, always on"]
   H --> O{"Mode:<br/>Local + online?"}
   O -- "yes" --> LB["ListenBrainz Labs"]
   O -- "yes" --> LF["Last.fm<br/>(your API key)"]
@@ -248,6 +266,25 @@ flowchart LR
   X --> K[("Cache")]
   K --> Home["Home shelves"]
 ```
+
+### Play counting and Stats
+
+The audio engine decides what counts as a listen, so the number is the same everywhere (`src-tauri/src/audio/listen.rs`).
+
+```mermaid
+flowchart LR
+  P["Playback position<br/>advances in real time"] --> M["Listened time<br/>jumps and seeks ignored"]
+  M --> R{"8 s heard?"}
+  R -- "yes" --> Recent["Recently played<br/>row created, not counted"]
+  M --> C{"Half the song heard?<br/>cap 4 min, floor 15 s"}
+  C -- "yes" --> Count["Row marked counted<br/>play count +1, once"]
+  Count --> Stats["Stats page"]
+```
+
+- Time is measured from how far playback actually moved. Skipping ahead, seeking to the end or scrubbing back and forth adds nothing, and pausing adds nothing.
+- A skipped song (under 8 s) leaves no trace. A song heard for 8 s or more shows up in **Recently played**; it only counts in **Stats** once it passes the threshold.
+- **Online songs are recorded too.** They have no library row, so each history row carries its own identity and a `PlayRef` that replays it.
+- Stats read **counted plays only**. History from before this scheme was logged when a song started, so it is not counted retroactively.
 
 ### Lyrics
 
@@ -290,10 +327,12 @@ erDiagram
   tracks ||--o{ playlist_tracks : "in"
   playlists ||--o{ playlist_tracks : "holds"
   tracks ||--o{ liked_tracks : "liked as"
-  tracks ||--o{ play_history : "played as"
+  tracks |o--o{ play_history : "played as (library songs)"
   tracks ||--o{ queue_entries : "queued as"
   playlists ||--o{ imported_items : "imported into"
 ```
+
+`play_history` also stores online listens (`source_id`, `play_ref`, `artwork_url`, `duration_ms`) and a `session` key so one listen updates one row (migration 7).
 
 Other tables: `settings`, `providers`, `queue_state`, `search_history`, `artwork_cache`, `recommendation_cache`, `similar_cache`, `resolve_cache` and the `tracks_fts` full-text index. See the Rust database implementation under `src-tauri/src/database/`.
 
@@ -322,8 +361,8 @@ See [docs/linux-build.md](docs/linux-build.md) for packaging and installation de
 ### Run it
 
 ```bash
-git clone https://github.com/prince-sahani/veyra.git
-cd veyra
+git clone https://github.com/Prince-Sahani137/Veyra.git
+cd Veyra
 npm ci
 
 npm run tauri dev  # desktop app; fetches yt-dlp and Deno automatically
@@ -363,7 +402,6 @@ Open **Settings → Library**, add one or more folders and let the scanner run. 
 | Platform | Location |
 |---|---|
 | Linux | `~/.config`, `~/.cache`, `~/.local/share` under the app's identifier |
-| Flatpak | `~/.var/app/io.github.prince_sahani.veyra/` |
 | Windows | `%APPDATA%\io.github\prince-sahani\veyra\` and `%LOCALAPPDATA%` |
 
 ## Building and packaging
@@ -378,7 +416,7 @@ npm run tauri build -- --bundles nsis           # Windows installer (on Windows)
 | Linux | `.deb` and AppImage |
 | Windows | NSIS installer (`.exe`) with yt-dlp and Deno sidecars |
 
-On Debian/Ubuntu, download the `.deb` asset from [GitHub Releases](https://github.com/prince-sahani/veyra/releases) and install it with:
+On Debian/Ubuntu, download the `.deb` asset from [GitHub Releases](https://github.com/Prince-Sahani137/Veyra/releases) and install it with:
 
 ```bash
 sudo apt install ./veyra_*.deb
@@ -401,16 +439,17 @@ veyra/
 ├─ app.config.json            Name, identifier, version, Discord app ID
 ├─ src/                       React frontend
 │  ├─ pages/                  Home, Discover, Search, Library, Liked, Playlists,
-│  │                          Albums, Artists, Recent, Queue, Import, Settings,
+│  │                          Albums, Artists, Recent, Stats, Queue, Import, Settings,
 │  │                          album / artist / online-artist / playlist pages
 │  ├─ components/             Player, track rows, cards, settings, search
-│  ├─ stores/                 Zustand: player, library, ui, favourites, toasts
+│  ├─ stores/                 Zustand: player, library, ui, toasts, favourite artists,
+│  │                          online likes, don't-recommend
 │  ├─ hooks/                  Data hooks (library, search, shelves, discovery)
 │  ├─ services/               Typed IPC boundary to the Rust commands
 │  └─ types/                  DTOs mirrored from Rust
 ├─ src-tauri/
 │  └─ src/
-│     ├─ audio/               engine · decoder · dsp · queue · source · backend
+│     ├─ audio/               engine · decoder · dsp · queue · source · backend · listen
 │     ├─ commands/            Thin Tauri command handlers
 │     ├─ database/            Migrations, queries, catalogue, social, activity
 │     ├─ providers/           local · Jamendo · Spotify · YouTube Music
@@ -418,11 +457,11 @@ veyra/
 │     ├─ scanner/             Incremental, cancellable folder scanner
 │     ├─ media/               MPRIS / SMTC, tray, OS media controls
 │     ├─ discord/             Rich Presence over local IPC
-│     ├─ import/              Playlist import and matching
+│     ├─ import/              Playlist import and parallel matching
 │     ├─ credentials/         OS keyring access
 │     └─ lyrics.rs            Local .lrc and optional LRCLIB
 ├─ docs/                      Linux, Windows and release guides
-├─ scripts/                   Build scripts
+├─ scripts/                   Sidecar downloads (yt-dlp, Deno) and build scripts
 └─ .github/workflows/         Cross-platform CI and release automation
 ```
 
@@ -434,10 +473,10 @@ The UI talks to Rust through about 90 typed commands (`invoke`), and Rust pushes
 |---|---|
 | Player | `player_play_track`, `player_play_queue`, `player_seek`, `player_set_shuffle`, `player_set_device` |
 | Library | `library_tracks`, `library_add_folder`, `library_scan_start`, `liked_toggle`, `playlist_create` |
-| Queue and history | `queue_add`, `queue_play_next`, `history_list`, `search_history_list` |
-| Providers | `provider_search`, `provider_download_track`, `provider_ytdlp_options`, `provider_discover` |
+| Queue, history and stats | `queue_add`, `queue_play_next`, `history_list`, `stats_get`, `search_history_list` |
+| Providers | `provider_search`, `provider_prefetch_stream`, `provider_download_track`, `provider_ytdlp_options`, `provider_discover` |
 | Recommendations | `recommend_shelves`, `recommend_refresh`, `recommend_set_mode` |
-| Lyrics and import | `lyrics_get`, `lyrics_set_online`, `import_run_file`, `import_run_spotify` |
+| Lyrics and import | `lyrics_get`, `lyrics_set_online`, `import_run_file`, `import_run_spotify_public`, `import_run_spotify_url` |
 
 Events: `player:state`, `player:position`, `player:error`, `player:queue-ended`, `library:scan`, `library:changed`, `recommend:updated`, `import:progress`, `import:done`, `provider:spotify-auth`.
 
@@ -462,6 +501,8 @@ cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked                    # includes YouTube Music tests (enabled by default)
+                                       # newer unit tests: audio::listen (fair counting),
+                                       # providers::spotify_public (links, embed JSON)
 ```
 
 ## Platform status
@@ -496,7 +537,7 @@ The architecture, database, IPC and provider implementation can be explored dire
 
 - Veyra plays **your own files** and music from sources that permit it.
 - **Jamendo** tracks carry their own Creative Commons licence. Veyra shows the licence and attribution for each track.
-- **Spotify** support is metadata and remote control only. Veyra does not stream, decode or bypass DRM for Spotify audio.
+- **Spotify** support is metadata, remote control and playlist import only. Playlist import reads the public embed page of a **public** playlist (the first 100 tracks) and then finds each song on YouTube Music. Veyra does not stream, decode or bypass DRM for Spotify audio.
 - **YouTube Music** is included and enabled by default in normal builds. Veyra downloads and bundles the standalone `yt-dlp` executable plus the Deno JavaScript runtime for supported targets. It relies on unofficial endpoints that may conflict with YouTube's terms of service; you are responsible for how you use it. Veyra is not affiliated with Google, YouTube, Spotify, Jamendo or Discord.
 
 ## Licence
@@ -513,17 +554,34 @@ The architecture, database, IPC and provider implementation can be explored dire
   <sub>Built with Tauri, React and Rust.</sub>
 </p>
 
-## Changes in this revision
+---
 
-- **Spotify playlist import** now uses the public embed page (`open.spotify.com/embed/playlist/<id>` → `__NEXT_DATA__`), the same keyless method LastWave uses. It accepts web links (with locale), embed links, `spotify:playlist:` URIs, bare IDs and `spotify.link` short links. The embed page lists at most the first 100 tracks. Matching to YouTube Music now runs 5 searches at a time and is no longer capped at 40 tracks.
-- **Playback start** is faster: yt-dlp now starts on the `android_vr` client (no JavaScript challenge) instead of its slow default, hovering a result warms its stream URL, and up to 3 prefetches run in parallel.
-- **Search** requests songs, albums and artists separately so songs appear first, no longer falls back to a slow yt-dlp spawn on an empty answer, and debounces at 300 ms. Phrases of 4+ words also search `"<phrase> lyrics"` so you can find a song by a line of its lyrics (relies on YouTube Music's own matching).
-- **Home/Discover**: seeds now include liked songs and favourite artists, up to 8 seeds, 30 songs per shelf, up to 10 YouTube carousels, and each song appears only once across shelves.
+## Changelog
 
-## Play counting, Recently played, Stats, online likes
+### Added
+- Lyrics-first **Now Playing** (cover, up next, big synced lyrics, timing offset).
+- **Stats** page and **fair play counting**; **Recently played** now includes online songs.
+- **Instant likes** for online songs, **favourite artists**, and an artist page that lists an artist's songs.
+- **Public Spotify playlist import** by link, with cover art on imported rows and playlists.
+- YouTube Music **search by lyrics**, a **Top Result / Songs / Albums / Artists** layout, hover **stream prefetch**.
+- Playlist-style headers, filter and order controls, and one shared **track menu** (including real **Play next** and **Properties**).
+- Richer **Home and Discover** seeds (liked songs, favourite artists) and de-duplicated shelves.
+- **Bundled `yt-dlp` and Deno sidecars**, a **release workflow** that publishes DEB, AppImage and Windows installer assets, and `LICENSE-MIT` / `LICENSE-APACHE`.
 
-- **Fair counting** (`src-tauri/src/audio/listen.rs`): the engine measures real listening time from how far playback advanced. A song counts once you heard half of it (cap 4 min, floor 15 s). Skipping, seeking to the end or scrubbing adds nothing; a listen counts once. After 8 s of real listening the song appears in Recently played (not yet counted); the same history row is updated when it counts.
-- **Online songs are recorded too** (migration 7 adds `session`, `source_id`, `play_ref`, `artwork_url`, `duration_ms` to `play_history`). Before, only library tracks had a row, so streamed music never showed in Recently played.
-- **Stats page** (`/stats`, command `stats_get`) is built from counted plays only: total plays, time listened, different songs, most played songs and top artists. Old history rows are not counted retroactively (they were logged on song start, so skips were included).
-- **Liking an online song is instant**: it stores the song's metadata (`onlineLikesStore`) instead of downloading it first. Liked Songs shows library likes and online likes together; Download remains a separate action.
-- **Imported Spotify playlists** show cover art on every row and on the playlist card/header (taken from the matched online song).
+### Changed
+- **YouTube Music is on by default** in every build (migration 8 enables it for existing installs and keeps an earlier opt-out).
+- Search shows **YouTube Music results only**, split into parallel requests, debounce 300 ms.
+- Playback starts on the faster `android_vr` yt-dlp client.
+- Liking an online song **no longer downloads it first**.
+- Playlist import matches five songs at a time and is **no longer capped at 40**.
+- `npm ci` and `npm run tauri dev` now fetch the sidecars automatically.
+
+### Removed
+- The Info / description tab on Now Playing.
+- Local-library results and the genre browser on the Search page, and the *Searching YouTube Music…* text.
+- The add-music prompt on empty lists.
+- Spotify playlist import by scraping the normal playlist page (it no longer contains the tracks).
+- The `--features ytmusic` build flag and the need to install `yt-dlp` yourself.
+- The Flatpak build and the portable Windows `.exe`.
+- Most of the old `docs/` pages (architecture, schema, IPC, providers and others). Only the Linux, Windows and release guides remain.
+- Plays logged at song start: a skipped song used to count as a play.
