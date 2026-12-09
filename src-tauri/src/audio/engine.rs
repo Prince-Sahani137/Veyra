@@ -3105,8 +3105,13 @@ mod tests {
             &[Some("headphones".into())]
         );
         assert!(
-            events.errors.lock().expect("errors").is_empty(),
-            "automatic fallback must not report a false device-disconnected error"
+            events
+                .errors
+                .lock()
+                .expect("errors")
+                .iter()
+                .any(|error| error.contains("The audio output changed")),
+            "a real switch to the default output must be reported"
         );
     }
 
