@@ -31,8 +31,21 @@ const ARTISTS_FILTER: &str = "EgWKAQIgAWoKEAkQBRAKEAMQBA==";
 /// Home and search pages are far larger than the default provider cap.
 const MAX_BODY: u64 = 8 * 1024 * 1024;
 /// How many "because you listened to" shelves one discover call builds.
-const MAX_RADIO_SEEDS: usize = 6;
+const MAX_ARTIST_SHELVES: usize = 6;
 const SHELF_TRACK_LIMIT: usize = 30;
+
+/// Stable, filesystem-safe identity for an artist shelf and duplicate seeds.
+fn artist_key(name: &str) -> String {
+    let mut out = String::new();
+    for character in name.chars() {
+        if character.is_alphanumeric() {
+            out.extend(character.to_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
 
 pub struct InnerTube {
     agent: Agent,
@@ -134,19 +147,18 @@ impl InnerTube {
 
     /// Builds the "Made for you" rows for Home.
     ///
-    /// Each seed is a song the listener plays a lot (`title`, `artist`). It is
-    /// resolved to a YouTube Music song and expanded through the song radio,
-    /// which is the same mechanism behind LastWave's mood and "because you
-    /// listened" shelves. YouTube's own home carousels follow. Individual
-    /// failures are skipped; an error is returned only when nothing worked.
+    /// A "Because you listened to" shelf is an artist catalogue, not a song
+    /// radio: every returned track must credit the artist in the seed. YouTube's
+    /// general home carousels follow separately. Individual failures are
+    /// skipped; an error is returned only when nothing worked.
     pub fn discover(&self, seeds: &[(String, String)]) -> Result<Vec<ProviderShelf>, AppError> {
         // Each seed (search, then radio) and the home feed are independent
         // requests, so they run together instead of one after another.
         let (radios, home) = std::thread::scope(|scope| {
             let workers: Vec<_> = seeds
                 .iter()
-                .take(MAX_RADIO_SEEDS + 4)
-                .map(|(title, artist)| scope.spawn(move || self.seed_radio(title, artist)))
+                .take(MAX_ARTIST_SHELVES + 4)
+                .map(|(_, artist)| scope.spawn(move || self.seed_artist_shelf(artist)))
                 .collect();
             let home = scope.spawn(|| self.home());
             let radios: Vec<_> = workers
@@ -167,7 +179,7 @@ impl InnerTube {
         let mut first_error: Option<AppError> = None;
         let mut used_seed_ids = std::collections::HashSet::new();
         for radio in radios {
-            if shelves.len() >= MAX_RADIO_SEEDS {
+            if shelves.len() >= MAX_ARTIST_SHELVES {
                 break;
             }
             match radio {
@@ -196,7 +208,13 @@ impl InnerTube {
         for shelf in &mut shelves {
             shelf.tracks.retain(|track| shown.insert(track.id.clone()));
         }
-        shelves.retain(|shelf| shelf.tracks.len() >= 3);
+        shelves.retain(|shelf| {
+            if shelf.key.starts_with("yt-because-") {
+                !shelf.tracks.is_empty()
+            } else {
+                shelf.tracks.len() >= 3
+            }
+        });
 
         match (shelves.is_empty(), first_error) {
             (true, Some(error)) => Err(error),
@@ -204,28 +222,62 @@ impl InnerTube {
         }
     }
 
-    /// One "Because you listened to" shelf: finds the seed on YouTube Music,
-    /// then loads its radio. `None` when the seed or the radio has too little.
-    fn seed_radio(
-        &self,
-        title: &str,
-        artist: &str,
-    ) -> Result<Option<(String, ProviderShelf)>, AppError> {
-        let query = format!("{artist} {title}");
-        let Some(seed) = self.search_tracks(query.trim(), 3)?.into_iter().next() else {
-            return Ok(None);
-        };
-        let mut tracks = self.radio(&seed.id)?;
-        tracks.truncate(SHELF_TRACK_LIMIT);
+    /// Gets a YouTube Music artist page, then falls back to a song search
+    /// filtered by exact artist credits when the page shape changes.
+    fn artist_tracks(&self, artist: &str) -> Result<(String, Vec<ProviderTrack>), AppError> {
+        let mut artist_name = artist.trim().to_owned();
+        let mut tracks = Vec::new();
+
+        if let Ok(artists) = self.search_artists(artist, 5) {
+            if let Some(found) = artists
+                .into_iter()
+                .find(|candidate| parse::artist_credit_matches(&candidate.name, artist))
+            {
+                artist_name = found.name;
+                match self.call("browse", json!({ "browseId": found.id })) {
+                    Ok(root) => tracks = parse::parse_artist_tracks(&root, &artist_name),
+                    Err(error) => {
+                        tracing::debug!(%error, artist = %artist_name, "artist page unavailable; falling back to song search")
+                    }
+                }
+            }
+        }
+
         if tracks.len() < 3 {
+            let searched = self.search_tracks(&artist_name, SHELF_TRACK_LIMIT * 3)?;
+            let mut seen: std::collections::HashSet<String> =
+                tracks.iter().map(|track| track.id.clone()).collect();
+            for track in searched {
+                if parse::artist_credit_matches(&track.artist, &artist_name)
+                    && seen.insert(track.id.clone())
+                {
+                    tracks.push(track);
+                }
+            }
+        }
+
+        tracks.truncate(SHELF_TRACK_LIMIT);
+        Ok((artist_name, tracks))
+    }
+
+    /// One "Because you listened to" shelf. Only songs credited to the seed
+    /// artist are included; neighbouring artists belong in Quick Picks instead.
+    fn seed_artist_shelf(&self, artist: &str) -> Result<Option<(String, ProviderShelf)>, AppError> {
+        if artist.trim().is_empty() {
             return Ok(None);
         }
+        let (artist_name, tracks) = self.artist_tracks(artist)?;
+        if tracks.is_empty() {
+            return Ok(None);
+        }
+
+        let artist_key = artist_key(&artist_name);
         let shelf = ProviderShelf {
-            key: format!("yt-because-{}", seed.id),
-            title: format!("Because you listened to {title}"),
-            subtitle: Some(format!("More like {artist}, from YouTube Music")),
+            key: format!("yt-because-{artist_key}"),
+            title: format!("Because you listened to {artist_name}"),
+            subtitle: Some(artist_name),
             tracks,
         };
-        Ok(Some((seed.id, shelf)))
+        Ok(Some((artist_key, shelf)))
     }
 }

@@ -3,6 +3,7 @@ import { Music } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
+import { MobileStitchHome } from "@/components/mobile/MobileStitchHome";
 import { CatalogueState } from "@/components/common/CatalogueState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { HeroPanel } from "@/components/home/HeroPanel";
@@ -15,6 +16,7 @@ import {
 } from "@/components/home/HomeCards";
 import { HomeSection, Rail } from "@/components/home/HomeSection";
 import { useDiscoveryPool } from "@/hooks/useDiscoveryPool";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useLocalCatalogue } from "@/hooks/useLibraryData";
 import { useRadio } from "@/hooks/useRadio";
 import { useUserName } from "@/hooks/useUserName";
@@ -52,10 +54,11 @@ export function HomePage() {
     staleTime: 0,
   });
   const userName = useUserName();
+  const mobile = useMediaQuery("(max-width: 767px)");
 
   const tracks = catalogue.data;
   const played = history.data ?? EMPTY_HISTORY;
-  const pool = useDiscoveryPool(tracks);
+  const pool = useDiscoveryPool(tracks, played);
 
   const recent = useMemo(
     () => playedRecommended(played, 6, localToRecommended),
@@ -107,13 +110,15 @@ export function HomePage() {
     .join(" · ");
 
   return (
-    <div className="space-y-10">
-      <header className="pt-1">
-        <h1 className="text-[26px] font-semibold leading-[1.1] tracking-[-0.03em] text-ink sm:text-[28px]">
-          {userName ? `${homeGreeting()}, ${userName}` : homeGreeting()}
-        </h1>
-        <p className="mt-1.5 text-[12px] text-ink-3">{subtitle}</p>
-      </header>
+    <div className={mobile ? "space-y-7" : "space-y-10"}>
+      {!mobile && (
+        <header className="pt-1">
+          <h1 className="text-[26px] font-semibold leading-[1.1] tracking-[-0.03em] text-ink sm:text-[28px]">
+            {userName ? `${homeGreeting()}, ${userName}` : homeGreeting()}
+          </h1>
+          <p className="mt-1.5 text-[12px] text-ink-3">{subtitle}</p>
+        </header>
+      )}
 
       <CatalogueState
         pending={pending}
@@ -125,11 +130,17 @@ export function HomePage() {
           void history.refetch();
         }}
       >
-        {nothing && (
+        {nothing && !mobile && (
           <EmptyState
             icon={Music}
             title="Nothing to show yet"
-            description="Add a music folder, or turn on YouTube Music in Settings, and Home fills up with music picked from your taste."
+            description={
+              pool.error
+                ? `YouTube Music recommendations could not load: ${pool.error}`
+                : pool.ytConnected
+                  ? "YouTube Music is enabled. Play or like a few songs, or pull down to refresh for recommendations."
+                  : "Add a music folder, or turn on YouTube Music in Settings, and Home fills up with music picked from your taste."
+            }
             action={
               <Link
                 to="/settings"
@@ -141,6 +152,19 @@ export function HomePage() {
           />
         )}
 
+        {mobile ? (
+          <MobileStitchHome
+            userName={userName}
+            subtitle={subtitle}
+            tracks={tracks}
+            played={played}
+            recent={recent}
+            pool={pool}
+            albums={albums.data ?? []}
+            artists={forYouArtists}
+          />
+        ) : (
+          <>
         {hero && <HeroPanel label={hero.label} tracks={hero.tracks} onRadio={() => void startRadio()} />}
 
         {!nothing && (
@@ -226,6 +250,8 @@ export function HomePage() {
               ))}
             </div>
           </HomeSection>
+        )}
+          </>
         )}
       </CatalogueState>
     </div>

@@ -92,8 +92,8 @@ export function TrackRow({ track, index, contextIds, contextIndex = 0, showArtwo
       <Link to={`/artist/${encodeURIComponent(targetArtist)}`} className="hidden truncate text-[12px] text-ink-3 transition-colors hover:text-ink-2 sm:block">{track.artist}</Link>
       {showAlbum && <Link to={`/album/${encodeURIComponent(targetAlbum)}`} className="hidden truncate text-[12px] text-ink-3 transition-colors hover:text-ink-2 lg:block">{track.album}</Link>}
       <span className="hidden text-right text-[11.5px] tabular-nums text-ink-3 sm:block">{formatDuration(track.durationMs)}</span>
-      <LikeButton trackId={track.id} className={cn("opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100", liked && "opacity-100")} />
-      <DropdownMenu items={items} trigger={(props) => <IconButton {...props} label="More options" icon={<MoreHorizontal size={16} />} size="sm" tooltip={false} className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100" />} />
+      <LikeButton trackId={track.id} className={cn("opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100", liked && "opacity-100")} />
+      <DropdownMenu items={items} trigger={(props) => <IconButton {...props} label="More options" icon={<MoreHorizontal size={16} />} size="sm" tooltip={false} className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100" />} />
     </div>
     <AddToPlaylistModal open={playlistOpen} trackId={track.id} trackTitle={track.title} onClose={() => setPlaylistOpen(false)} onCreate={() => setCreateOpen(true)} />
     <CreatePlaylistModal open={createOpen} onClose={() => setCreateOpen(false)} />

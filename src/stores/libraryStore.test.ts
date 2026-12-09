@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { trackId } from "@/data/mock/albums";
-import { useLibraryStore } from "@/stores/libraryStore";
+import { libraryKeys, useLibraryStore } from "@/stores/libraryStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const FIRST_TRACK = trackId("album-night-geometry", 1);
@@ -18,6 +18,10 @@ function resetLibrary() {
 describe("libraryStore", () => {
   beforeEach(resetLibrary);
 
+  it("keeps catalogue counts and listening-history stats in separate query caches", () => {
+    expect(libraryKeys.stats()).not.toEqual(libraryKeys.playStats());
+  });
+
   it("toggles likes without duplicating a track", () => {
     useLibraryStore.getState().toggleLike(FIRST_TRACK);
     expect(useLibraryStore.getState().likedTrackIds).toEqual([FIRST_TRACK]);
@@ -32,6 +36,7 @@ describe("libraryStore", () => {
       name: "Night drive",
       description: "A quiet mix",
       trackIds: [],
+      importedCount: 0,
     });
 
     await useLibraryStore.getState().addTrackToPlaylist(id, FIRST_TRACK);

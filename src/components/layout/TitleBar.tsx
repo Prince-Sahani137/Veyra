@@ -1,11 +1,12 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Minus, Moon, Square, Sun, X } from "lucide-react";
+import { Copy, Laptop, Minus, Moon, Square, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 
 import { GlobalSearch } from "@/components/layout/GlobalSearch";
+import GlassSurface from "@/components/common/GlassSurface.jsx";
 import { useUiStore } from "@/stores/uiStore";
-import { isTauri } from "@/utils/env";
+import { isAndroid, isTauri } from "@/utils/env";
 
 const PAGE_TITLES: Record<string, string> = {
   "": "Home",
@@ -35,7 +36,7 @@ function useMaximized(): boolean {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || isAndroid()) return;
 
     const win = getCurrentWindow();
     let disposed = false;
@@ -69,7 +70,7 @@ function useMaximized(): boolean {
 }
 
 function WindowControls({ maximized }: { maximized: boolean }) {
-  if (!isTauri()) return null;
+  if (!isTauri() || isAndroid()) return null;
 
   const withWindow = (action: (win: ReturnType<typeof getCurrentWindow>) => Promise<void>) => () => {
     void action(getCurrentWindow()).catch(() => undefined);
@@ -118,16 +119,22 @@ function WindowControls({ maximized }: { maximized: boolean }) {
 function ThemeToggle() {
   const theme = useUiStore((state) => state.theme);
   const setTheme = useUiStore((state) => state.setTheme);
-  const next = theme === "dark" ? "light" : "dark";
+  const resolvedTheme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  const next = resolvedTheme === "dark" ? "light" : "dark";
   return (
     <button
       type="button"
-      aria-label={`Switch to ${next} theme`}
-      title={`Switch to ${next} theme`}
-      onClick={() => setTheme(next)}
+      aria-label={theme === "system" ? `System theme active; switch to ${next}` : `Switch to ${next} theme`}
+      title={theme === "system" ? `System theme · switch to ${next}` : `Switch to ${next} theme`}
+      onClick={() => {
+        const current = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+        setTheme(current === "dark" ? "light" : "dark");
+      }}
       className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink"
     >
-      {theme === "dark" ? (
+      {theme === "system" ? (
+        <Laptop size={15} strokeWidth={1.7} aria-hidden />
+      ) : resolvedTheme === "dark" ? (
         <Sun size={15} strokeWidth={1.7} aria-hidden />
       ) : (
         <Moon size={15} strokeWidth={1.7} aria-hidden />
@@ -140,12 +147,15 @@ export function TitleBar() {
   const title = usePageTitle();
   const maximized = useMaximized();
 
-  return (
+  const header = (
     <header
-      data-tauri-drag-region
-      className="relative flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
+      data-tauri-drag-region={isAndroid() ? undefined : true}
+      className="safe-top relative flex h-14 w-full shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
     >
-      <div data-tauri-drag-region className="flex min-w-0 select-none items-center gap-2.5">
+      <div
+        data-tauri-drag-region={isAndroid() ? undefined : true}
+        className="flex min-w-0 select-none items-center gap-2.5"
+      >
         <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
           {title}
         </span>
@@ -158,11 +168,28 @@ export function TitleBar() {
       <div className="flex items-center gap-2">
         <GlobalSearch />
         <ThemeToggle />
-        {!isTauri() && (
+        {!isTauri() && !isAndroid() && (
           <span className="hidden text-[11px] text-ink-3 lg:inline">Preview</span>
         )}
         <WindowControls maximized={maximized} />
       </div>
     </header>
+  );
+
+  if (isAndroid()) return header;
+
+  return (
+    <GlassSurface
+      width="100%"
+      height="calc(3.5rem + env(safe-area-inset-top, 0px))"
+      borderRadius={0}
+      refraction={false}
+      blur={16}
+      backgroundOpacity={0.14}
+      saturation={1.2}
+      className="desktop-glass-surface w-full shrink-0"
+    >
+      {header}
+    </GlassSurface>
   );
 }

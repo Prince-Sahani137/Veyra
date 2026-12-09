@@ -4,18 +4,82 @@ import { useMemo } from "react";
 import { useLocalCatalogue } from "@/hooks/useLibraryData";
 import { providers } from "@/services/providers";
 import { useFavoriteArtistsStore } from "@/stores/favoriteArtistsStore";
+import { useOnlineLikesStore } from "@/stores/onlineLikesStore";
+import { usePlayerStore } from "@/stores/playerStore";
+import type { PlayHistoryEntry, LibraryTrack } from "@/types/library";
+import type { TrackSummary } from "@/types/models";
+import type { DiscoverSeed, ProviderShelf, ProviderTrack } from "@/types/providers";
 import type { Shelf } from "@/types/recommend";
-import type { DiscoverSeed, ProviderShelf } from "@/types/providers";
+import { parsePlayRef } from "@/utils/online";
 import { isTauri } from "@/utils/env";
 
 /** Radios are one request each, so seed from a few different artists only. */
 const MAX_SEEDS = 8;
 
-const CACHE_KEY = "veyra.yt-discover.v2";
+const CACHE_KEY = "veyra.yt-discover.v3";
 
 interface CachedShelves {
   savedAt: number;
   shelves: Shelf[];
+}
+
+interface DiscoverSeedInput {
+  recent: readonly LibraryTrack[];
+  top: readonly LibraryTrack[];
+  liked: readonly LibraryTrack[];
+  history: readonly PlayHistoryEntry[];
+  onlineLikes: readonly ProviderTrack[];
+  favoriteArtists: readonly { name: string }[];
+  currentTrack: TrackSummary | null;
+}
+
+/**
+ * Build YouTube Music radio seeds from all of the listener's activity.
+ * Provider listens, online likes and the current track matter just as much as
+ * local-library plays.
+ */
+export function buildDiscoverSeeds({
+  recent,
+  top,
+  liked,
+  history,
+  onlineLikes,
+  favoriteArtists,
+  currentTrack,
+}: DiscoverSeedInput): DiscoverSeed[] {
+  const artists = new Set<string>();
+  const picked: DiscoverSeed[] = [];
+  const add = (title: string, artist: string) => {
+    const key = artist.trim().toLowerCase();
+    if (!title.trim() || !key || artists.has(key) || picked.length >= MAX_SEEDS) return;
+    artists.add(key);
+    picked.push({ title: title.trim(), artist: artist.trim() });
+  };
+
+  // A newly started stream may not have a history row yet.
+  if (currentTrack) add(currentTrack.title, currentTrack.artist);
+
+  // History is newest-first and includes provider tracks that do not live in
+  // the local catalogue. Keep those seeds so streaming-only listeners work.
+  for (const entry of history) {
+    const ref = parsePlayRef(entry.playRef);
+    if (ref?.kind === "provider") add(ref.track.title || entry.title, ref.track.artist || entry.artist);
+  }
+
+  const pools = [recent, top, liked];
+  const longest = Math.max(...pools.map((pool) => pool.length));
+  for (let index = 0; index < longest; index += 1) {
+    for (const pool of pools) {
+      const track = pool[index];
+      if (track && (track.playCount > 0 || pool === liked)) add(track.title, track.artist);
+    }
+  }
+
+  // Online likes are persisted separately from the local library.
+  for (const track of onlineLikes) add(track.title, track.artist);
+  for (const favorite of favoriteArtists) add(favorite.name, favorite.name);
+
+  return picked;
 }
 
 /** The previous discovery result, so the page paints at once while it refreshes. */
@@ -63,11 +127,11 @@ export function toShelf(shelf: ProviderShelf): Shelf {
 }
 
 /**
- * "Made for you" rows from YouTube Music: a song radio for the tracks played
- * most, followed by YouTube's own carousels. Only runs in the desktop app and
- * only when the YouTube Music provider is enabled.
+ * "Made for you" rows from YouTube Music: radios seeded by local and online
+ * listening, followed by YouTube's own home carousels. Runs on desktop and Android
+ * whenever the provider is enabled.
  */
-export function useYtDiscover() {
+export function useYtDiscover(history: readonly PlayHistoryEntry[] = []) {
   const overview = useQuery({
     queryKey: ["providers"],
     queryFn: () => providers.overview(),
@@ -80,36 +144,25 @@ export function useYtDiscover() {
   const recent = useLocalCatalogue({ sort: "last_played", pageSize: 10 });
   const liked = useLocalCatalogue({ sort: "recent", filter: { liked: true }, pageSize: 10 });
   const favoriteArtists = useFavoriteArtistsStore((state) => state.artists);
+  const onlineLikes = useOnlineLikesStore((state) => state.tracks);
+  const currentTrack = usePlayerStore((state) => state.snapshot.track);
 
-  // Alternate between what was played last, played most and liked, so the
-  // radios follow today's listening as well as long-term favourites. Liked
-  // songs and favourite artists count even with no play count: people who
-  // mostly stream online have no local play history to seed from.
-  const seeds = useMemo<DiscoverSeed[]>(() => {
-    const artists = new Set<string>();
-    const picked: DiscoverSeed[] = [];
-    const add = (title: string, artist: string) => {
-      const key = artist.trim().toLowerCase();
-      if (!title.trim() || !key || artists.has(key) || picked.length >= MAX_SEEDS) return;
-      artists.add(key);
-      picked.push({ title: title.trim(), artist: artist.trim() });
-    };
-    const pools = [recent.data, top.data, liked.data];
-    const longest = Math.max(...pools.map((pool) => pool.length));
-    for (let index = 0; index < longest; index += 1) {
-      for (const pool of pools) {
-        const track = pool[index];
-        if (track && (track.playCount || pool === liked.data)) add(track.title, track.artist);
-      }
-      const favorite = favoriteArtists[index];
-      if (favorite) add(favorite.name, favorite.name);
-    }
-    return picked;
-  }, [recent.data, top.data, liked.data, favoriteArtists]);
+  const seeds = useMemo(
+    () => buildDiscoverSeeds({
+      recent: recent.data,
+      top: top.data,
+      liked: liked.data,
+      history,
+      onlineLikes,
+      favoriteArtists,
+      currentTrack,
+    }),
+    [recent.data, top.data, liked.data, history, onlineLikes, favoriteArtists, currentTrack],
+  );
 
   const seedKey = seeds.map((seed) => `${seed.artist}\u0000${seed.title}`).join("\u0001");
   const query = useQuery({
-    queryKey: ["yt-discover", seedKey],
+    queryKey: ["yt-discover", "artist-shelves-v3", seedKey],
     queryFn: async () => {
       const shelves = (await providers.discover(seeds)).map(toShelf);
       writeCache(shelves);
@@ -122,5 +175,10 @@ export function useYtDiscover() {
     staleTime: 30 * 60_000,
     gcTime: 60 * 60_000,
   });
-  return { connected, ...query };
+
+  // Until the provider list has answered we cannot tell whether YouTube Music
+  // is enabled, so callers must treat that window as loading, not disconnected.
+  const resolving = isTauri() && overview.isPending;
+  const error = query.error ?? overview.error ?? null;
+  return { ...query, connected, resolving, error };
 }

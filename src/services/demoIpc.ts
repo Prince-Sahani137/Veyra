@@ -5,10 +5,11 @@ import type { AlbumSummary, ArtistSummary, LibraryTrack, PlayHistoryEntry, Playl
 /** Explicit, labelled in-memory demo. Never selected in the native application. */
 export function createDemoIpcTransport(): IpcTransport {
   const liked = new Set(TRACKS.slice(0, 3).map((track) => track.id));
-  let playlists: Playlist[] = PLAYLISTS.map((playlist) => ({ id: playlist.id, name: playlist.name, description: playlist.description, createdAt: playlist.createdAt, updatedAt: playlist.createdAt, trackIds: [...playlist.trackIds] }));
+  let playlists: Playlist[] = PLAYLISTS.map((playlist) => ({ id: playlist.id, name: playlist.name, description: playlist.description, createdAt: playlist.createdAt, updatedAt: playlist.createdAt, trackIds: [...playlist.trackIds], importedCount: 0 }));
   let queue: string[] = [];
   let searches: string[] = [];
   let history: PlayHistoryEntry[] = RECENTLY_PLAYED.map((entry, index) => ({ id: index + 1, trackId: entry.trackId, track: backendTrack(entry.trackId), title: "", artist: "", album: "", playedAt: entry.playedAt, msPlayed: 0, completed: true }));
+  let historyEnabled = true;
   function backendTrack(id: string): LibraryTrack | null {
     const track = getTrack(id);
     if (!track) return null;
@@ -70,7 +71,7 @@ export function createDemoIpcTransport(): IpcTransport {
       case "liked_list": value = [...liked].flatMap((id) => backendTrack(id) ?? []); break;
       case "liked_toggle": { const id = (args as CommandMap["liked_toggle"]["args"]).trackId; if (!getTrack(id)) missing(); const next = !liked.has(id); if (next) liked.add(id); else liked.delete(id); value = next; break; }
       case "playlist_list": value = playlists; break;
-      case "playlist_create": { const input = args as CommandMap["playlist_create"]["args"]; const now = new Date().toISOString(); const created = { id: `demo-playlist-${Date.now()}`, name: input.name.trim(), description: input.description?.trim() ?? "", createdAt: now, updatedAt: now, trackIds: [] }; playlists = [created, ...playlists]; value = created; break; }
+      case "playlist_create": { const input = args as CommandMap["playlist_create"]["args"]; const now = new Date().toISOString(); const created: Playlist = { id: `demo-playlist-${Date.now()}`, name: input.name.trim(), description: input.description?.trim() ?? "", createdAt: now, updatedAt: now, trackIds: [], importedCount: 0 }; playlists = [created, ...playlists]; value = created; break; }
       case "playlist_delete": { const id = (args as CommandMap["playlist_delete"]["args"]).id; playlists = playlists.filter((playlist) => playlist.id !== id); value = null; break; }
       case "playlist_add_track": case "playlist_remove_track": { const input = args as CommandMap["playlist_add_track"]["args"]; const playlist = playlists.find((item) => item.id === input.playlistId); if (!playlist || !getTrack(input.trackId)) return missing(); const adding = command === "playlist_add_track"; playlist.trackIds = adding && !playlist.trackIds.includes(input.trackId) ? [...playlist.trackIds, input.trackId] : adding ? playlist.trackIds : playlist.trackIds.filter((id) => id !== input.trackId); value = { ...playlist }; break; }
       case "playlist_reorder": { const input = args as CommandMap["playlist_reorder"]["args"]; const playlist = playlists.find((item) => item.id === input.playlistId); if (!playlist || input.from >= playlist.trackIds.length || input.to >= playlist.trackIds.length) return missing(); const [moved] = playlist.trackIds.splice(input.from, 1); if (moved === undefined) return missing(); playlist.trackIds.splice(input.to, 0, moved); value = { ...playlist }; break; }
@@ -79,6 +80,16 @@ export function createDemoIpcTransport(): IpcTransport {
       case "queue_add": { const ids = (args as CommandMap["queue_add"]["args"]).trackIds; if (ids.some((id) => !getTrack(id))) missing(); queue = [...queue, ...ids]; value = queueSnapshot(); break; }
       case "queue_remove_at": { const index = (args as CommandMap["queue_remove_at"]["args"]).index; queue = queue.filter((_, position) => position !== index); value = queueSnapshot(); break; }
       case "queue_shuffle": { const [head, ...rest] = queue; for (let i = rest.length - 1; i > 0; i -= 1) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j]!, rest[i]!]; } queue = head ? [head, ...rest] : []; value = queueSnapshot(); break; }
+      case "queue_save_as_playlist": {
+        const input = args as CommandMap["queue_save_as_playlist"]["args"];
+        if (queue.length === 0) throw new IpcError("INVALID_INPUT", "The queue is empty.");
+        const id = `queue-${Date.now()}`;
+        const createdAt = new Date().toISOString();
+        const playlist: Playlist = { id, name: input.name, description: input.description ?? "Saved from the queue", createdAt, updatedAt: createdAt, trackIds: [...queue], importedCount: 0 };
+        playlists = [playlist, ...playlists];
+        value = playlist;
+        break;
+      }
       case "queue_add_refs": { const ids = (args as CommandMap["queue_add_refs"]["args"]).refs.flatMap((ref) => (ref.kind === "local" ? [ref.trackId] : [])); queue = [...queue, ...ids]; value = queueSnapshot(); break; }
       case "queue_clear": queue = []; value = queueSnapshot(); break;
       case "queue_play_next": { const ids = (args as CommandMap["queue_play_next"]["args"]).trackIds; queue = [...ids, ...queue]; value = queueSnapshot(); break; }
@@ -89,6 +100,8 @@ export function createDemoIpcTransport(): IpcTransport {
       case "history_list": value = history; break;
       case "history_record": { const input = args as CommandMap["history_record"]["args"]; const track = backendTrack(input.trackId); if (!track) return missing(); const entry = { id: Date.now(), trackId: input.trackId, track, title: track.title, artist: track.artist, album: track.album, playedAt: new Date().toISOString(), msPlayed: input.msPlayed ?? 0, completed: input.completed ?? false, sourceId: null, playRef: null, artworkUrl: null, durationMs: 0 }; history = [entry, ...history.filter((item) => item.trackId !== input.trackId)].slice(0, 100); value = entry; break; }
       case "history_clear": history = []; value = null; break;
+      case "history_enabled_get": value = historyEnabled; break;
+      case "history_enabled_set": historyEnabled = (args as CommandMap["history_enabled_set"]["args"]).enabled; value = historyEnabled; break;
       case "stats_get": value = { totalPlays: 0, totalListenedMs: 0, uniqueSongs: 0, songs: [], artists: [] }; break;
       // The browser preview has no network, credentials or OS access, so these are
       // reported as unavailable rather than faked.

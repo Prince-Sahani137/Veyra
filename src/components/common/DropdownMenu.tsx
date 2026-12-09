@@ -132,7 +132,7 @@ export function DropdownMenu({ trigger, items, align = "end" }: DropdownMenuProp
           >
             {items.map((item) => {
               const className = cn(
-                "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12.5px] transition-colors",
+                "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset",
                 "disabled:cursor-not-allowed disabled:opacity-40",
                 item.danger
                   ? "text-danger hover:bg-danger/12"

@@ -2,9 +2,9 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::audio::engine::PlaybackTrack;
 use crate::commands::player::{blocking, playback_track, resolve_provider_playback};
-use crate::models::library::{PlayHistoryEntry, PlaybackQueue, SearchHistoryEntry};
+use crate::models::library::{PlayHistoryEntry, PlaybackQueue, Playlist, SearchHistoryEntry};
 use crate::models::player::PlayRef;
-use crate::state::AppState;
+use crate::state::{AppState, HISTORY_ENABLED_KEY};
 use crate::util::error::AppError;
 
 /// Mirrors a saved-queue edit into the audio engine so what plays next matches
@@ -133,6 +133,22 @@ pub async fn queue_shuffle(app: AppHandle) -> Result<PlaybackQueue, AppError> {
 }
 
 #[tauri::command]
+pub async fn queue_save_as_playlist(
+    app: AppHandle,
+    name: String,
+    description: Option<String>,
+) -> Result<Playlist, AppError> {
+    let name = name.trim().to_owned();
+    let description = description.unwrap_or_else(|| "Saved from the queue".into());
+    blocking(move || {
+        app.state::<AppState>()
+            .database
+            .save_queue_as_playlist(&name, &description)
+    })
+    .await
+}
+
+#[tauri::command]
 pub fn queue_set_current(
     state: State<'_, AppState>,
     index: Option<usize>,
@@ -208,4 +224,19 @@ pub fn stats_get(
 #[tauri::command]
 pub fn history_clear(state: State<'_, AppState>) -> Result<(), AppError> {
     state.database.clear_play_history()
+}
+
+#[tauri::command]
+pub fn history_enabled_get(state: State<'_, AppState>) -> Result<bool, AppError> {
+    Ok(state.database.setting(HISTORY_ENABLED_KEY)?.as_deref() != Some("false"))
+}
+
+/// Persist the listening-history preference. Disabling recording leaves
+/// existing history intact; the user can clear it separately.
+#[tauri::command]
+pub fn history_enabled_set(state: State<'_, AppState>, enabled: bool) -> Result<bool, AppError> {
+    state
+        .database
+        .set_setting(HISTORY_ENABLED_KEY, if enabled { "true" } else { "false" })?;
+    Ok(enabled)
 }

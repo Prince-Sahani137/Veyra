@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useShelves } from "@/hooks/useShelves";
 import { useYtDiscover } from "@/hooks/useYtDiscover";
 import { useDontRecommendStore } from "@/stores/dontRecommendStore";
-import type { LibraryTrack } from "@/types/library";
+import type { PlayHistoryEntry, LibraryTrack } from "@/types/library";
 import type { Shelf } from "@/types/recommend";
 import {
   freshTracks,
@@ -14,12 +14,14 @@ import {
 
 /**
  * Everything the recommenders suggest, merged: YouTube Music radios seeded by
- * what the listener plays, plus the native engine's shelves. `fresh` is the
- * subset that is not in the library, which is what makes it "discovery".
+ * local and online listening, plus the native engine's shelves.
  */
-export function useDiscoveryPool(tracks: readonly LibraryTrack[]) {
+export function useDiscoveryPool(
+  tracks: readonly LibraryTrack[],
+  history: readonly PlayHistoryEntry[] = [],
+) {
   const native = useShelves();
-  const yt = useYtDiscover();
+  const yt = useYtDiscover(history);
   const hidden = useDontRecommendStore((state) => state.ids);
 
   const shelves = useMemo<Shelf[]>(
@@ -39,6 +41,7 @@ export function useDiscoveryPool(tracks: readonly LibraryTrack[]) {
     libraryArtists,
     owned,
     ytConnected: yt.connected,
-    loading: (yt.connected && yt.isPending) || native.isLoading,
+    error: yt.error instanceof Error ? yt.error.message : yt.error ? String(yt.error) : null,
+    loading: yt.resolving || (yt.connected && yt.isPending) || native.isLoading,
   };
 }

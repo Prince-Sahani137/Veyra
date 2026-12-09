@@ -2,13 +2,15 @@
 //!
 //! Everything OS-specific lives in a child module behind `cfg`, so the shared
 //! models, provider interfaces and player state never depend on Linux details.
-//! Android will add its own background-playback service here in a later
-//! milestone (a foreground service is required for audio there).
+//! Android's background-playback service lives in `android_media` (Rust side)
+//! and `plugins/veyra-android` (Kotlin foreground service and MediaSession).
 
 use serde::Serialize;
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "android")]
+pub(crate) mod android_media;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "windows")]

@@ -1,5 +1,7 @@
 # Dependencies
 node_modules/
+__pycache__/
+*.py[cod]
 .pnp
 .pnp.js
 
@@ -75,3 +77,10 @@ yarn.lock
 
 # Downloaded build-time sidecars (fetched automatically by Tauri hooks)
 src-tauri/binaries/
+
+# Android plugin build outputs
+src-tauri/plugins/*/.tauri
+src-tauri/plugins/*/android/.tauri
+
+# Locally supplied Discord Social SDK (licensed binary; never commit)
+src-tauri/plugins/veyra-android/android/libs/discord_partner_sdk.aar

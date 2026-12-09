@@ -22,6 +22,8 @@ const nativePlayer = {
   setMuted: (muted: boolean): Promise<PlayerSnapshot> => call("player_set_muted", { muted }),
   setShuffle: (shuffle: boolean): Promise<PlayerSnapshot> => call("player_set_shuffle", { shuffle }),
   setRepeat: (repeat: RepeatMode): Promise<PlayerSnapshot> => call("player_set_repeat", { repeat }),
+  // No-op in native; demo player uses this for queue-end detection.
+  subscribe: (): (() => void) => () => undefined,
 };
 
 /**

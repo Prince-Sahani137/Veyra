@@ -57,6 +57,8 @@ pub struct AudioFrame {
     pub channels: u8,
     pub track_frames: u64,
     pub seek_offset_ms: u64,
+    /// Minimum queued frames required before remote playback starts or resumes.
+    pub buffer_target_frames: u64,
     pub samples: [f32; MAX_CHANNELS],
 }
 
@@ -66,6 +68,7 @@ impl AudioFrame {
         channels: 0,
         track_frames: 0,
         seek_offset_ms: 0,
+        buffer_target_frames: 0,
         samples: [0.0; MAX_CHANNELS],
     };
 }
@@ -85,6 +88,9 @@ pub struct StreamShared {
     pub decoded_frames: AtomicU64,
     pub finished_generation: AtomicU64,
     pub starved_generation: AtomicU64,
+    /// Remote playback waits for this much decoded audio before starting or
+    /// resuming after an underrun. Local files keep this at zero.
+    pub buffer_target_frames: AtomicU64,
     pub seek_offset_ms: AtomicU64,
     pub playing: AtomicBool,
     pub volume_bits: AtomicU32,
@@ -105,6 +111,7 @@ impl StreamShared {
             decoded_frames: AtomicU64::new(0),
             finished_generation: AtomicU64::new(0),
             starved_generation: AtomicU64::new(0),
+            buffer_target_frames: AtomicU64::new(0),
             seek_offset_ms: AtomicU64::new(0),
             playing: AtomicBool::new(false),
             volume_bits: AtomicU32::new(volume.to_bits()),
@@ -131,6 +138,8 @@ struct CallbackState {
     generation: u64,
     track_generation: u64,
     gain: f32,
+    buffering: bool,
+    pending_frame: Option<AudioFrame>,
 }
 
 /// Render into an existing device buffer: no allocation, I/O, locks or logging.
@@ -163,26 +172,58 @@ fn render(
             .prepared_generation
             .store(wanted_generation, Ordering::Release);
         state.generation = wanted_generation;
-        state.gain = 0.0;
         state.track_generation = wanted_generation;
+        state.gain = 0.0;
+        state.pending_frame = None;
+        state.buffering = shared.buffer_target_frames.load(Ordering::Acquire) > 0;
     }
+
     let playing = shared.playing.load(Ordering::Acquire);
     if !playing {
         output.fill(0.0);
         return;
     }
     let volume = f32::from_bits(shared.volume_bits.load(Ordering::Relaxed));
-    let target = if playing && !shared.muted.load(Ordering::Relaxed) {
+    let target_gain = if !shared.muted.load(Ordering::Relaxed) {
         volume * volume
     } else {
         0.0
     };
     // Approximately 15 ms at 48 kHz, independent of callback buffer size.
-    let ramp = (target - state.gain) / 720.0;
-    let mut starved = playing;
+    let ramp = (target_gain - state.gain) / 720.0;
+    let mut starved = false;
     let mut completed = false;
+
+    // Check the remote prebuffer once per device callback, not once per sample.
+    let mut waiting_for_buffer = state.buffering;
+    if waiting_for_buffer {
+        let target_frames = shared.buffer_target_frames.load(Ordering::Acquire);
+        let decoded = shared.decoded_frames.load(Ordering::Acquire);
+        let consumed = shared.consumed_frames.load(Ordering::Acquire);
+        let total = shared.track_frames.load(Ordering::Acquire);
+        let required = if total > 0 {
+            target_frames.min(total.saturating_sub(consumed))
+        } else {
+            target_frames
+        };
+        // `decoded_frames` already includes a pending gapless frame because the
+        // decoder publishes it only after the containing chunk has been pushed.
+        let queued = decoded.saturating_sub(consumed);
+        if target_frames == 0 || required == 0 || queued >= required {
+            state.buffering = false;
+            waiting_for_buffer = false;
+        }
+    }
+
     for device_frame in output.chunks_exact_mut(output_channels) {
-        let frame = consumer.pop().ok();
+        if waiting_for_buffer {
+            device_frame.fill(0.0);
+            starved = true;
+            state.gain = (state.gain + ramp).clamp(0.0, 1.0);
+            continue;
+        }
+
+        let frame = state.pending_frame.take().or_else(|| consumer.pop().ok());
         if let Some(frame) = frame {
             let consumed = shared.consumed_frames.load(Ordering::Acquire);
             let total = shared.track_frames.load(Ordering::Acquire);
@@ -196,18 +237,30 @@ fn render(
                 shared
                     .seek_offset_ms
                     .store(frame.seek_offset_ms, Ordering::Release);
-                shared
-                    .active_generation
-                    .store(frame.generation, Ordering::Release);
                 shared.consumed_frames.store(0, Ordering::Release);
                 shared.audible_frames.store(0, Ordering::Release);
-                shared.decoded_frames.store(0, Ordering::Release);
+                // Keep the next decoder's count. The decoder worker resets it
+                // at the exact moment it activates the standby stream.
                 shared
                     .track_frames
                     .store(frame.track_frames, Ordering::Release);
+                shared
+                    .buffer_target_frames
+                    .store(frame.buffer_target_frames, Ordering::Release);
                 shared.finished_generation.store(0, Ordering::Release);
                 shared.starved_generation.store(0, Ordering::Release);
                 state.gain = 1.0;
+                if frame.buffer_target_frames > 0 {
+                    // Hold the new track's first frame while its initial remote
+                    // buffer is assembled, avoiding a short fragment then gap.
+                    state.pending_frame = Some(frame);
+                    state.buffering = true;
+                    waiting_for_buffer = true;
+                    shared.active_generation.store(0, Ordering::Release);
+                    device_frame.fill(0.0);
+                    starved = true;
+                    continue;
+                }
             }
             if frame.generation != state.track_generation {
                 device_frame.fill(0.0);
@@ -219,12 +272,11 @@ fn render(
                     .track_frames
                     .store(frame.track_frames, Ordering::Release);
             }
-            starved = false;
             shared
                 .active_generation
                 .store(frame.generation, Ordering::Release);
             shared.consumed_frames.fetch_add(1, Ordering::AcqRel);
-            if target > 0.0 {
+            if target_gain > 0.0 {
                 shared
                     .started_generation
                     .store(frame.generation, Ordering::Release);
@@ -240,25 +292,39 @@ fn render(
             }
         } else {
             device_frame.fill(0.0);
+            // A missing frame in the middle of a callback is an underrun too.
+            // Do not resume remote playback on its next single arriving frame.
+            let target_frames = shared.buffer_target_frames.load(Ordering::Acquire);
+            let consumed = shared.consumed_frames.load(Ordering::Acquire);
+            let total = shared.track_frames.load(Ordering::Acquire);
+            if target_frames > 0 && !(total > 0 && consumed >= total) {
+                state.buffering = true;
+                waiting_for_buffer = true;
+                shared.active_generation.store(0, Ordering::Release);
+            }
+            starved = true;
         }
         state.gain = (state.gain + ramp).clamp(0.0, 1.0);
     }
-    if starved {
+
+    if starved || state.buffering {
         shared
             .starved_generation
-            .store(wanted_generation, Ordering::Release);
+            .store(state.track_generation, Ordering::Release);
     } else {
         shared.starved_generation.store(0, Ordering::Release);
     }
-    {
-        let mut total = shared.track_frames.load(Ordering::Acquire);
-        if total == 0 && shared.decoded_frames.load(Ordering::Acquire) > 0 {
-            total = shared.decoded_frames.load(Ordering::Acquire);
-        }
-        let consumed = shared.consumed_frames.load(Ordering::Acquire);
-        if total > 0 && consumed >= total {
-            completed = true;
-        }
+    if state.buffering {
+        shared.active_generation.store(0, Ordering::Release);
+    }
+
+    let mut total = shared.track_frames.load(Ordering::Acquire);
+    if total == 0 && shared.decoded_frames.load(Ordering::Acquire) > 0 {
+        total = shared.decoded_frames.load(Ordering::Acquire);
+    }
+    let consumed = shared.consumed_frames.load(Ordering::Acquire);
+    if total > 0 && consumed >= total {
+        completed = true;
     }
     if completed {
         shared
@@ -416,6 +482,8 @@ impl AudioBackend for CpalBackend {
                     generation: 0,
                     track_generation: 0,
                     gain: 0.0,
+                    buffering: false,
+                    pending_frame: None,
                 };
                 device
                     .build_output_stream(
@@ -446,6 +514,8 @@ impl AudioBackend for CpalBackend {
                     generation: 0,
                     track_generation: 0,
                     gain: 0.0,
+                    buffering: false,
+                    pending_frame: None,
                 };
                 let mut renderer = TypedRenderer::<i16>::new();
                 device
@@ -478,6 +548,8 @@ impl AudioBackend for CpalBackend {
                     generation: 0,
                     track_generation: 0,
                     gain: 0.0,
+                    buffering: false,
+                    pending_frame: None,
                 };
                 let mut renderer = TypedRenderer::<u16>::new();
                 device
@@ -756,6 +828,8 @@ impl AudioBackend for SyntheticBackend {
                 generation: 0,
                 track_generation: 0,
                 gain: 0.0,
+                buffering: false,
+                pending_frame: None,
             };
             let mut output = [0.0_f32; 128];
             while !worker_stop.load(Ordering::Relaxed) {
@@ -826,6 +900,8 @@ mod tests {
             generation: 0,
             track_generation: 0,
             gain: 1.0,
+            buffering: false,
+            pending_frame: None,
         };
         let mut output = [0.0; 4];
         render(&mut consumer, &mut output, 2, &shared, &mut state);
@@ -837,6 +913,7 @@ mod tests {
                 channels: 1,
                 track_frames: 0,
                 seek_offset_ms: 0,
+                buffer_target_frames: 0,
                 samples: [1.0; MAX_CHANNELS],
             })
             .expect("frame");
@@ -844,6 +921,132 @@ mod tests {
         assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 1);
         assert_eq!(shared.position_ms(1_000), 1);
         assert_eq!(shared.audible_position_ms(1_000), 1);
+    }
+
+    #[test]
+    fn remote_playback_waits_for_a_buffer_before_starting() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<AudioFrame>::new(8);
+        let shared = StreamShared::new(1.0, false);
+        shared.generation.store(9, Ordering::Release);
+        shared.playing.store(true, Ordering::Release);
+        shared.buffer_target_frames.store(2, Ordering::Release);
+        let mut state = CallbackState {
+            generation: 0,
+            track_generation: 0,
+            gain: 1.0,
+            buffering: false,
+            pending_frame: None,
+        };
+        let mut output = [1.0; 2];
+
+        // First callback acknowledges the generation and keeps output silent.
+        render(&mut consumer, &mut output, 2, &shared, &mut state);
+        assert_eq!(shared.prepared_generation.load(Ordering::Acquire), 9);
+        assert_eq!(output, [0.0; 2]);
+
+        shared.track_frames.store(10, Ordering::Release);
+        producer
+            .push(AudioFrame {
+                generation: 9,
+                channels: 1,
+                track_frames: 10,
+                seek_offset_ms: 0,
+                buffer_target_frames: 2,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("first remote frame");
+        shared.decoded_frames.store(1, Ordering::Release);
+        render(&mut consumer, &mut output, 2, &shared, &mut state);
+        assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 0);
+        assert_eq!(output, [0.0; 2]);
+
+        producer
+            .push(AudioFrame {
+                generation: 9,
+                channels: 1,
+                track_frames: 10,
+                seek_offset_ms: 0,
+                buffer_target_frames: 2,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("second remote frame");
+        shared.decoded_frames.store(2, Ordering::Release);
+        render(&mut consumer, &mut output, 2, &shared, &mut state);
+        assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 1);
+        assert_eq!(shared.active_generation.load(Ordering::Acquire), 9);
+        assert!(output[0] > 0.0);
+    }
+
+    #[test]
+    fn remote_underrun_rebuffers_before_resuming() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<AudioFrame>::new(8);
+        let shared = StreamShared::new(1.0, false);
+        shared.generation.store(3, Ordering::Release);
+        shared.playing.store(true, Ordering::Release);
+        shared.buffer_target_frames.store(2, Ordering::Release);
+        let mut state = CallbackState {
+            generation: 0,
+            track_generation: 0,
+            gain: 1.0,
+            buffering: false,
+            pending_frame: None,
+        };
+        let mut output = [0.0; 4];
+        render(&mut consumer, &mut output, 2, &shared, &mut state);
+        shared.track_frames.store(100, Ordering::Release);
+        for _ in 0..2 {
+            producer
+                .push(AudioFrame {
+                    generation: 3,
+                    channels: 1,
+                    track_frames: 100,
+                    seek_offset_ms: 0,
+                    buffer_target_frames: 2,
+                    samples: [0.5; MAX_CHANNELS],
+                })
+                .expect("buffered frame");
+        }
+        shared.decoded_frames.store(2, Ordering::Release);
+        render(&mut consumer, &mut output, 2, &shared, &mut state);
+        assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 2);
+
+        // The next empty callback arms rebuffering and marks the generation starved.
+        let mut output = [0.0; 2];
+        render(&mut consumer, &mut output, 2, &shared, &mut state);
+        assert!(state.buffering);
+        assert_eq!(shared.active_generation.load(Ordering::Acquire), 0);
+        assert_eq!(shared.starved_generation.load(Ordering::Acquire), 3);
+
+        producer
+            .push(AudioFrame {
+                generation: 3,
+                channels: 1,
+                track_frames: 100,
+                seek_offset_ms: 0,
+                buffer_target_frames: 2,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("partial refill");
+        shared.decoded_frames.store(3, Ordering::Release);
+        render(&mut consumer, &mut output, 2, &shared, &mut state);
+        assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 2);
+        assert_eq!(output, [0.0; 2]);
+
+        producer
+            .push(AudioFrame {
+                generation: 3,
+                channels: 1,
+                track_frames: 100,
+                seek_offset_ms: 0,
+                buffer_target_frames: 2,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("complete refill");
+        shared.decoded_frames.store(4, Ordering::Release);
+        render(&mut consumer, &mut output, 2, &shared, &mut state);
+        assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 3);
+        assert_eq!(shared.active_generation.load(Ordering::Acquire), 3);
+        assert!(!state.buffering);
     }
 
     #[test]
@@ -872,6 +1075,8 @@ mod tests {
             generation: 0,
             track_generation: 0,
             gain: 1.0,
+            buffering: false,
+            pending_frame: None,
         };
         let mut typed = TypedRenderer::<i16>::new();
         // The first callback only acknowledges the generation.
@@ -883,6 +1088,7 @@ mod tests {
                     channels: 1,
                     track_frames: 0,
                     seek_offset_ms: 0,
+                    buffer_target_frames: 0,
                     samples: [1.0; MAX_CHANNELS],
                 })
                 .expect("frame");
@@ -907,6 +1113,7 @@ mod tests {
                 channels: 1,
                 track_frames: 0,
                 seek_offset_ms: 0,
+                buffer_target_frames: 0,
                 samples: [1.0; MAX_CHANNELS],
             })
             .expect("frame");
@@ -914,11 +1121,66 @@ mod tests {
             generation: 0,
             track_generation: 0,
             gain: 1.0,
+            buffering: false,
+            pending_frame: None,
         };
         let mut output = [1.0; 2];
         render(&mut consumer, &mut output, 2, &shared, &mut state);
         assert_eq!(output, [0.0; 2]);
         assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn gapless_remote_track_keeps_its_prebuffer_count() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<AudioFrame>::new(8);
+        let shared = StreamShared::new(1.0, false);
+        shared.generation.store(1, Ordering::Release);
+        shared.prebuffer_generation.store(2, Ordering::Release);
+        shared.playing.store(true, Ordering::Release);
+        shared.track_frames.store(1, Ordering::Release);
+        // Simulate the decoder worker having activated the standby stream and
+        // already published three decoded frames for generation 2.
+        shared.decoded_frames.store(3, Ordering::Release);
+        producer
+            .push(AudioFrame {
+                generation: 1,
+                channels: 1,
+                track_frames: 1,
+                seek_offset_ms: 0,
+                buffer_target_frames: 0,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("last frame of current track");
+        for _ in 0..3 {
+            producer
+                .push(AudioFrame {
+                    generation: 2,
+                    channels: 1,
+                    track_frames: 100,
+                    seek_offset_ms: 0,
+                    buffer_target_frames: 2,
+                    samples: [0.25; MAX_CHANNELS],
+                })
+                .expect("prebuffered next-track frame");
+        }
+        let mut state = CallbackState {
+            generation: 1,
+            track_generation: 1,
+            gain: 1.0,
+            buffering: false,
+            pending_frame: None,
+        };
+        let mut output = [0.0; 2];
+        render(&mut consumer, &mut output, 1, &shared, &mut state);
+        assert!(state.buffering);
+        assert_eq!(shared.decoded_frames.load(Ordering::Acquire), 3);
+        assert_eq!(shared.active_generation.load(Ordering::Acquire), 0);
+
+        let mut resumed = [0.0; 1];
+        render(&mut consumer, &mut resumed, 1, &shared, &mut state);
+        assert_eq!(resumed[0], 0.25);
+        assert_eq!(shared.active_generation.load(Ordering::Acquire), 2);
+        assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 1);
     }
 
     #[test]
@@ -933,6 +1195,7 @@ mod tests {
                 channels: 1,
                 track_frames: 1,
                 seek_offset_ms: 0,
+                buffer_target_frames: 0,
                 samples: [0.5; MAX_CHANNELS],
             })
             .expect("first track frame");
@@ -942,6 +1205,7 @@ mod tests {
                 channels: 1,
                 track_frames: 1,
                 seek_offset_ms: 0,
+                buffer_target_frames: 0,
                 samples: [0.25; MAX_CHANNELS],
             })
             .expect("next track frame");
@@ -949,6 +1213,8 @@ mod tests {
             generation: 1,
             track_generation: 1,
             gain: 1.0,
+            buffering: false,
+            pending_frame: None,
         };
         let mut output = [0.0; 4];
         render(&mut consumer, &mut output, 2, &shared, &mut state);

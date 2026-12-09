@@ -5,6 +5,7 @@ import { usePlayerStore } from "@/stores/playerStore";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
+import { isAndroid } from "@/utils/env";
 
 export function KeyboardShortcuts() {
   const navigate = useNavigate();
@@ -17,6 +18,8 @@ export function KeyboardShortcuts() {
   const pushToast = useToastStore((state) => state.push);
 
   useEffect(() => {
+    // A phone has no physical keyboard to bind shortcuts to.
+    if (isAndroid()) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const editing = target?.matches("input, textarea, select, [contenteditable='true']");

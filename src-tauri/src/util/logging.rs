@@ -18,13 +18,19 @@ pub fn init(paths: &AppPaths) {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("veyra_lib=debug,tauri=info,wry=warn"));
 
-    let _ = tracing_subscriber::registry()
+    let registry = tracing_subscriber::registry()
         .with(filter)
         .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(non_blocking)
                 .with_ansi(false),
-        )
-        .try_init();
+        );
+
+    // Android has no usable stderr: send events to logcat (`adb logcat -s veyra`).
+    // An `Option` layer is a no-op when the logcat writer cannot be created.
+    #[cfg(target_os = "android")]
+    let registry = registry.with(tracing_android::layer("veyra").ok());
+
+    let _ = registry.try_init();
 }

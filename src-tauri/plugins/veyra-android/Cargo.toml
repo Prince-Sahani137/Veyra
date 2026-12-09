@@ -1,0 +1,16 @@
+[package]
+name = "tauri-plugin-veyra-android"
+version = "0.1.0"
+description = "Android playback service and media session for Veyra"
+edition = "2021"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+publish = false
+# Required so tauri-build can find this plugin's Gradle module.
+links = "tauri-plugin-veyra-android"
+
+[dependencies]
+tauri = { version = "2.12" }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

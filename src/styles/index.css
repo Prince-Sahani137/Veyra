@@ -2,6 +2,7 @@
 @import "./tokens.css";
 @import "./base.css";
 @import "./type.css";
+@import "./liquid-glass.css";
 
 /*
  * Tailwind theme bridge. Utilities such as `bg-canvas`, `text-ink-2` and

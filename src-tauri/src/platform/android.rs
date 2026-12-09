@@ -1,9 +1,9 @@
-//! Android integration (future target).
+//! Android integration.
 //!
-//! Background playback on Android cannot rely on the desktop audio engine
-//! lifecycle: it needs a foreground service with a media notification and
-//! `MediaSession` integration. That is a separate native module, intentionally
-//! not shared with the desktop engine.
+//! Background playback cannot rely on the desktop audio engine lifecycle: it
+//! needs a foreground service with a media notification and `MediaSession`.
+//! That service is native Kotlin (`plugins/veyra-android`); `android_media`
+//! is the JNI seam that connects it to the Rust engine.
 
 use super::{Integrations, PlatformInfo};
 
@@ -15,9 +15,11 @@ pub fn info() -> PlatformInfo {
             discord_ipc: false,
             tray: false,
             global_shortcuts: false,
-            secret_service: false,
+            secret_service: true,
         },
     }
 }
 
-pub fn init(_app: &tauri::AppHandle) {}
+pub fn init(app: &tauri::AppHandle) {
+    super::android_media::init(app);
+}

@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import appIcon from "@/assets/brand/app-icon.svg";
 import { Button } from "@/components/common/Button";
 import { PageHeader } from "@/components/common/PageHeader";
+import { MobileSettingsScreen } from "@/components/mobile/MobileSettings";
 import { LibraryFolders } from "@/components/settings/LibraryFolders";
 import { IntegrationSettings } from "@/components/settings/IntegrationSettings";
 import { EqualizerSettings } from "@/components/settings/EqualizerSettings";
@@ -13,6 +14,7 @@ import { ProviderSettings } from "@/components/settings/ProviderSettings";
 import { RecommendationSettings } from "@/components/settings/RecommendationSettings";
 import { APP_IDENTITY } from "@/config/app";
 import { call, IpcError } from "@/services/ipc";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useUiStore } from "@/stores/uiStore";
 import { cn } from "@/utils/cn";
 import { isTauri } from "@/utils/env";
@@ -87,11 +89,14 @@ export function SettingsPage() {
 
   const [probe, setProbe] = useState<Probe | null>(null);
   const [pending, setPending] = useState(false);
+  const mobile = useMediaQuery("(max-width: 767px)");
 
   const name = info?.name ?? APP_IDENTITY.name;
   const version = info?.version ?? APP_IDENTITY.version;
   const identifier = info?.identifier ?? APP_IDENTITY.identifier;
   const platform = info?.platform ?? "browser";
+
+  if (mobile) return <MobileSettingsScreen />;
 
   async function runProbe() {
     setPending(true);
@@ -202,6 +207,28 @@ export function SettingsPage() {
         description="Home shelves are built on this machine. Local only is the default; Local + online adds open similarity data and providers you already enabled."
       >
         <RecommendationSettings />
+      </Section>
+
+      <Section title="Keyboard shortcuts" description="Desktop shortcuts available while focus is not inside a text field.">
+        <dl className="max-w-[620px] divide-y divide-line/50 border-t border-line/50">
+          {[
+            ["Ctrl / ⌘ + K", "Open search"],
+            ["Space", "Play or pause"],
+            ["Q", "Show or hide queue"],
+            ["M", "Mute or unmute"],
+            ["↑ / ↓", "Adjust volume by 5%"],
+            ["Shift + ← / →", "Previous or next track"],
+            ["S", "Shuffle"],
+            ["R", "Cycle repeat mode"],
+            ["L", "Like or unlike the current track"],
+            ["Esc", "Close queue or full player"],
+          ].map(([keys, label]) => (
+            <div key={keys} className="flex items-center justify-between gap-6 py-2.5">
+              <dt className="text-[12px] text-ink-2">{label}</dt>
+              <dd><kbd className="rounded-md border border-line-strong bg-raised px-2 py-1 font-mono text-[10.5px] text-ink">{keys}</kbd></dd>
+            </div>
+          ))}
+        </dl>
       </Section>
 
       <Section title="About" description="Read from the Rust side over the typed IPC bridge.">

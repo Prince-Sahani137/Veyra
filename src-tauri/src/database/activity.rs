@@ -1,10 +1,12 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::audio::listen::PlayReport;
+use crate::database::import::ResolvedImportItem;
 use crate::database::queries::{row_u64, timestamp, TRACK_COLUMNS};
+use crate::database::social::{new_playlist_id, playlist_by_id, precise_timestamp};
 use crate::database::Database;
 use crate::models::library::{
-    ArtistStat, LibraryTrack, PlayHistoryEntry, PlayStats, PlaybackQueue, QueueEntry,
+    ArtistStat, LibraryTrack, PlayHistoryEntry, PlayStats, PlaybackQueue, Playlist, QueueEntry,
     SearchHistoryEntry, SongStat,
 };
 use crate::models::player::{PlayRef, TrackSummary};
@@ -16,6 +18,89 @@ impl Database {
         self.with_connection(|db| {
             repair_queue_index(db)?;
             read_queue(db)
+        })
+    }
+
+    /// Save the complete mixed queue as a normal playlist. Local and provider
+    /// references are both persisted in `imported_items`, preserving order.
+    pub fn save_queue_as_playlist(
+        &self,
+        name: &str,
+        description: &str,
+    ) -> Result<Playlist, AppError> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 200 {
+            return Err(AppError::invalid_input(
+                "Playlist name must contain between 1 and 200 characters",
+            ));
+        }
+
+        self.with_connection(|db| {
+            repair_queue_index(db)?;
+            let transaction = db.transaction()?;
+            let entries = queue_entries(&transaction)?;
+            if entries.is_empty() {
+                return Err(AppError::invalid_input("The queue is empty"));
+            }
+
+            let now = precise_timestamp();
+            let playlist_id = new_playlist_id(&transaction, name, &now)?;
+            transaction.execute(
+                "INSERT INTO playlists(id, name, description, created_at, updated_at, source, source_ref, snapshot_id)
+                 VALUES (?1, ?2, ?3, ?4, ?4, 'queue', ?5, NULL)",
+                params![playlist_id, name, description.trim(), now, format!("queue:{playlist_id}")],
+            )?;
+
+            for (position, entry) in entries.iter().enumerate() {
+                let play_ref = match &entry.provider_track {
+                    Some(track) => PlayRef::Provider {
+                        track: Box::new(track.clone()),
+                    },
+                    None => PlayRef::Local {
+                        track_id: entry.track_id.clone(),
+                    },
+                };
+                let resolved_ref = serde_json::to_string(&play_ref).map_err(|error| {
+                    AppError::internal(format!("Could not serialize queue item: {error}"))
+                })?;
+                let resolved_kind = entry.provider.as_deref().unwrap_or("local");
+                let item = ResolvedImportItem {
+                    position: u32::try_from(position)
+                        .map_err(|_| AppError::invalid_input("Queue is too large"))?,
+                    source: "queue".into(),
+                    source_ref: entry.track_id.clone(),
+                    title: entry.title.clone(),
+                    artist: entry.artist.clone(),
+                    album: entry.album.clone(),
+                    isrc: None,
+                    duration_ms: entry.duration_ms,
+                    resolved_kind: resolved_kind.into(),
+                    resolved_ref: Some(resolved_ref),
+                };
+                transaction.execute(
+                    "INSERT INTO imported_items(id, playlist_id, position, source, source_ref, title, artist, album, isrc, duration_ms, resolved_kind, resolved_ref, matched_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    params![
+                        format!("{}:{}", playlist_id, item.position),
+                        playlist_id,
+                        item.position as i64,
+                        item.source,
+                        item.source_ref,
+                        item.title,
+                        item.artist,
+                        item.album,
+                        item.isrc,
+                        item.duration_ms as i64,
+                        item.resolved_kind,
+                        item.resolved_ref,
+                        now,
+                    ],
+                )?;
+            }
+
+            let playlist = playlist_by_id(&transaction, &playlist_id)?;
+            transaction.commit()?;
+            Ok(playlist)
         })
     }
 
@@ -776,5 +861,67 @@ mod queue_tests {
         assert_eq!(queue.entries.len(), 1);
         assert_eq!(queue.entries[0].provider.as_deref(), Some("jamendo"));
         assert_eq!(queue.current_index, Some(0));
+    }
+
+    #[test]
+    fn saving_mixed_queue_creates_playable_playlist_items_in_queue_order() {
+        let database = Database::in_memory().expect("database");
+        library_track(&database, "local-1", "Local one");
+        let refs = vec![
+            PlayRef::Local {
+                track_id: "local-1".into(),
+            },
+            PlayRef::Provider {
+                track: Box::new(remote_track("remote-1")),
+            },
+        ];
+        database
+            .replace_queue_refs(&refs, Some(0))
+            .expect("set mixed queue");
+
+        let playlist = database
+            .save_queue_as_playlist("Road trip", "Mixed queue")
+            .expect("save queue");
+        assert_eq!(playlist.name, "Road trip");
+        assert_eq!(playlist.imported_count, 2);
+        assert!(playlist.track_ids.is_empty());
+
+        let rows = database
+            .imported_items(&playlist.id)
+            .expect("playlist rows");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].position, 0);
+        assert_eq!(rows[0].title, "Local one");
+        assert_eq!(rows[0].resolved_kind, "local");
+        assert_eq!(rows[1].position, 1);
+        assert_eq!(rows[1].title, "Remote remote-1");
+        assert_eq!(rows[1].resolved_kind, "jamendo");
+        let saved_ref: PlayRef =
+            serde_json::from_str(rows[1].resolved_ref.as_deref().expect("provider ref"))
+                .expect("valid provider ref");
+        let PlayRef::Provider { track } = saved_ref else {
+            panic!("expected provider ref");
+        };
+        assert!(
+            track.stream_url.is_none(),
+            "expiring stream URLs must not be saved"
+        );
+        assert_eq!(
+            database
+                .playlist_import_source(&playlist.id)
+                .unwrap()
+                .unwrap()
+                .0,
+            "queue"
+        );
+    }
+
+    #[test]
+    fn saving_an_empty_queue_is_rejected() {
+        let database = Database::in_memory().expect("database");
+        let error = database
+            .save_queue_as_playlist("Empty", "")
+            .expect_err("empty queue cannot become playlist");
+        assert_eq!(error.code(), "INVALID_INPUT");
     }
 }

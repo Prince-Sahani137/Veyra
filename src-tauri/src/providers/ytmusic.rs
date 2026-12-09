@@ -28,6 +28,12 @@ use crate::util::error::AppError;
 
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(25);
 const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
+/// Windows may spend several seconds cold-starting the bundled executable while
+/// Defender inspects it. A packaged install measured 8.27 seconds for `--version`,
+/// so give Windows a larger one-time detection window without slowing other OSes.
+#[cfg(windows)]
+const DETECT_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(not(windows))]
 const DETECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Downloads include the full transfer, so this is deliberately generous.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -36,11 +42,17 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// query string itself is URL-decoded by the server (matching yt-dlp's own
 /// tests for `music.youtube.com/search`).
 const MUSIC_FILTER: &str = "EgWKAQIIAWoKEAoQAxAEEAkQBQ%3D%3D";
-/// Format fallback chain. AAC-in-MP4 comes first (`140`, any m4a, any `mp4a`),
-/// then progressive MP4 `18`, then WebM/Opus (Symphonia's `mkv` feature plus the
-/// libopus adapter play it). Only plain HTTPS files are accepted: HLS/DASH
-/// manifests have no byte stream for the decoder to probe.
-const AUDIO_FORMAT: &str = "140/bestaudio[ext=m4a][protocol=https]/bestaudio[acodec^=mp4a][protocol=https]/18/bestaudio[protocol=https]/best[protocol=https]";
+/// Format fallback chain. AAC-LC in MP4 comes first (`140`, any m4a, any LC
+/// `mp4a`): it resolves and starts fastest and seeks cheaply. HE-AAC is skipped
+/// (Symphonia fails on it with "aac too complex"). Then progressive MP4 `18`,
+/// then WebM/Opus (Symphonia's `mkv` feature plus the libopus adapter play it).
+/// Only plain HTTPS files are accepted: HLS/DASH manifests have no byte stream
+/// for the decoder to probe.
+const AUDIO_FORMAT: &str = "140/bestaudio[ext=m4a][acodec!^=mp4a.40.5][acodec!^=mp4a.40.29][protocol=https]/bestaudio[acodec^=mp4a.40.2][protocol=https]/18/bestaudio[protocol=https]/best[protocol=https]";
+/// Retry chain for a track whose AAC stream the decoder rejected ("aac too
+/// complex"): WebM/Opus first, then AAC-LC. Slower to start than AAC, so it is
+/// only used after a decode failure.
+const AUDIO_FORMAT_OPUS: &str = "bestaudio[acodec=opus][protocol=https]/bestaudio[ext=webm][protocol=https]/140/bestaudio[ext=m4a][acodec!^=mp4a.40.5][acodec!^=mp4a.40.29][protocol=https]/bestaudio[protocol=https]";
 /// Extra places to look when the process `PATH` is minimal (desktop launches).
 /// Covers distro packages, `pipx`/`pip --user`, snap and Homebrew installs.
 const FALLBACK_BINARIES: &[&str] = &[
@@ -373,7 +385,7 @@ const FRESH_URL_RETRY_DELAY: Duration = Duration::from_millis(1_000);
 fn verify_stream(url: &str, headers: &[(String, String)]) -> Result<String, AppError> {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(3)))
             .http_status_as_error(false)
             .max_redirects(0)
             .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
@@ -518,6 +530,7 @@ impl YtMusicProvider {
     /// above and `~/.local/bin`. The fallbacks matter because a desktop
     /// launcher often starts the app with a shorter `PATH` than a shell. The
     /// first hit is cached for the session.
+    #[cfg(not(target_os = "android"))]
     pub fn detect() -> Option<Self> {
         if let Some(binary) = DETECTED_BINARY.get() {
             return Some(Self {
@@ -529,7 +542,16 @@ impl YtMusicProvider {
         Some(provider)
     }
 
-    #[cfg(all(test, unix))]
+    /// Android cannot run yt-dlp; streams come from `android_stream` instead, so
+    /// the provider is always available there and the binary path is never used.
+    #[cfg(target_os = "android")]
+    pub fn detect() -> Option<Self> {
+        Some(Self {
+            binary: PathBuf::new(),
+        })
+    }
+
+    #[cfg(test)]
     fn with_binary(binary: impl Into<PathBuf>) -> Self {
         Self {
             binary: binary.into(),
@@ -780,6 +802,22 @@ impl YtMusicProvider {
         self.resolve_shared(video_id)
     }
 
+    /// Resolves a stream that prefers Opus, bypassing the cached URL. The
+    /// player calls this once when the AAC stream from `stream_url` failed to
+    /// decode, then plays the result. The new URL replaces the cached one so a
+    /// replay does not hit the same bad stream again.
+    pub fn stream_url_opus(&self, video_id: &str) -> Result<String, AppError> {
+        if !valid_video_id(video_id) {
+            return Err(AppError::invalid_input("Invalid YouTube video id"));
+        }
+        let result = self.resolve_stream_url_with(video_id, true);
+        store_stream(
+            video_id,
+            &result.as_ref().map(Clone::clone).map_err(|e| e.to_string()),
+        );
+        result
+    }
+
     /// Resolves at most once per video id at a time. Followers wait for the
     /// leader's result instead of spawning a second multi-second `yt-dlp` run.
     fn resolve_shared(&self, video_id: &str) -> Result<String, AppError> {
@@ -834,12 +872,54 @@ impl YtMusicProvider {
     }
 
     fn resolve_stream_url(&self, video_id: &str) -> Result<String, AppError> {
+        self.resolve_stream_url_with(video_id, false)
+    }
+
+    fn resolve_stream_url_with(
+        &self,
+        video_id: &str,
+        opus_first: bool,
+    ) -> Result<String, AppError> {
+        // Android: the embedded yt-dlp first (same behaviour as desktop), then the
+        // native InnerTube resolver when yt-dlp is missing or every client fails.
+        #[cfg(target_os = "android")]
+        return self
+            .resolve_stream_url_ytdlp(video_id, opus_first)
+            .or_else(|ytdlp_error| {
+                tracing::debug!(%ytdlp_error, "yt-dlp failed; trying the native resolver");
+                let preference = if opus_first {
+                    super::android_stream::Preference::OpusFirst
+                } else {
+                    super::android_stream::Preference::AacFirst
+                };
+                super::android_stream::resolve_with(video_id, preference).map_err(|native_error| {
+                    if matches!(ytdlp_error, AppError::Unsupported(_)) {
+                        native_error
+                    } else {
+                        ytdlp_error
+                    }
+                })
+            });
+        #[cfg(not(target_os = "android"))]
+        self.resolve_stream_url_ytdlp(video_id, opus_first)
+    }
+
+    fn resolve_stream_url_ytdlp(
+        &self,
+        video_id: &str,
+        opus_first: bool,
+    ) -> Result<String, AppError> {
         let watch = format!("https://www.youtube.com/watch?v={video_id}");
         // `--print` instead of `-g`: the headers yt-dlp reports next to the URL
         // (the client's User-Agent above all) decide whether the CDN answers 403.
+        let format = if opus_first {
+            AUDIO_FORMAT_OPUS
+        } else {
+            AUDIO_FORMAT
+        };
         let args = [
             "-f",
-            AUDIO_FORMAT,
+            format,
             "--print",
             "%(url)s",
             "--print",
@@ -1178,7 +1258,9 @@ fn find_download(directory: &Path, video_id: &str) -> Option<PathBuf> {
 const INSTALL_HINT: &str =
     "Veyra's bundled yt-dlp could not be run. Reinstall Veyra, or install it with \
      `winget install yt-dlp.yt-dlp` and set VEYRA_YTDLP to its full path";
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+const INSTALL_HINT: &str = "yt-dlp is not bundled in this Android build";
+#[cfg(not(any(windows, target_os = "android")))]
 const INSTALL_HINT: &str =
     "Veyra's bundled yt-dlp could not be run. Reinstall Veyra, or install it with \
      `sudo apt install yt-dlp` or `pipx install yt-dlp` and set VEYRA_YTDLP to its full path";
@@ -1310,6 +1392,13 @@ fn spawn(binary: &Path, args: &[&str]) -> Result<std::process::Child, AppError> 
     }
 }
 
+/// Android cannot spawn a process for yt-dlp; the embedded interpreter runs it.
+#[cfg(target_os = "android")]
+fn run(_binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppError> {
+    crate::platform::android_media::ytdlp_run(args, timeout)
+}
+
+#[cfg(not(target_os = "android"))]
 fn run(binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppError> {
     let mut child = spawn(binary, args)?;
     let deadline = Instant::now() + timeout;
@@ -1423,6 +1512,20 @@ fn run_streaming(
         return Err(AppError::network(format!("yt-dlp failed: {line}")));
     }
     Ok(lines)
+}
+
+#[cfg(test)]
+mod detection_timeout_tests {
+    use super::*;
+
+    #[test]
+    fn timeout_allows_a_slow_windows_sidecar_cold_start() {
+        #[cfg(windows)]
+        assert_eq!(DETECT_TIMEOUT, Duration::from_secs(20));
+
+        #[cfg(not(windows))]
+        assert_eq!(DETECT_TIMEOUT, Duration::from_secs(5));
+    }
 }
 
 #[cfg(all(test, unix))]

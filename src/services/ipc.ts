@@ -69,6 +69,7 @@ export interface CommandMap {
   playlist_remove_track: { args: { playlistId: string; trackId: string }; result: Playlist };
   playlist_reorder: { args: { playlistId: string; from: number; to: number }; result: Playlist };
   playlist_update: { args: { id: string; name: string; description?: string }; result: Playlist };
+  queue_save_as_playlist: { args: { name: string; description?: string }; result: Playlist };
   queue_list: { args: Record<string, never>; result: QueueSnapshot };
   queue_add: { args: { trackIds: string[] }; result: QueueSnapshot };
   queue_add_refs: { args: { refs: PlayRef[] }; result: QueueSnapshot };
@@ -83,6 +84,8 @@ export interface CommandMap {
   history_list: { args: { limit?: number; offset?: number }; result: PlayHistoryEntry[] };
   history_record: { args: { trackId: string; msPlayed?: number; completed?: boolean }; result: PlayHistoryEntry };
   history_clear: { args: Record<string, never>; result: null };
+  history_enabled_get: { args: Record<string, never>; result: boolean };
+  history_enabled_set: { args: { enabled: boolean }; result: boolean };
   stats_get: { args: { limit?: number }; result: PlayStats };
   provider_list: { args: Record<string, never>; result: ProviderOverview };
   /** An empty `clientId` clears the saved ID. */

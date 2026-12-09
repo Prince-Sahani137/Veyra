@@ -23,7 +23,7 @@ use url::Url;
 use crate::util::error::AppError;
 
 /// How many bytes one HTTP range request asks for.
-pub const READ_AHEAD_BYTES: usize = 256 * 1024;
+pub const READ_AHEAD_BYTES: usize = 512 * 1024;
 /// Upper bound for a server that ignores `Range` and answers with the whole body.
 pub const MAX_BUFFERED_BYTES: u64 = 512 * 1024 * 1024;
 /// Redirect hops a stream request may follow before giving up.
@@ -281,6 +281,11 @@ struct HttpRangeSource {
     length: Option<u64>,
     buffer: Vec<u8>,
     buffer_start: u64,
+    /// A 206 response is consumed incrementally so the decoder can start before
+    /// the complete read-ahead range has arrived. The mutex keeps this source
+    /// Sync while the body itself only needs to be Send.
+    body: Option<Mutex<ureq::Body>>,
+    range_end: Option<u64>,
 }
 
 impl HttpRangeSource {
@@ -306,6 +311,8 @@ impl HttpRangeSource {
             length: None,
             buffer: Vec::new(),
             buffer_start: 0,
+            body: None,
+            range_end: None,
         })
     }
 
@@ -393,6 +400,10 @@ impl HttpRangeSource {
     }
 
     fn fill(&mut self, start: u64) -> io::Result<()> {
+        // A seek outside the bytes already received abandons the old response
+        // and starts a fresh range at the requested byte offset.
+        self.body = None;
+        self.range_end = None;
         if let Some(len) = self.length {
             if start >= len {
                 self.buffer.clear();
@@ -420,9 +431,15 @@ impl HttpRangeSource {
                     if let Some(total) = total {
                         self.length = Some(total);
                     }
-                    let limit = (range_end - range_start + 1) as usize;
-                    self.buffer = self.read_body(response.body_mut(), limit)?;
+                    self.buffer.clear();
                     self.buffer_start = range_start;
+                    self.range_end = Some(range_end);
+                    // A server may cap each range below the requested end;
+                    // only the advertised total or a later 416 establishes EOF.
+                    // Do not read the whole range here. The decoder worker can
+                    // consume bytes as the CDN sends them, while received bytes
+                    // remain cached for seeks within this range.
+                    self.body = Some(Mutex::new(response.into_body()));
                     return Ok(());
                 }
                 200 => {
@@ -473,23 +490,74 @@ impl Read for HttpRangeSource {
         if out.is_empty() {
             return Ok(0);
         }
-        if self.length.is_some_and(|len| self.position >= len) {
-            return Ok(0);
-        }
-        let in_buffer = self.position >= self.buffer_start
-            && self.position < self.buffer_start.saturating_add(self.buffer.len() as u64);
-        if !in_buffer {
+
+        loop {
+            if self.length.is_some_and(|len| self.position >= len) {
+                return Ok(0);
+            }
+
+            let buffer_end = self.buffer_start.saturating_add(self.buffer.len() as u64);
+            let in_buffer = self.position >= self.buffer_start && self.position < buffer_end;
+            if in_buffer {
+                let offset = (self.position - self.buffer_start) as usize;
+                let available = self.buffer.len() - offset;
+                let read = available.min(out.len());
+                out[..read].copy_from_slice(&self.buffer[offset..offset + read]);
+                self.position += read as u64;
+                return Ok(read);
+            }
+
+            // Continue consuming the current 206 response when the cursor is
+            // at its received edge, or when a seek lands later in this same
+            // requested range. This preserves in-window seeking without
+            // discarding the connection or issuing another HTTP request.
+            let can_continue = self.body.is_some()
+                && self
+                    .range_end
+                    .is_some_and(|end| self.position >= buffer_end && self.position <= end);
+            if can_continue {
+                let range_end = self.range_end.expect("checked above");
+                let remaining = range_end.saturating_sub(buffer_end).saturating_add(1);
+                let seek_gap = self.position.saturating_sub(buffer_end);
+                let wanted = if seek_gap > 0 {
+                    usize::try_from(seek_gap).unwrap_or(usize::MAX)
+                } else {
+                    out.len()
+                };
+                let limit = wanted
+                    .min(64 * 1024)
+                    .min(usize::try_from(remaining).unwrap_or(usize::MAX));
+                if limit == 0 {
+                    self.body = None;
+                    continue;
+                }
+
+                self.check_cancel()?;
+                let mut chunk = vec![0u8; limit];
+                let read = {
+                    let body = self.body.as_ref().expect("checked above");
+                    let mut body = body.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    body.as_reader().read(&mut chunk)?
+                };
+                if read == 0 {
+                    self.body = None;
+                    // An empty range must not spin forever. If this was a
+                    // partial window, the next iteration requests the next
+                    // range; if no bytes were ever received, report EOF.
+                    if self.buffer.is_empty() {
+                        return Ok(0);
+                    }
+                    continue;
+                }
+                self.buffer.extend_from_slice(&chunk[..read]);
+                continue;
+            }
+
             self.fill(self.position)?;
+            if self.buffer.is_empty() && self.body.is_none() {
+                return Ok(0);
+            }
         }
-        let offset = (self.position - self.buffer_start) as usize;
-        if offset >= self.buffer.len() {
-            return Ok(0);
-        }
-        let available = self.buffer.len() - offset;
-        let read = available.min(out.len());
-        out[..read].copy_from_slice(&self.buffer[offset..offset + read]);
-        self.position += read as u64;
-        Ok(read)
     }
 }
 
@@ -791,6 +859,54 @@ mod tests {
         source.read_to_end(&mut out).expect("read stream");
         assert_eq!(out, data);
         assert!(request_count(&server) > 1);
+    }
+
+    #[test]
+    fn remote_source_yields_bytes_before_the_range_finishes_downloading() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind slow server");
+        let address = listener.local_addr().expect("slow server address");
+        thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let Ok(clone) = stream.try_clone() else {
+                return;
+            };
+            let mut reader = BufReader::new(clone);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                return;
+            }
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                    break;
+                }
+            }
+
+            let head = b"HTTP/1.1 206 Partial Content\r\nContent-Length: 64\r\nContent-Range: bytes 0-63/64\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n";
+            if stream.write_all(head).is_err() || stream.write_all(&[7u8; 16]).is_err() {
+                return;
+            }
+            let _ = stream.flush();
+            // A full-window read would block here. Incremental reads should
+            // return the first bytes while the remainder is still in flight.
+            thread::sleep(Duration::from_secs(1));
+            let _ = stream.write_all(&[9u8; 48]);
+            let _ = stream.flush();
+        });
+
+        let url = format!("http://{address}/stream.mp3");
+        let mut source = Source::remote(RemoteConfig::new(url, "slow test").with_window(64))
+            .expect("open slow source");
+        let started = std::time::Instant::now();
+        let mut head = [0u8; 16];
+        source.read_exact(&mut head).expect("read first bytes");
+        assert_eq!(head, [7u8; 16]);
+        assert!(
+            started.elapsed() < Duration::from_millis(800),
+            "the first bytes were not exposed until the full range arrived"
+        );
     }
 
     #[test]

@@ -387,9 +387,7 @@ pub async fn spotify_auth_start(app: AppHandle) -> Result<String, AppError> {
             let listener = spotify::bind_loopback(spotify::LOOPBACK_PORT)?;
             let request = provider.begin_auth(spotify::LOOPBACK_PORT)?;
             let url = request.url.clone();
-            open::that(&url).map_err(|error| {
-                AppError::unsupported(format!("Could not open a browser: {error}"))
-            })?;
+            crate::util::browser::open_url(&url)?;
 
             let emitter = app.clone();
             std::thread::Builder::new()

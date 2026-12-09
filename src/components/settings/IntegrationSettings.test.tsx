@@ -85,6 +85,29 @@ describe("IntegrationSettings", () => {
     expect(useToastStore.getState().message).toBe("Discord Rich Presence enabled");
   });
 
+
+  it("explains when the local Android Social SDK AAR is missing", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Android" });
+    vi.mocked(call).mockImplementation(async (command) => {
+      if (command === "integrations_status") {
+        return {
+          ...STATUS,
+          discord: { supported: false, configured: true, enabled: false, status: "disabled" },
+          trayAvailable: false,
+          mediaControlsActive: false,
+        };
+      }
+      throw new Error(`Unexpected ${command}`);
+    });
+
+    renderSettings();
+
+    expect(await screen.findByText(/local Discord Social SDK AAR/)).toBeInTheDocument();
+    expect(screen.getByText("SDK missing")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Discord Rich Presence" })).toBeDisabled();
+    vi.unstubAllGlobals();
+  });
+
   it("disables controls the desktop cannot provide and explains why", async () => {
     vi.mocked(call).mockImplementation(async (command) => {
       if (command === "integrations_status") {

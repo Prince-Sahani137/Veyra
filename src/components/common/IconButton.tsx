@@ -6,8 +6,9 @@ import { cn } from "@/utils/cn";
 type Size = "sm" | "md" | "lg";
 
 const SIZES: Record<Size, string> = {
-  sm: "h-9 w-9 rounded-lg",
-  md: "h-10 w-10 rounded-lg",
+  // Touch screens get the 44px minimum; mouse sizes are unchanged.
+  sm: "h-9 w-9 rounded-lg [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11",
+  md: "h-10 w-10 rounded-lg [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11",
   lg: "h-11 w-11 rounded-full",
 };
 

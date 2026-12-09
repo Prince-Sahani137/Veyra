@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { onQueueEnded } from "@/services/events";
 import { historyService } from "@/services/history";
@@ -6,8 +6,9 @@ import { libraryService } from "@/services/library";
 import { playbackSettingsService } from "@/services/playbackSettings";
 import { recommendService } from "@/services/recommend";
 import { usePlayerStore } from "@/stores/playerStore";
+import { playerService } from "@/services/player";
 import type { PlayRef, TrackSummary } from "@/types/models";
-import { isTauri } from "@/utils/env";
+import { isDemoEnabled, isTauri } from "@/utils/env";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const AUTOPLAY_LIMIT = 10;
@@ -79,26 +80,58 @@ export async function autoplayRefs(last: TrackSummary | null): Promise<PlayRef[]
  * Mounted once by the shell. The engine reports a natural queue end; the
  * shell then starts recommendations unless the user turned autoplay off
  * or stopped playback (Stop clears the queue, so no end event is emitted).
+ *
+ * In demo mode we subscribe to the simulated player and detect queue end
+ * when playback reaches the end of the last track with repeat off.
  */
 export function useAutoplay() {
   const playRefs = usePlayerStore((state) => state.playRefs);
+  const triggeredRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!isTauri()) return;
     let cancelled = false;
     let unlisten: (() => void) | undefined;
 
-    void onQueueEnded(async ({ track }) => {
+    const handleQueueEnded = async (track: TrackSummary | null) => {
+      // Prevent duplicate triggers for the same queue end.
+      if (track && triggeredRef.current === track.id) return;
       try {
         const refs = await autoplayRefs(track);
-        if (!cancelled && refs.length > 0) await playRefs(refs, 0);
+        if (!cancelled && refs.length > 0) {
+          if (track) triggeredRef.current = track.id;
+          await playRefs(refs, 0);
+        }
       } catch {
         // Autoplay is best-effort; a failed read must not interrupt playback.
       }
-    }).then((stop) => {
-      if (cancelled) stop();
-      else unlisten = stop;
-    });
+    };
+
+    if (isTauri()) {
+      void onQueueEnded(async ({ track }) => {
+        await handleQueueEnded(track);
+      }).then((stop) => {
+        if (cancelled) stop();
+        else unlisten = stop;
+      });
+    } else if (isDemoEnabled()) {
+      // Demo player: subscribe to snapshots and detect natural queue end.
+      const unsubscribe = playerService.subscribe((snap) => {
+        if (cancelled) return;
+        // Queue end: playing -> paused at track end, last track, repeat off.
+        const atEnd = snap.positionMs >= snap.durationMs - 1;
+        const lastTrack = snap.queueIndex !== null && snap.queueIndex >= snap.queueLen - 1;
+        if (
+          snap.status === "paused" &&
+          atEnd &&
+          lastTrack &&
+          snap.repeat === "off" &&
+          snap.track
+        ) {
+          handleQueueEnded(snap.track);
+        }
+      });
+      unlisten = unsubscribe;
+    }
 
     return () => {
       cancelled = true;

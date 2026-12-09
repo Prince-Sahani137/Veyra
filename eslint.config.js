@@ -17,6 +17,25 @@ export default tseslint.config(
     },
   },
   {
+    files: ["npm-package/**/*.js"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: {
+        ...globals.node,
+        fetch: "readonly",
+        AbortSignal: "readonly",
+      },
+    },
+  },
+  {
+    files: ["src/components/common/GlassSurface.jsx"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      parserOptions: { ecmaFeatures: { jsx: true } },
+      globals: { ...globals.browser, ...globals.node },
+    },
+  },
+  {
     files: ["src/**/*.{ts,tsx}", "vite.config.ts"],
     languageOptions: {
       ecmaVersion: 2022,

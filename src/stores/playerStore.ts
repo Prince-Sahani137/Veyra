@@ -7,6 +7,7 @@ import { isDemoEnabled, isTauri } from "@/utils/env";
 import { useToastStore } from "@/stores/toastStore";
 import { useUiStore } from "@/stores/uiStore";
 import { humanizeError } from "@/types/errors";
+import { offerLocalCopy } from "@/utils/decodeFix";
 
 export const IDLE_SNAPSHOT: PlayerSnapshot = {
   status: "idle", track: null, positionMs: 0, durationMs: 0, volume: 0.8,
@@ -34,6 +35,7 @@ interface PlayerStore {
   seek: (positionMs: number) => Promise<void>;
   setVolume: (volume: number) => Promise<void>;
   toggleMuted: () => Promise<void>;
+  setShuffle: (shuffle: boolean) => Promise<boolean>;
   toggleShuffle: () => Promise<void>;
   cycleRepeat: () => Promise<void>;
 }
@@ -82,6 +84,7 @@ export const usePlayerStore = create<PlayerStore>()((set, get) => {
         && previous.retryable === typed.retryable && previous.detail === typed.detail;
       set({ error: typed });
       if (!duplicate) {
+        if (typed.code === "AUDIO_DECODE" && offerLocalCopy(get().snapshot.track)) return;
         const prefix = humanizeError(typed.code);
         const detail = typed.message.trim();
         useToastStore.getState().push(detail && detail !== prefix ? `${prefix} ${detail}` : prefix);
@@ -107,6 +110,10 @@ export const usePlayerStore = create<PlayerStore>()((set, get) => {
       const muted = !get().snapshot.muted;
       useUiStore.setState({ muted });
       await command(() => playerService.setMuted(muted));
+    },
+    setShuffle: async (shuffle) => {
+      await command(() => playerService.setShuffle(shuffle));
+      return get().snapshot.shuffle === shuffle;
     },
     toggleShuffle: async () => command(() => playerService.setShuffle(!get().snapshot.shuffle)),
     cycleRepeat: async () => {

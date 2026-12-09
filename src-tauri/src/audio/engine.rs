@@ -25,7 +25,14 @@ use super::source::{CancelSignal, RemoteConfig, Source};
 
 const COMMAND_CAPACITY: usize = 64;
 const JOB_CAPACITY: usize = 4;
-const RING_FRAMES: usize = 96_000;
+const RING_FRAMES: usize = 480_000; // Ten seconds at 48 kHz; absorbs network stalls on a phone.
+
+fn remote_buffer_target_frames(sample_rate: u32) -> u64 {
+    let preferred = u64::from(sample_rate) * 1_250 / 1_000;
+    // Keep enough ring capacity for decoder jitter and ensure unusual high-rate
+    // output devices can still satisfy the target without filling the whole ring.
+    preferred.min((RING_FRAMES as u64) * 3 / 4)
+}
 /// Bounded device recovery. The first attempt is immediate; later ones back
 /// off for up to 3 s because after a Bluetooth sink drops, PipeWire/PulseAudio
 /// can take a couple of seconds to move the default output to a live device.
@@ -65,6 +72,13 @@ impl TrackSource {
 pub struct RemoteTrack {
     pub url: String,
     pub resolve: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>,
+    /// Called once when the stream opens but the decoder rejects it (for
+    /// example "aac too complex"). It returns a URL for a different codec,
+    /// and playback is retried with that instead of failing.
+    pub decode_fallback: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>,
+    /// Used to open the stream (play, seek) when `url` is empty. It may return
+    /// a cached URL. `resolve` stays the "URL expired, get a fresh one" hook.
+    pub initial_resolve: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>,
 }
 
 impl std::fmt::Debug for RemoteTrack {
@@ -111,8 +125,32 @@ impl PlaybackTrack {
             source: TrackSource::Remote(RemoteTrack {
                 url: url.into(),
                 resolve,
+                decode_fallback: None,
+                initial_resolve: None,
             }),
         }
+    }
+
+    /// Sets how the stream is opened for play and seek (cached URL allowed).
+    pub fn with_initial_resolve(
+        mut self,
+        initial: Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>,
+    ) -> Self {
+        if let TrackSource::Remote(remote) = &mut self.source {
+            remote.initial_resolve = Some(initial);
+        }
+        self
+    }
+
+    /// Adds a retry used when the decoder rejects the first stream.
+    pub fn with_decode_fallback(
+        mut self,
+        fallback: Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>,
+    ) -> Self {
+        if let TrackSource::Remote(remote) = &mut self.source {
+            remote.decode_fallback = Some(fallback);
+        }
+        self
     }
 
     pub fn is_local(&self) -> bool {
@@ -176,6 +214,11 @@ enum EngineCommand {
     Devices(Reply<Vec<super::backend::AudioDeviceInfo>>),
     SetDevice {
         device_id: Option<String>,
+        reply: Reply,
+    },
+    /// Rebuild the output stream after Android audio focus/route transitions.
+    RecoverOutput {
+        resume: bool,
         reply: Reply,
     },
     Gapless {
@@ -342,6 +385,12 @@ impl EngineHandle {
 
     pub fn set_device(&self, device_id: Option<String>) -> Result<PlayerSnapshot, AppError> {
         self.request(|reply| EngineCommand::SetDevice { device_id, reply })
+    }
+
+    /// Reopens the audio output and current decoder at the last audible position.
+    /// Used after Android voice-search/assistant overlays invalidate the AAudio route.
+    pub fn recover_output(&self, resume: bool) -> Result<PlayerSnapshot, AppError> {
+        self.request(|reply| EngineCommand::RecoverOutput { resume, reply })
     }
 
     pub fn set_gapless(&self, enabled: bool) -> Result<PlayerSnapshot, AppError> {
@@ -752,6 +801,14 @@ impl EngineWorker {
                 Ok(EngineCommand::SetDevice { device_id, reply }) => {
                     reply.send(self.set_device(device_id)).ok();
                 }
+                Ok(EngineCommand::RecoverOutput { resume, reply }) => {
+                    self.begin_recovery_with_resume(
+                        "Android audio route changed after an audio-focus transition",
+                        Some(resume),
+                        false,
+                    );
+                    reply.send(Ok(self.publish())).ok();
+                }
                 Ok(EngineCommand::Gapless { enabled, reply }) => {
                     self.gapless = enabled;
                     self.snapshot.gapless = enabled;
@@ -805,12 +862,28 @@ impl EngineWorker {
     /// attempts are driven from `drive_recovery`, which leaves the worker free
     /// to answer commands between attempts.
     fn begin_recovery(&mut self, reason: &str) {
-        if self.recovery.is_some() {
+        self.begin_recovery_with_resume(reason, None, true);
+    }
+
+    fn begin_recovery_with_resume(
+        &mut self,
+        reason: &str,
+        resume_override: Option<bool>,
+        report_error: bool,
+    ) {
+        if let Some(recovery) = self.recovery.as_mut() {
+            if let Some(resume) = resume_override {
+                recovery.was_playing = resume && self.snapshot.track.is_some();
+            }
+            return;
+        }
+        if self.snapshot.track.is_none() {
             return;
         }
         let position_ms = self.shared.position_ms(self.config.sample_rate);
-        let was_playing =
-            self.shared.playing.load(Ordering::Acquire) && self.snapshot.track.is_some();
+        let was_playing = resume_override.unwrap_or_else(|| {
+            self.shared.playing.load(Ordering::Acquire) && self.snapshot.track.is_some()
+        });
         self.shared.playing.store(false, Ordering::Release);
         // Cancel the current decoder before the old stream is dropped. This
         // guarantees it cannot spin on a ring whose consumer disappeared.
@@ -839,10 +912,12 @@ impl EngineWorker {
 
         self.snapshot.position_ms = position_ms;
         self.snapshot.status = PlaybackStatus::Buffering;
-        self.sink
-            .send(PlayerEvent::Error(AppError::audio_device_lost(
-                "Playback will resume on the next working output.",
-            )));
+        if report_error {
+            self.sink
+                .send(PlayerEvent::Error(AppError::audio_device_lost(
+                    "Playback will resume on the next working output.",
+                )));
+        }
         self.recovery = Some(RecoveryState {
             reason: reason.to_owned(),
             attempts: 0,
@@ -1254,6 +1329,14 @@ impl EngineWorker {
         self.recovery = None;
         self.reopen = None;
         self.shared.playing.store(false, Ordering::Release);
+        let buffer_target_frames = if matches!(&track.source, TrackSource::Remote(_)) {
+            remote_buffer_target_frames(self.config.sample_rate)
+        } else {
+            0
+        };
+        self.shared
+            .buffer_target_frames
+            .store(buffer_target_frames, Ordering::Release);
         self.generation = self.generation.wrapping_add(1).max(1);
         let generation = self.generation;
         self.shared.generation.store(generation, Ordering::Release);
@@ -1284,18 +1367,34 @@ impl EngineWorker {
         self.shared.playing.store(true, Ordering::Release);
         self.starved_since = None;
         self.finished = false;
-        self.jobs
-            .push(DecodeJob::Open {
-                generation,
-                track,
-                seek_ms,
-                force: false,
-                cancel,
-            })
-            .map_err(|_| {
+        let job = DecodeJob::Open {
+            generation,
+            track,
+            seek_ms,
+            force: false,
+            cancel,
+        };
+        // Scrubbing the progress bar queues one open per step while the decoder
+        // is still blocked on the previous one. Every earlier open or prebuffer
+        // is already superseded by this generation, so drop those instead of
+        // failing with "queue is full".
+        let job = self.jobs.push(job).err();
+        if let Some(job) = job {
+            let mut keep = Vec::new();
+            while let Some(old) = self.jobs.pop() {
+                match old {
+                    DecodeJob::Open { .. } | DecodeJob::Prebuffer { .. } => {}
+                    other => keep.push(other),
+                }
+            }
+            for other in keep {
+                self.jobs.push(other).ok();
+            }
+            self.jobs.push(job).map_err(|_| {
                 self.snapshot.status = PlaybackStatus::Paused;
                 AppError::unavailable("The decoder work queue is full")
             })?;
+        }
         // The public state remains Buffering until the callback accepts a frame.
         Ok(())
     }
@@ -1306,6 +1405,7 @@ impl EngineWorker {
         // Wake a decoder blocked on a remote read so Stop/Next feels instant.
         self.replace_active_cancel();
         self.shared.playing.store(false, Ordering::Release);
+        self.shared.buffer_target_frames.store(0, Ordering::Release);
         self.recovery = None;
         self.reopen = None;
         self.generation = self.generation.wrapping_add(1).max(1);
@@ -1421,7 +1521,6 @@ impl EngineWorker {
         }
         if !self.finished
             && self.shared.playing.load(Ordering::Acquire)
-            && self.shared.active_generation.load(Ordering::Acquire) == self.generation
             && self.shared.starved_generation.load(Ordering::Acquire) == self.generation
         {
             let since = self
@@ -1665,6 +1764,7 @@ struct DecoderStream {
     seek_ms: u64,
     decoded_frames: u64,
     force: bool,
+    buffer_target_frames: u64,
     /// Per-generation filter state, so a seek or track change never leaks EQ
     /// history into the next song.
     dsp: DspChain,
@@ -1677,6 +1777,7 @@ impl DecoderStream {
         seek_ms: u64,
         force: bool,
         replaygain: super::dsp::ReplayGain,
+        buffer_target_frames: u64,
     ) -> Self {
         let dsp = DspChain::new(decoder.output_rate(), decoder.channels(), replaygain);
         Self {
@@ -1685,6 +1786,7 @@ impl DecoderStream {
             seek_ms,
             decoded_frames: 0,
             force,
+            buffer_target_frames,
             dsp,
         }
     }
@@ -1739,8 +1841,19 @@ fn decoder_worker(
                                     .local_path()
                                     .map(replaygain_for)
                                     .unwrap_or_default();
+                                let buffer_target_frames =
+                                    if matches!(&track.source, TrackSource::Remote(_)) {
+                                        remote_buffer_target_frames(config.sample_rate)
+                                    } else {
+                                        0
+                                    };
                                 standby = Some(DecoderStream::new(
-                                    generation, decoder, seek_ms, false, replaygain,
+                                    generation,
+                                    decoder,
+                                    seek_ms,
+                                    false,
+                                    replaygain,
+                                    buffer_target_frames,
                                 ));
                             }
                             Err(error) => {
@@ -1770,10 +1883,26 @@ fn decoder_worker(
                             cancel,
                         ) {
                             Ok(decoder) => {
+                                let duration_ms = decoder.duration_ms();
+                                let buffer_target_frames =
+                                    if matches!(&track.source, TrackSource::Remote(_)) {
+                                        remote_buffer_target_frames(config.sample_rate)
+                                    } else {
+                                        0
+                                    };
+                                if generation == shared.generation.load(Ordering::Acquire) {
+                                    shared
+                                        .buffer_target_frames
+                                        .store(buffer_target_frames, Ordering::Release);
+                                    let total_frames = duration_ms
+                                        .saturating_mul(u64::from(decoder.output_rate()))
+                                        / 1_000;
+                                    shared.track_frames.store(total_frames, Ordering::Release);
+                                }
                                 results
                                     .try_send(DecodeResult::Opened {
                                         generation,
-                                        duration_ms: decoder.duration_ms(),
+                                        duration_ms,
                                     })
                                     .ok();
                                 let replaygain = track
@@ -1782,7 +1911,12 @@ fn decoder_worker(
                                     .map(replaygain_for)
                                     .unwrap_or_default();
                                 active = Some(DecoderStream::new(
-                                    generation, decoder, seek_ms, force, replaygain,
+                                    generation,
+                                    decoder,
+                                    seek_ms,
+                                    force,
+                                    replaygain,
+                                    buffer_target_frames,
                                 ));
                                 standby = None;
                             }
@@ -1841,6 +1975,7 @@ fn decoder_worker(
                             .saturating_mul(u64::from(stream.decoder.output_rate()))
                             / 1_000,
                         seek_offset_ms: seek_ms,
+                        buffer_target_frames: stream.buffer_target_frames,
                         samples: frame_samples(samples),
                     };
                     let mut pending = frame;
@@ -1882,9 +2017,14 @@ fn decoder_worker(
                         generation: stream.generation,
                     })
                     .ok();
-                // Seamless handoff: the next chunk pushed to the same ring is
-                // the standby stream's first frame, tagged with its generation.
+                // Seamless handoff: reset the decoded counter before the
+                // standby decoder starts publishing its own generation. The
+                // callback uses that count to decide when remote audio is safe
+                // to start or resume, including at a gapless boundary.
                 active = standby.take();
+                if active.is_some() {
+                    shared.decoded_frames.store(0, Ordering::Release);
+                }
             }
             Err(error) => {
                 results
@@ -1918,19 +2058,33 @@ fn symphonia_factory() -> DecoderFactory {
                 seek_ms,
             )?)),
             TrackSource::Remote(remote) => {
+                let open =
+                    |url: String,
+                     resolve: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>|
+                     -> Result<Box<dyn AudioDecoderWorker>, AppError> {
+                        let mut config = RemoteConfig::new(url, "remote stream");
+                        config = config.with_cancel(Arc::clone(&cancel));
+                        if let Some(resolve) = resolve {
+                            config = config.with_resolve(resolve);
+                        }
+                        let source = Source::remote(config)?;
+                        Ok(Box::new(SymphoniaDecoder::open_remote(
+                            source,
+                            output_rate,
+                            channels,
+                            seek_ms,
+                        )?))
+                    };
                 let url = initial_remote_url(remote)?;
-                let mut config = RemoteConfig::new(url, "remote stream");
-                config = config.with_cancel(cancel);
-                if let Some(resolve) = remote.resolve.clone() {
-                    config = config.with_resolve(resolve);
+                match open(url, remote.resolve.clone()) {
+                    Err(AppError::AudioDecode(reason)) if remote.decode_fallback.is_some() => {
+                        tracing::debug!(%reason, "decoder rejected the stream; retrying with another codec");
+                        let fallback = remote.decode_fallback.clone().expect("checked above");
+                        let url = fallback()?;
+                        open(url, Some(fallback))
+                    }
+                    other => other,
                 }
-                let source = Source::remote(config)?;
-                Ok(Box::new(SymphoniaDecoder::open_remote(
-                    source,
-                    output_rate,
-                    channels,
-                    seek_ms,
-                )?))
             }
         },
     )
@@ -1943,7 +2097,7 @@ fn initial_remote_url(remote: &RemoteTrack) -> Result<String, AppError> {
     if !remote.url.trim().is_empty() {
         return Ok(remote.url.clone());
     }
-    match &remote.resolve {
+    match remote.initial_resolve.as_ref().or(remote.resolve.as_ref()) {
         Some(resolve) => resolve(),
         None => Err(AppError::network(
             "The provider stream could not be resolved.",
@@ -1959,10 +2113,25 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn remote_buffer_target_fits_inside_the_audio_ring() {
+        assert_eq!(remote_buffer_target_frames(48_000), 60_000);
+        // At 192 kHz, the preferred target (240,000 frames) is below the
+        // ring's 75% ceiling, so it should remain unchanged.
+        assert_eq!(remote_buffer_target_frames(192_000), 240_000);
+        // Exercise the ceiling with a rate whose preferred target exceeds it.
+        assert_eq!(
+            remote_buffer_target_frames(384_000),
+            (RING_FRAMES as u64) * 3 / 4
+        );
+    }
+
+    #[test]
     fn lazy_remote_urls_resolve_only_when_opened() {
         let remote = RemoteTrack {
             url: String::new(),
             resolve: Some(Arc::new(|| Ok("https://example.com/stream".to_owned()))),
+            decode_fallback: None,
+            initial_resolve: None,
         };
         assert_eq!(
             initial_remote_url(&remote).expect("resolved"),
@@ -1972,6 +2141,8 @@ mod tests {
         let eager = RemoteTrack {
             url: "https://example.com/ready".to_owned(),
             resolve: None,
+            decode_fallback: None,
+            initial_resolve: None,
         };
         assert_eq!(
             initial_remote_url(&eager).expect("ready"),
@@ -1981,6 +2152,8 @@ mod tests {
         let unresolvable = RemoteTrack {
             url: String::new(),
             resolve: None,
+            decode_fallback: None,
+            initial_resolve: None,
         };
         assert!(initial_remote_url(&unresolvable).is_err());
     }
@@ -2624,6 +2797,55 @@ mod tests {
             "position drifted from {} to {}",
             before.position_ms,
             recovered.position_ms
+        );
+    }
+
+    #[test]
+    fn android_focus_recovery_reopens_output_and_resumes_current_track() {
+        let events = Arc::new(RecordingEvents::default());
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(two_device_backend()),
+            Arc::clone(&events) as Arc<dyn PlayerEventSink>,
+            scripted_factory(),
+            None,
+            None,
+        )
+        .expect("engine");
+        handle
+            .play(vec![real_track("one"), real_track("two")], 0)
+            .expect("play");
+        let before = wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing && snapshot.position_ms >= 30
+        });
+
+        handle
+            .pause()
+            .expect("pause for transient audio focus loss");
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Paused
+        });
+        handle
+            .recover_output(true)
+            .expect("request Android output recovery");
+
+        let after = wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+                && snapshot
+                    .track
+                    .as_ref()
+                    .is_some_and(|track| track.id == "one")
+        });
+        assert_eq!(after.queue_index, Some(0));
+        assert_eq!(after.queue_len, 2);
+        assert!(
+            after.position_ms.abs_diff(before.position_ms) <= 750,
+            "position drifted from {} to {}",
+            before.position_ms,
+            after.position_ms
+        );
+        assert!(
+            events.errors.lock().expect("errors").is_empty(),
+            "a successful focus-route rebuild should not report a playback error"
         );
     }
 

@@ -3,7 +3,10 @@
 //!
 //! Everything here funnels into one [`PlayerController`]. Transport commands are
 //! forwarded to the authoritative audio engine, so OS controls and the UI drive
-//! the same playback state.
+//! the same playback state. On Android the controller is shared too: the Kotlin
+//! MediaSession forwards presses over JNI (see `platform/android_media.rs`).
+
+pub mod session_payload;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod integration;
@@ -31,6 +34,8 @@ pub enum MediaCommand {
     SeekTo(u64),
     /// Relative seek in milliseconds (negative = backwards).
     SeekBy(i64),
+    /// Reopen the audio output after an Android audio-focus route transition.
+    RecoverOutput,
     /// Bring the main window to the front.
     Raise,
     Quit,
@@ -53,6 +58,9 @@ impl AppController {
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
+        // Tauri's unminimize API is desktop-only; Android has no
+        // desktop window manager, so exclude this call from mobile builds.
+        #[cfg(desktop)]
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
@@ -68,6 +76,10 @@ impl PlayerController for AppController {
             MediaCommand::Quit => {
                 self.app.exit(0);
                 Ok(())
+            }
+            MediaCommand::RecoverOutput => {
+                let state = self.app.state::<AppState>();
+                state.player.engine()?.recover_output(true).map(|_| ())
             }
             transport => {
                 let state = self.app.state::<AppState>();
@@ -95,7 +107,9 @@ impl PlayerController for AppController {
                         };
                         engine.seek(target).map(|_| ())
                     }
-                    MediaCommand::Raise | MediaCommand::Quit => Ok(()),
+                    MediaCommand::Raise | MediaCommand::Quit | MediaCommand::RecoverOutput => {
+                        Ok(())
+                    }
                 }
             }
         }

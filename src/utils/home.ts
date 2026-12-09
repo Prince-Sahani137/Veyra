@@ -166,7 +166,16 @@ export function quickPicks(
     .slice(0, limit);
 }
 
-/** Starts with the top artist, then fills out the same genre. */
+/** Matches a credited artist name without accepting partial-name matches. */
+export function artistCreditMatches(credits: string, artist: string): boolean {
+  const normalize = (value: string) =>
+    value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+  const target = normalize(artist);
+  if (!target) return false;
+  return credits.split(",").some((credit) => normalize(credit) === target);
+}
+
+/** Returns only tracks credited to the top artist; similar artists have their own shelves. */
 export function becauseYouListen(
   tracks: readonly LibraryTrack[],
   history: readonly PlayHistoryEntry[],
@@ -177,30 +186,7 @@ export function becauseYouListen(
   const artistTracks = tracks
     .filter((track) => track.artist === top.artist)
     .sort((a, b) => b.playCount - a.playCount || a.title.localeCompare(b.title));
-  const result = [...artistTracks];
-  const seen = new Set(result.map((track) => track.id));
-  const genre = topGenres(artistTracks, [], 1)[0]?.genre.toLowerCase();
-  if (genre) {
-    const peers = tracks
-      .filter(
-        (track) =>
-          track.genre?.toLowerCase() === genre && track.artist !== top.artist,
-      )
-      .sort((a, b) => b.playCount - a.playCount || a.title.localeCompare(b.title));
-    for (const track of peers) {
-      if (result.length >= limit) break;
-      if (seen.has(track.id)) continue;
-      seen.add(track.id);
-      result.push(track);
-    }
-  }
-  for (const track of tracks) {
-    if (result.length >= limit) break;
-    if (seen.has(track.id)) continue;
-    seen.add(track.id);
-    result.push(track);
-  }
-  return { artist: top.artist, tracks: result.slice(0, limit) };
+  return { artist: top.artist, tracks: artistTracks.slice(0, limit) };
 }
 
 function slug(value: string): string {

@@ -1,0 +1,10 @@
+{
+  "identifier": "mobile",
+  "description": "Permissions for the main window on Android. No window chrome, drag or maximise permissions: the OS owns the window.",
+  "windows": ["main"],
+  "platforms": ["android", "iOS"],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open"
+  ]
+}

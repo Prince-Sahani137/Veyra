@@ -127,7 +127,7 @@ mod pipe {
                 // only the "total bytes available" out-pointer is requested.
                 let ok = unsafe {
                     PeekNamedPipe(
-                        self.file.as_raw_handle(),
+                        self.file.as_raw_handle() as *mut c_void,
                         std::ptr::null_mut(),
                         0,
                         std::ptr::null_mut(),

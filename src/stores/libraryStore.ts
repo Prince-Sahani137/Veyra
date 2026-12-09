@@ -13,6 +13,7 @@ export const libraryKeys = {
   tracks: () => [...libraryKeys.all, "tracks"] as const,
   folders: () => [...libraryKeys.all, "folders"] as const,
   stats: () => [...libraryKeys.all, "stats"] as const,
+  playStats: () => [...libraryKeys.all, "play-stats"] as const,
   albums: () => [...libraryKeys.all, "albums"] as const,
   artists: () => [...libraryKeys.all, "artists"] as const,
   social: () => [...libraryKeys.all, "social"] as const,
@@ -38,7 +39,7 @@ interface LibraryState {
   playNext: (id: string | string[]) => Promise<void>;
   removeFromQueueAt: (index: number) => Promise<void>;
   clearQueue: () => Promise<void>;
-  shuffleQueue: () => Promise<void>;
+  shuffleQueue: () => Promise<boolean>;
   addRefsToQueue: (refs: PlayRef[]) => Promise<void>;
   addRecentSearch: (term: string) => Promise<void>;
   clearRecentSearches: () => Promise<void>;
@@ -49,11 +50,30 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
   likedTrackIds: [], userPlaylists: [], socialReady: false, socialError: null, queue: [], recentSearches: [],
   hydrateSocial: async () => {
     set({ socialReady: false, socialError: null });
-    try { const [liked, playlists] = await Promise.all([libraryService.likedList(), libraryService.playlistList()]); set({ likedTrackIds: liked.map((track) => track.id), userPlaylists: playlists, socialReady: true }); invalidate(libraryKeys.social()); }
+    try {
+      const [likedResult, playlistResult] = await Promise.all([libraryService.likedList(), libraryService.playlistList()]);
+      const liked = Array.isArray(likedResult) ? likedResult : [];
+      const playlists = Array.isArray(playlistResult) ? playlistResult : [];
+      set({ likedTrackIds: liked.map((track) => track.id), userPlaylists: playlists, socialReady: true });
+      invalidate(libraryKeys.social());
+    }
     catch (error) { set({ socialReady: true, socialError: error instanceof Error ? error.message : "Could not load saved music." }); }
   },
-  hydrateQueue: async () => { try { const snapshot = await queueService.list(); set({ queue: snapshot.entries.map((entry) => entry.trackId) }); invalidate(libraryKeys.queue()); } catch (error) { reportError(error, "Could not load queue."); } },
-  hydrateSearches: async () => { try { set({ recentSearches: await historyService.searches() }); invalidate(libraryKeys.searches()); } catch (error) { reportError(error, "Could not load recent searches."); } },
+  hydrateQueue: async () => {
+    try {
+      const snapshot = await queueService.list();
+      const entries = Array.isArray(snapshot?.entries) ? snapshot.entries : [];
+      set({ queue: entries.map((entry) => entry.trackId) });
+      invalidate(libraryKeys.queue());
+    } catch (error) { reportError(error, "Could not load queue."); }
+  },
+  hydrateSearches: async () => {
+    try {
+      const searches = await historyService.searches();
+      set({ recentSearches: Array.isArray(searches) ? searches : [] });
+      invalidate(libraryKeys.searches());
+    } catch (error) { reportError(error, "Could not load recent searches."); }
+  },
   toggleLike: async (id) => {
     const previous = get().likedTrackIds; const liked = !previous.includes(id);
     set({ likedTrackIds: liked ? [id, ...previous] : previous.filter((entry) => entry !== id) });
@@ -121,8 +141,8 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
     catch (error) { reportError(error, "Could not add to queue."); throw error; }
   },
   shuffleQueue: async () => {
-    try { const snapshot = await queueService.shuffle(); set({ queue: snapshot.entries.map((entry) => entry.trackId) }); invalidate(libraryKeys.queue()); }
-    catch (error) { reportError(error, "Could not shuffle queue."); }
+    try { const snapshot = await queueService.shuffle(); set({ queue: snapshot.entries.map((entry) => entry.trackId) }); invalidate(libraryKeys.queue()); return true; }
+    catch (error) { reportError(error, "Could not shuffle queue."); return false; }
   },
   addRecentSearch: async (term) => { const query = term.trim(); if (!query) return; try { set({ recentSearches: await historyService.addSearch(query) }); invalidate(libraryKeys.searches()); } catch (error) { reportError(error, "Could not save search."); } },
   clearRecentSearches: async () => { try { await historyService.clearSearches(); set({ recentSearches: [] }); invalidate(libraryKeys.searches()); } catch (error) { reportError(error, "Could not clear recent searches."); } },

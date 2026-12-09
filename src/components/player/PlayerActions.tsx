@@ -47,9 +47,11 @@ export interface PlayerActionParts {
  */
 export function PlayerActions({
   track,
+  extraItems = [],
   children,
 }: {
   track: TrackSummary;
+  extraItems?: MenuItem[];
   children: (parts: PlayerActionParts) => ReactNode;
 }) {
   const navigate = useNavigate();
@@ -207,7 +209,7 @@ export function PlayerActions({
       ? `${track.title} is saved in your library`
       : `Download ${track.title}`;
 
-  const items: MenuItem[] = isLocal
+  const baseItems: MenuItem[] = isLocal
     ? [
         { id: "queue", label: "Add to queue", icon: <ListPlus />, onSelect: () => void queue() },
         { id: "like", label: liked ? "Remove from Liked Songs" : "Add to Liked Songs", icon: <Heart />, onSelect: () => void toggleLike(track.id) },
@@ -235,6 +237,7 @@ export function PlayerActions({
         },
         { id: "sound", label: "Equalizer & sound", icon: <SlidersHorizontal />, onSelect: () => navigate("/settings") },
       ];
+  const items: MenuItem[] = [...baseItems, ...extraItems];
 
   const heart = (
     <IconButton
