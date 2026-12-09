@@ -323,7 +323,7 @@ export function HomePage() {
             </HomeSection>
 
             {quickPickTracks.length > 0 && (
-              <HomeSection eyebrow="A daily rotation" title="Quick Picks" count={quickPickTracks.length} action={{ label: "Open Mix Lab", to: "/discover" }}>
+              <HomeSection eyebrow="A daily rotation" title="Quick Picks" count={quickPickTracks.length} action={{ label: "More picks", to: "/discover" }}>
                 <Rail>
                   {quickPickTracks.map((track, index) => (
                     <TrackCard key={track.id} track={track} refs={quickPickRefs} index={index} caption={track.provider === "local" ? "From your library" : track.provider} />
