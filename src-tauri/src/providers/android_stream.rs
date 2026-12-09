@@ -191,7 +191,7 @@ pub fn pick_audio_with(response: &Value, preference: Preference) -> Result<Picke
 fn url_is_served(url: &str, user_agent: &str) -> bool {
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .timeout_global(Some(std::time::Duration::from_secs(3)))
             .http_status_as_error(false)
             .max_redirects(0)
             .build(),
