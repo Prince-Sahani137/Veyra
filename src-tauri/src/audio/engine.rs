@@ -27,11 +27,19 @@ const COMMAND_CAPACITY: usize = 64;
 const JOB_CAPACITY: usize = 4;
 const RING_FRAMES: usize = 480_000; // Ten seconds at 48 kHz; absorbs network stalls on a phone.
 
+/// Initial remote prebuffer. If playback still underruns, the engine grows this
+/// target geometrically up to the ring's 75% safety ceiling.
+const REMOTE_BUFFER_START_MS: u64 = 2_500;
+
 fn remote_buffer_target_frames(sample_rate: u32) -> u64 {
-    let preferred = u64::from(sample_rate) * 1_250 / 1_000;
-    // Keep enough ring capacity for decoder jitter and ensure unusual high-rate
-    // output devices can still satisfy the target without filling the whole ring.
+    let preferred = u64::from(sample_rate) * REMOTE_BUFFER_START_MS / 1_000;
     preferred.min((RING_FRAMES as u64) * 3 / 4)
+}
+
+fn next_remote_buffer_target_frames(current: u64) -> u64 {
+    current
+        .saturating_mul(2)
+        .min((RING_FRAMES as u64) * 3 / 4)
 }
 /// Bounded device recovery. The first attempt is immediate; later ones back
 /// off for up to 3 s because after a Bluetooth sink drops, PipeWire/PulseAudio
@@ -470,15 +478,18 @@ impl AudioEngine {
     ) -> Result<EngineHandle, AppError> {
         let mut backend = backend;
         let saved_device = preferred_device.filter(|id| !id.is_empty());
-        let mut startup_error = None;
         let mut selected_device = saved_device.clone();
         let config = match saved_device.as_deref() {
             Some(id) => match backend.configure(Some(id)) {
                 Ok(config) => config,
                 Err(error) => {
-                    startup_error = Some(AppError::audio_device_lost(format!(
-                        "The saved audio output is unavailable; using the system default: {error}"
-                    )));
+                    tracing::warn!(
+                        %error,
+                        "saved audio output is unavailable at startup; using the system default"
+                    );
+                    // CPAL ids are session-local and may not survive an OS or
+                    // device restart. Keep the persisted preference, but do not
+                    // retry this stale id during the current app session.
                     selected_device = None;
                     backend.configure(None)?
                 }
@@ -511,14 +522,13 @@ impl AudioEngine {
                 None,
                 backend_events.clone(),
             )?;
-            startup_error = Some(AppError::audio_device_lost(format!(
-                "The saved audio output could not be started; using the system default: {error}"
-            )));
+            tracing::warn!(
+                %error,
+                "saved audio output could not be started at startup; using the system default"
+            );
+            selected_device = None;
         }
         let active_device = backend.active_device();
-        if let Some(error) = startup_error {
-            sink.send(PlayerEvent::Error(error));
-        }
 
         let (commands, command_receiver) = mpsc::sync_channel(COMMAND_CAPACITY);
         let jobs = Arc::new(ArrayQueue::new(JOB_CAPACITY));
@@ -556,7 +566,7 @@ impl AudioEngine {
                         output_device: active_device,
                         ..PlayerSnapshot::default()
                     },
-                    requested_device: saved_device,
+                    requested_device: selected_device,
                     persist_device,
                     queue: Vec::new(),
                     navigator: QueueNavigator::new(0, None, false, RepeatMode::Off),
@@ -862,7 +872,10 @@ impl EngineWorker {
     /// attempts are driven from `drive_recovery`, which leaves the worker free
     /// to answer commands between attempts.
     fn begin_recovery(&mut self, reason: &str) {
-        self.begin_recovery_with_resume(reason, None, true);
+        // CPAL's stream-error callback is broader than physical device loss.
+        // Recover quietly first; notify only if the active output actually
+        // changes or recovery ultimately fails.
+        self.begin_recovery_with_resume(reason, None, false);
     }
 
     fn begin_recovery_with_resume(
@@ -1034,7 +1047,15 @@ impl EngineWorker {
     ) {
         self.recovery = None;
         self.config = config;
-        self.snapshot.output_device = self.backend.active_device();
+        let previous_device_id = self
+            .snapshot
+            .output_device
+            .as_ref()
+            .map(|device| device.id.as_str());
+        let active_device = self.backend.active_device();
+        let active_device_id = active_device.as_ref().map(|device| device.id.as_str());
+        let output_changed = previous_device_id != active_device_id;
+        self.snapshot.output_device = active_device;
         self.snapshot.position_ms = position_ms;
         self.snapshot.status = if was_playing {
             PlaybackStatus::Buffering
@@ -1059,12 +1080,11 @@ impl EngineWorker {
             .current()
             .and_then(|index| self.queue.get(index))
             .map(|track| (track.clone(), position_ms, !was_playing));
-        tracing::info!(attempts, fell_back_to_default, "audio output recovered");
-        if fell_back_to_default {
+        tracing::info!(attempts, fell_back_to_default, output_changed, "audio output recovered");
+        if output_changed {
             self.sink
                 .send(PlayerEvent::Error(AppError::audio_device_lost(
-                    "The selected audio output is unavailable; using the system default. \
-                     Your saved preference is kept.",
+                    "The audio output changed. Veyra resumed playback on another available output.",
                 )));
         }
         self.publish();
@@ -1527,6 +1547,20 @@ impl EngineWorker {
                 .starved_since
                 .get_or_insert_with(std::time::Instant::now);
             if since.elapsed() >= Duration::from_millis(100) && !self.pending {
+                let current_target = self.shared.buffer_target_frames.load(Ordering::Acquire);
+                let next_target = next_remote_buffer_target_frames(current_target);
+                if next_target > current_target {
+                    self.shared
+                        .buffer_target_frames
+                        .store(next_target, Ordering::Release);
+                    tracing::debug!(
+                        previous_buffer_ms = current_target.saturating_mul(1_000)
+                            / u64::from(self.config.sample_rate.max(1)),
+                        next_buffer_ms = next_target.saturating_mul(1_000)
+                            / u64::from(self.config.sample_rate.max(1)),
+                        "increased remote prebuffer after sustained underrun"
+                    );
+                }
                 self.pending = true;
                 self.snapshot.status = PlaybackStatus::Buffering;
                 self.publish();
@@ -2114,15 +2148,25 @@ mod tests {
 
     #[test]
     fn remote_buffer_target_fits_inside_the_audio_ring() {
-        assert_eq!(remote_buffer_target_frames(48_000), 60_000);
-        // At 192 kHz, the preferred target (240,000 frames) is below the
-        // ring's 75% ceiling, so it should remain unchanged.
-        assert_eq!(remote_buffer_target_frames(192_000), 240_000);
-        // Exercise the ceiling with a rate whose preferred target exceeds it.
+        assert_eq!(remote_buffer_target_frames(48_000), 120_000);
+        // At 192 kHz the 2.5-second preference is capped by the ring ceiling.
+        assert_eq!(
+            remote_buffer_target_frames(192_000),
+            (RING_FRAMES as u64) * 3 / 4
+        );
         assert_eq!(
             remote_buffer_target_frames(384_000),
             (RING_FRAMES as u64) * 3 / 4
         );
+    }
+
+    #[test]
+    fn remote_buffer_grows_after_underruns_without_exceeding_ring_ceiling() {
+        let ceiling = (RING_FRAMES as u64) * 3 / 4;
+        assert_eq!(next_remote_buffer_target_frames(120_000), 240_000);
+        assert_eq!(next_remote_buffer_target_frames(240_000), ceiling);
+        assert_eq!(next_remote_buffer_target_frames(ceiling), ceiling);
+        assert_eq!(next_remote_buffer_target_frames(0), 0);
     }
 
     #[test]
