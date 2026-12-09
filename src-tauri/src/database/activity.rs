@@ -6,7 +6,7 @@ use crate::database::queries::{row_u64, timestamp, TRACK_COLUMNS};
 use crate::database::social::{new_playlist_id, playlist_by_id, precise_timestamp};
 use crate::database::Database;
 use crate::models::library::{
-    ArtistStat, LibraryTrack, PlayHistoryEntry, Playlist, PlayStats, PlaybackQueue, QueueEntry,
+    ArtistStat, LibraryTrack, PlayHistoryEntry, PlayStats, PlaybackQueue, Playlist, QueueEntry,
     SearchHistoryEntry, SongStat,
 };
 use crate::models::player::{PlayRef, TrackSummary};
@@ -886,7 +886,9 @@ mod queue_tests {
         assert_eq!(playlist.imported_count, 2);
         assert!(playlist.track_ids.is_empty());
 
-        let rows = database.imported_items(&playlist.id).expect("playlist rows");
+        let rows = database
+            .imported_items(&playlist.id)
+            .expect("playlist rows");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].position, 0);
         assert_eq!(rows[0].title, "Local one");
@@ -894,15 +896,24 @@ mod queue_tests {
         assert_eq!(rows[1].position, 1);
         assert_eq!(rows[1].title, "Remote remote-1");
         assert_eq!(rows[1].resolved_kind, "jamendo");
-        let saved_ref: PlayRef = serde_json::from_str(
-            rows[1].resolved_ref.as_deref().expect("provider ref"),
-        )
-        .expect("valid provider ref");
+        let saved_ref: PlayRef =
+            serde_json::from_str(rows[1].resolved_ref.as_deref().expect("provider ref"))
+                .expect("valid provider ref");
         let PlayRef::Provider { track } = saved_ref else {
             panic!("expected provider ref");
         };
-        assert!(track.stream_url.is_none(), "expiring stream URLs must not be saved");
-        assert_eq!(database.playlist_import_source(&playlist.id).unwrap().unwrap().0, "queue");
+        assert!(
+            track.stream_url.is_none(),
+            "expiring stream URLs must not be saved"
+        );
+        assert_eq!(
+            database
+                .playlist_import_source(&playlist.id)
+                .unwrap()
+                .unwrap()
+                .0,
+            "queue"
+        );
     }
 
     #[test]

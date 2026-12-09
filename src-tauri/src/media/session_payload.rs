@@ -99,15 +99,27 @@ mod tests {
 
     #[test]
     fn no_track_is_idle_whatever_the_status() {
-        assert_eq!(status_name(&snapshot(PlaybackStatus::Playing, false)), "idle");
+        assert_eq!(
+            status_name(&snapshot(PlaybackStatus::Playing, false)),
+            "idle"
+        );
     }
 
     #[test]
     fn maps_every_status_when_a_track_is_loaded() {
         assert_eq!(status_name(&snapshot(PlaybackStatus::Idle, true)), "idle");
-        assert_eq!(status_name(&snapshot(PlaybackStatus::Paused, true)), "paused");
-        assert_eq!(status_name(&snapshot(PlaybackStatus::Playing, true)), "playing");
-        assert_eq!(status_name(&snapshot(PlaybackStatus::Buffering, true)), "buffering");
+        assert_eq!(
+            status_name(&snapshot(PlaybackStatus::Paused, true)),
+            "paused"
+        );
+        assert_eq!(
+            status_name(&snapshot(PlaybackStatus::Playing, true)),
+            "playing"
+        );
+        assert_eq!(
+            status_name(&snapshot(PlaybackStatus::Buffering, true)),
+            "buffering"
+        );
     }
 
     #[test]
@@ -121,9 +133,20 @@ mod tests {
 
     #[test]
     fn serializes_with_the_keys_kotlin_reads() {
-        let payload = build(&snapshot(PlaybackStatus::Paused, true), Some("/a/b.webp".into()));
+        let payload = build(
+            &snapshot(PlaybackStatus::Paused, true),
+            Some("/a/b.webp".into()),
+        );
         let json = serde_json::to_value(&payload).unwrap();
-        for key in ["status", "title", "artist", "album", "durationMs", "positionMs", "artwork"] {
+        for key in [
+            "status",
+            "title",
+            "artist",
+            "album",
+            "durationMs",
+            "positionMs",
+            "artwork",
+        ] {
             assert!(json.get(key).is_some(), "missing key {key}");
         }
         assert_eq!(json["status"], "paused");

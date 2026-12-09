@@ -228,20 +228,13 @@ pub fn history_clear(state: State<'_, AppState>) -> Result<(), AppError> {
 
 #[tauri::command]
 pub fn history_enabled_get(state: State<'_, AppState>) -> Result<bool, AppError> {
-    Ok(state
-        .database
-        .setting(HISTORY_ENABLED_KEY)?
-        .as_deref()
-        != Some("false"))
+    Ok(state.database.setting(HISTORY_ENABLED_KEY)?.as_deref() != Some("false"))
 }
 
 /// Persist the listening-history preference. Disabling recording leaves
 /// existing history intact; the user can clear it separately.
 #[tauri::command]
-pub fn history_enabled_set(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<bool, AppError> {
+pub fn history_enabled_set(state: State<'_, AppState>, enabled: bool) -> Result<bool, AppError> {
     state
         .database
         .set_setting(HISTORY_ENABLED_KEY, if enabled { "true" } else { "false" })?;

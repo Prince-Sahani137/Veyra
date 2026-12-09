@@ -805,7 +805,10 @@ impl YtMusicProvider {
             return Err(AppError::invalid_input("Invalid YouTube video id"));
         }
         let result = self.resolve_stream_url_with(video_id, true);
-        store_stream(video_id, &result.as_ref().map(Clone::clone).map_err(|e| e.to_string()));
+        store_stream(
+            video_id,
+            &result.as_ref().map(Clone::clone).map_err(|e| e.to_string()),
+        );
         result
     }
 
@@ -866,7 +869,11 @@ impl YtMusicProvider {
         self.resolve_stream_url_with(video_id, false)
     }
 
-    fn resolve_stream_url_with(&self, video_id: &str, opus_first: bool) -> Result<String, AppError> {
+    fn resolve_stream_url_with(
+        &self,
+        video_id: &str,
+        opus_first: bool,
+    ) -> Result<String, AppError> {
         // Android: the embedded yt-dlp first (same behaviour as desktop), then the
         // native InnerTube resolver when yt-dlp is missing or every client fails.
         #[cfg(target_os = "android")]
@@ -891,11 +898,19 @@ impl YtMusicProvider {
         self.resolve_stream_url_ytdlp(video_id, opus_first)
     }
 
-    fn resolve_stream_url_ytdlp(&self, video_id: &str, opus_first: bool) -> Result<String, AppError> {
+    fn resolve_stream_url_ytdlp(
+        &self,
+        video_id: &str,
+        opus_first: bool,
+    ) -> Result<String, AppError> {
         let watch = format!("https://www.youtube.com/watch?v={video_id}");
         // `--print` instead of `-g`: the headers yt-dlp reports next to the URL
         // (the client's User-Agent above all) decide whether the CDN answers 403.
-        let format = if opus_first { AUDIO_FORMAT_OPUS } else { AUDIO_FORMAT };
+        let format = if opus_first {
+            AUDIO_FORMAT_OPUS
+        } else {
+            AUDIO_FORMAT
+        };
         let args = [
             "-f",
             format,

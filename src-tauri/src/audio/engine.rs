@@ -2058,24 +2058,23 @@ fn symphonia_factory() -> DecoderFactory {
                 seek_ms,
             )?)),
             TrackSource::Remote(remote) => {
-                let open = |url: String,
-                            resolve: Option<
-                    Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>,
-                >|
-                 -> Result<Box<dyn AudioDecoderWorker>, AppError> {
-                    let mut config = RemoteConfig::new(url, "remote stream");
-                    config = config.with_cancel(Arc::clone(&cancel));
-                    if let Some(resolve) = resolve {
-                        config = config.with_resolve(resolve);
-                    }
-                    let source = Source::remote(config)?;
-                    Ok(Box::new(SymphoniaDecoder::open_remote(
-                        source,
-                        output_rate,
-                        channels,
-                        seek_ms,
-                    )?))
-                };
+                let open =
+                    |url: String,
+                     resolve: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>|
+                     -> Result<Box<dyn AudioDecoderWorker>, AppError> {
+                        let mut config = RemoteConfig::new(url, "remote stream");
+                        config = config.with_cancel(Arc::clone(&cancel));
+                        if let Some(resolve) = resolve {
+                            config = config.with_resolve(resolve);
+                        }
+                        let source = Source::remote(config)?;
+                        Ok(Box::new(SymphoniaDecoder::open_remote(
+                            source,
+                            output_rate,
+                            channels,
+                            seek_ms,
+                        )?))
+                    };
                 let url = initial_remote_url(remote)?;
                 match open(url, remote.resolve.clone()) {
                     Err(AppError::AudioDecode(reason)) if remote.decode_fallback.is_some() => {
@@ -2819,15 +2818,22 @@ mod tests {
             snapshot.status == PlaybackStatus::Playing && snapshot.position_ms >= 30
         });
 
-        handle.pause().expect("pause for transient audio focus loss");
-        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Paused);
+        handle
+            .pause()
+            .expect("pause for transient audio focus loss");
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Paused
+        });
         handle
             .recover_output(true)
             .expect("request Android output recovery");
 
         let after = wait_for(&handle, |snapshot| {
             snapshot.status == PlaybackStatus::Playing
-                && snapshot.track.as_ref().is_some_and(|track| track.id == "one")
+                && snapshot
+                    .track
+                    .as_ref()
+                    .is_some_and(|track| track.id == "one")
         });
         assert_eq!(after.queue_index, Some(0));
         assert_eq!(after.queue_len, 2);

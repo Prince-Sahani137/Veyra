@@ -945,27 +945,31 @@ mod tests {
         assert_eq!(output, [0.0; 2]);
 
         shared.track_frames.store(10, Ordering::Release);
-        producer.push(AudioFrame {
-            generation: 9,
-            channels: 1,
-            track_frames: 10,
-            seek_offset_ms: 0,
-            buffer_target_frames: 2,
-            samples: [0.5; MAX_CHANNELS],
-        }).expect("first remote frame");
+        producer
+            .push(AudioFrame {
+                generation: 9,
+                channels: 1,
+                track_frames: 10,
+                seek_offset_ms: 0,
+                buffer_target_frames: 2,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("first remote frame");
         shared.decoded_frames.store(1, Ordering::Release);
         render(&mut consumer, &mut output, 2, &shared, &mut state);
         assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 0);
         assert_eq!(output, [0.0; 2]);
 
-        producer.push(AudioFrame {
-            generation: 9,
-            channels: 1,
-            track_frames: 10,
-            seek_offset_ms: 0,
-            buffer_target_frames: 2,
-            samples: [0.5; MAX_CHANNELS],
-        }).expect("second remote frame");
+        producer
+            .push(AudioFrame {
+                generation: 9,
+                channels: 1,
+                track_frames: 10,
+                seek_offset_ms: 0,
+                buffer_target_frames: 2,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("second remote frame");
         shared.decoded_frames.store(2, Ordering::Release);
         render(&mut consumer, &mut output, 2, &shared, &mut state);
         assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 1);
@@ -991,14 +995,16 @@ mod tests {
         render(&mut consumer, &mut output, 2, &shared, &mut state);
         shared.track_frames.store(100, Ordering::Release);
         for _ in 0..2 {
-            producer.push(AudioFrame {
-                generation: 3,
-                channels: 1,
-                track_frames: 100,
-                seek_offset_ms: 0,
-                buffer_target_frames: 2,
-                samples: [0.5; MAX_CHANNELS],
-            }).expect("buffered frame");
+            producer
+                .push(AudioFrame {
+                    generation: 3,
+                    channels: 1,
+                    track_frames: 100,
+                    seek_offset_ms: 0,
+                    buffer_target_frames: 2,
+                    samples: [0.5; MAX_CHANNELS],
+                })
+                .expect("buffered frame");
         }
         shared.decoded_frames.store(2, Ordering::Release);
         render(&mut consumer, &mut output, 2, &shared, &mut state);
@@ -1011,27 +1017,31 @@ mod tests {
         assert_eq!(shared.active_generation.load(Ordering::Acquire), 0);
         assert_eq!(shared.starved_generation.load(Ordering::Acquire), 3);
 
-        producer.push(AudioFrame {
-            generation: 3,
-            channels: 1,
-            track_frames: 100,
-            seek_offset_ms: 0,
-            buffer_target_frames: 2,
-            samples: [0.5; MAX_CHANNELS],
-        }).expect("partial refill");
+        producer
+            .push(AudioFrame {
+                generation: 3,
+                channels: 1,
+                track_frames: 100,
+                seek_offset_ms: 0,
+                buffer_target_frames: 2,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("partial refill");
         shared.decoded_frames.store(3, Ordering::Release);
         render(&mut consumer, &mut output, 2, &shared, &mut state);
         assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 2);
         assert_eq!(output, [0.0; 2]);
 
-        producer.push(AudioFrame {
-            generation: 3,
-            channels: 1,
-            track_frames: 100,
-            seek_offset_ms: 0,
-            buffer_target_frames: 2,
-            samples: [0.5; MAX_CHANNELS],
-        }).expect("complete refill");
+        producer
+            .push(AudioFrame {
+                generation: 3,
+                channels: 1,
+                track_frames: 100,
+                seek_offset_ms: 0,
+                buffer_target_frames: 2,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("complete refill");
         shared.decoded_frames.store(4, Ordering::Release);
         render(&mut consumer, &mut output, 2, &shared, &mut state);
         assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 3);
@@ -1131,23 +1141,27 @@ mod tests {
         // Simulate the decoder worker having activated the standby stream and
         // already published three decoded frames for generation 2.
         shared.decoded_frames.store(3, Ordering::Release);
-        producer.push(AudioFrame {
-            generation: 1,
-            channels: 1,
-            track_frames: 1,
-            seek_offset_ms: 0,
-            buffer_target_frames: 0,
-            samples: [0.5; MAX_CHANNELS],
-        }).expect("last frame of current track");
-        for _ in 0..3 {
-            producer.push(AudioFrame {
-                generation: 2,
+        producer
+            .push(AudioFrame {
+                generation: 1,
                 channels: 1,
-                track_frames: 100,
+                track_frames: 1,
                 seek_offset_ms: 0,
-                buffer_target_frames: 2,
-                samples: [0.25; MAX_CHANNELS],
-            }).expect("prebuffered next-track frame");
+                buffer_target_frames: 0,
+                samples: [0.5; MAX_CHANNELS],
+            })
+            .expect("last frame of current track");
+        for _ in 0..3 {
+            producer
+                .push(AudioFrame {
+                    generation: 2,
+                    channels: 1,
+                    track_frames: 100,
+                    seek_offset_ms: 0,
+                    buffer_target_frames: 2,
+                    samples: [0.25; MAX_CHANNELS],
+                })
+                .expect("prebuffered next-track frame");
         }
         let mut state = CallbackState {
             generation: 1,

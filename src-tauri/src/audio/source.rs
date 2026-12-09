@@ -497,8 +497,7 @@ impl Read for HttpRangeSource {
             }
 
             let buffer_end = self.buffer_start.saturating_add(self.buffer.len() as u64);
-            let in_buffer =
-                self.position >= self.buffer_start && self.position < buffer_end;
+            let in_buffer = self.position >= self.buffer_start && self.position < buffer_end;
             if in_buffer {
                 let offset = (self.position - self.buffer_start) as usize;
                 let available = self.buffer.len() - offset;
@@ -513,9 +512,9 @@ impl Read for HttpRangeSource {
             // requested range. This preserves in-window seeking without
             // discarding the connection or issuing another HTTP request.
             let can_continue = self.body.is_some()
-                && self.range_end.is_some_and(|end| {
-                    self.position >= buffer_end && self.position <= end
-                });
+                && self
+                    .range_end
+                    .is_some_and(|end| self.position >= buffer_end && self.position <= end);
             if can_continue {
                 let range_end = self.range_end.expect("checked above");
                 let remaining = range_end.saturating_sub(buffer_end).saturating_add(1);
@@ -525,9 +524,9 @@ impl Read for HttpRangeSource {
                 } else {
                     out.len()
                 };
-                let limit = wanted.min(64 * 1024).min(
-                    usize::try_from(remaining).unwrap_or(usize::MAX),
-                );
+                let limit = wanted
+                    .min(64 * 1024)
+                    .min(usize::try_from(remaining).unwrap_or(usize::MAX));
                 if limit == 0 {
                     self.body = None;
                     continue;
@@ -537,9 +536,7 @@ impl Read for HttpRangeSource {
                 let mut chunk = vec![0u8; limit];
                 let read = {
                     let body = self.body.as_ref().expect("checked above");
-                    let mut body = body
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let mut body = body.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     body.as_reader().read(&mut chunk)?
                 };
                 if read == 0 {

@@ -107,7 +107,9 @@ impl PlayerController for AppController {
                         };
                         engine.seek(target).map(|_| ())
                     }
-                    MediaCommand::Raise | MediaCommand::Quit | MediaCommand::RecoverOutput => Ok(()),
+                    MediaCommand::Raise | MediaCommand::Quit | MediaCommand::RecoverOutput => {
+                        Ok(())
+                    }
                 }
             }
         }

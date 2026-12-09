@@ -236,7 +236,9 @@ impl InnerTube {
                 artist_name = found.name;
                 match self.call("browse", json!({ "browseId": found.id })) {
                     Ok(root) => tracks = parse::parse_artist_tracks(&root, &artist_name),
-                    Err(error) => tracing::debug!(%error, artist = %artist_name, "artist page unavailable; falling back to song search"),
+                    Err(error) => {
+                        tracing::debug!(%error, artist = %artist_name, "artist page unavailable; falling back to song search")
+                    }
                 }
             }
         }
@@ -260,10 +262,7 @@ impl InnerTube {
 
     /// One "Because you listened to" shelf. Only songs credited to the seed
     /// artist are included; neighbouring artists belong in Quick Picks instead.
-    fn seed_artist_shelf(
-        &self,
-        artist: &str,
-    ) -> Result<Option<(String, ProviderShelf)>, AppError> {
+    fn seed_artist_shelf(&self, artist: &str) -> Result<Option<(String, ProviderShelf)>, AppError> {
         if artist.trim().is_empty() {
             return Ok(None);
         }

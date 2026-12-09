@@ -475,12 +475,7 @@ mod tests {
         song_item_with_artist_and_album(id, title, artist, "Album")
     }
 
-    fn song_item_with_artist_and_album(
-        id: &str,
-        title: &str,
-        artist: &str,
-        album: &str,
-    ) -> Value {
+    fn song_item_with_artist_and_album(id: &str, title: &str, artist: &str, album: &str) -> Value {
         json!({ "musicResponsiveListItemRenderer": {
             "playlistItemData": { "videoId": id },
             "thumbnail": thumb("https://lh3.googleusercontent.com/abc=w226-h226-l90-rj"),
@@ -570,13 +565,18 @@ mod tests {
 
         let tracks = parse_artist_tracks(&root, "chappell roan");
         assert_eq!(tracks.len(), 2);
-        assert!(tracks.iter().all(|track| artist_credit_matches(&track.artist, "Chappell Roan")));
+        assert!(tracks
+            .iter()
+            .all(|track| artist_credit_matches(&track.artist, "Chappell Roan")));
         assert_eq!(tracks[0].title, "Good Luck, Babe!");
     }
 
     #[test]
     fn artist_credit_matching_handles_collaborations_without_partial_matches() {
-        assert!(artist_credit_matches("Chappell Roan, Dan Nigro", "Chappell Roan"));
+        assert!(artist_credit_matches(
+            "Chappell Roan, Dan Nigro",
+            "Chappell Roan"
+        ));
         assert!(!artist_credit_matches("Chappell Roan", "Chappell"));
         assert!(!artist_credit_matches("Another Artist", "Chappell Roan"));
     }
