@@ -2858,7 +2858,9 @@ mod tests {
         });
 
         inner.lock().expect("backend").disconnect();
-        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Playing);
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+        });
 
         assert!(
             events.errors.lock().expect("errors").is_empty(),
