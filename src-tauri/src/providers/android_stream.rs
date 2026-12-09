@@ -12,8 +12,15 @@
 //! fails with a clear error rather than returning a URL that plays nothing; the
 //! next step then would be a BotGuard token provider.
 //!
+//! Android also downloads cached tracks from the same resolved URL instead of
+//! running yt-dlp's ffmpeg post-processing, which the APK does not ship.
+//!
 //! Compiled on Android and in tests (so the parsing is checked on desktop);
 //! normal desktop builds do not include it.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use url::Url;
@@ -24,6 +31,11 @@ use crate::util::error::AppError;
 
 const ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
 const MAX_BODY: u64 = 4 * 1024 * 1024;
+/// A ten-minute Opus file is well under this; the cap only stops a runaway
+/// server or an endless response from filling the phone's storage.
+const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One client identity. The values mirror what the official app sends; YouTube
 /// accepts slightly old versions, so they only need refreshing if responses
@@ -245,6 +257,15 @@ pub fn resolve(video_id: &str) -> Result<String, AppError> {
 
 /// `resolve` with an explicit codec preference.
 pub fn resolve_with(video_id: &str, preference: Preference) -> Result<String, AppError> {
+    resolve_media(video_id, preference).map(|(picked, _)| picked.url)
+}
+
+/// Resolves a format and returns the User-Agent it was issued for, which the
+/// downloader has to send or Google's CDN answers 403.
+fn resolve_media(
+    video_id: &str,
+    preference: Preference,
+) -> Result<(Picked, &'static str), AppError> {
     let mut last = AppError::unavailable("YouTube would not give out an audio stream.");
     for client in CLIENTS {
         let attempt = ask(client, video_id).and_then(|body| pick_audio_with(&body, preference));
@@ -255,7 +276,7 @@ pub fn resolve_with(video_id: &str, preference: Preference) -> Result<String, Ap
                     &picked.url,
                     vec![("User-Agent".to_owned(), client.user_agent.to_owned())],
                 );
-                return Ok(picked.url);
+                return Ok((picked, client.user_agent));
             }
             Ok(_) => {
                 tracing::debug!(client = client.name, "stream URL refused by the CDN");
@@ -268,6 +289,114 @@ pub fn resolve_with(video_id: &str, preference: Preference) -> Result<String, Ap
         }
     }
     Err(last)
+}
+
+/// Downloads one track's audio into `directory` without yt-dlp or ffmpeg.
+///
+/// The APK bundles yt-dlp's Python package but no ffmpeg binary, so
+/// `--extract-audio` post-processing always fails on Android. The native
+/// resolver already yields the same AAC/Opus URL playback uses; saving those
+/// bytes gives the cache a real media file with no extra runtime.
+pub fn download_audio(video_id: &str, directory: &Path) -> Result<PathBuf, AppError> {
+    if !valid_video_id(video_id) {
+        return Err(AppError::invalid_input("Invalid YouTube video id"));
+    }
+    std::fs::create_dir_all(directory)?;
+
+    let mut last_error = None;
+    for attempt in 0..2 {
+        let (picked, user_agent) = resolve_media(video_id, Preference::AacFirst)?;
+        let extension = extension_for(&picked.mime);
+        let destination = directory.join(format!("{video_id}.{extension}"));
+        match fetch_media(&picked.url, user_agent, &destination) {
+            Ok(()) => return Ok(destination),
+            Err(error) => {
+                let _ = std::fs::remove_file(&destination);
+                tracing::debug!(attempt, %error, "YouTube cache download failed");
+                last_error = Some(error);
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| AppError::network("YouTube download failed.")))
+}
+
+fn valid_video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn extension_for(mime: &str) -> &'static str {
+    if mime.starts_with("audio/mp4") {
+        "m4a"
+    } else if mime.starts_with("audio/webm") {
+        "webm"
+    } else if mime.starts_with("audio/mpeg") {
+        "mp3"
+    } else if mime.starts_with("audio/ogg") {
+        "ogg"
+    } else {
+        // `pick_audio_with` only accepts formats that playback already handles;
+        // unknown-but-audio mime types still get a neutral extension.
+        "audio"
+    }
+}
+
+fn fetch_media(url: &str, user_agent: &str, destination: &Path) -> Result<(), AppError> {
+    if crate::audio::source::validate_stream_url(url).is_err() {
+        return Err(AppError::unavailable(
+            "YouTube returned an untrusted audio URL.",
+        ));
+    }
+    // No global budget: a long transfer must not be cut off part-way (the same
+    // reason the streaming reader uses per-phase timeouts).
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
+            .timeout_recv_response(Some(DOWNLOAD_READ_TIMEOUT))
+            .timeout_per_read(Some(DOWNLOAD_READ_TIMEOUT))
+            .http_status_as_error(false)
+            .max_redirects(4)
+            .build(),
+    );
+    let mut response = agent
+        .get(url)
+        .header("User-Agent", user_agent)
+        .header("Accept-Encoding", "identity")
+        .call()
+        .map_err(|_| AppError::network("Could not reach YouTube's audio server."))?;
+    let status = response.status().as_u16();
+    if !(200..=299).contains(&status) {
+        return Err(AppError::network(format!(
+            "YouTube's audio server answered HTTP {status}."
+        )));
+    }
+
+    let mut file = std::fs::File::create(destination)?;
+    let mut reader = response.body_mut().as_reader();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut written = 0u64;
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|_| AppError::network("YouTube's audio download was interrupted."))?;
+        if read == 0 {
+            break;
+        }
+        written += read as u64;
+        if written > MAX_DOWNLOAD_BYTES {
+            return Err(AppError::network(
+                "That YouTube track is too large to cache.",
+            ));
+        }
+        file.write_all(&buffer[..read])?;
+    }
+    file.sync_all()?;
+    if written == 0 {
+        return Err(AppError::network("YouTube sent an empty audio response."));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -360,5 +489,21 @@ mod tests {
         let body = request_body(&CLIENTS[0], "dQw4w9WgXcQ");
         assert_eq!(body["videoId"], "dQw4w9WgXcQ");
         assert_eq!(body["context"]["client"]["clientName"], "ANDROID_VR");
+    }
+
+    #[test]
+    fn cache_downloads_use_the_container_extension_of_the_picked_format() {
+        assert_eq!(extension_for("audio/mp4; codecs=\"mp4a.40.2\""), "m4a");
+        assert_eq!(extension_for("audio/webm; codecs=\"opus\""), "webm");
+        assert_eq!(extension_for("audio/mpeg"), "mp3");
+        assert_eq!(extension_for("audio/ogg"), "ogg");
+    }
+
+    #[test]
+    fn cache_downloads_reject_ids_that_could_escape_the_cache_directory() {
+        assert!(valid_video_id("dQw4w9WgXcQ"));
+        assert!(!valid_video_id("../../etc/passwd"));
+        assert!(!valid_video_id("short"));
+        assert!(!valid_video_id("dQw4w9WgXc/"));
     }
 }
