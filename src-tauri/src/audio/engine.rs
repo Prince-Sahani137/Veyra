@@ -37,9 +37,7 @@ fn remote_buffer_target_frames(sample_rate: u32) -> u64 {
 }
 
 fn next_remote_buffer_target_frames(current: u64) -> u64 {
-    current
-        .saturating_mul(2)
-        .min((RING_FRAMES as u64) * 3 / 4)
+    current.saturating_mul(2).min((RING_FRAMES as u64) * 3 / 4)
 }
 /// Bounded device recovery. The first attempt is immediate; later ones back
 /// off for up to 3 s because after a Bluetooth sink drops, PipeWire/PulseAudio
@@ -1080,7 +1078,12 @@ impl EngineWorker {
             .current()
             .and_then(|index| self.queue.get(index))
             .map(|track| (track.clone(), position_ms, !was_playing));
-        tracing::info!(attempts, fell_back_to_default, output_changed, "audio output recovered");
+        tracing::info!(
+            attempts,
+            fell_back_to_default,
+            output_changed,
+            "audio output recovered"
+        );
         if output_changed {
             self.sink
                 .send(PlayerEvent::Error(AppError::audio_device_lost(
@@ -2518,7 +2521,9 @@ mod tests {
         )
         .expect("engine");
         handle.play(vec![track()], 0).expect("play");
-        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Playing);
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+        });
 
         let previous_count = events.states.lock().expect("states").len();
         backend.lock().expect("backend").disconnect();
@@ -2542,7 +2547,10 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
 
-        assert!(recovered, "playback did not resume after rebuilding the output");
+        assert!(
+            recovered,
+            "playback did not resume after rebuilding the output"
+        );
         assert!(
             events.errors.lock().expect("errors").is_empty(),
             "recovery on the same output must not report a device-disconnected warning"
@@ -2818,7 +2826,12 @@ mod tests {
         .expect("engine should use the system default");
 
         assert_eq!(
-            handle.snapshot().expect("snapshot").output_device.unwrap().id,
+            handle
+                .snapshot()
+                .expect("snapshot")
+                .output_device
+                .unwrap()
+                .id,
             "default"
         );
         assert!(
