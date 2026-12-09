@@ -1,4 +1,4 @@
-name: CI
+name: CI (Linux and Windows)
 
 on:
   push:
