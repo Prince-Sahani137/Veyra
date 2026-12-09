@@ -150,7 +150,7 @@ export function TitleBar() {
   const header = (
     <header
       data-tauri-drag-region={isAndroid() ? undefined : true}
-      className="safe-top relative flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
+      className="safe-top relative flex h-14 w-full shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
     >
       <div
         data-tauri-drag-region={isAndroid() ? undefined : true}
