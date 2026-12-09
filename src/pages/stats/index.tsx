@@ -91,6 +91,26 @@ export function StatsPage() {
           <EmptyState icon={BarChart3} title="No counted plays yet" description="Listen to a song for about half its length and it will show up here." />
         ) : (
           <div className="space-y-10">
+            <section aria-label="Listening activity for the last seven days" className="max-w-[720px] rounded-[14px] border border-line bg-surface p-4">
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-[14px] font-semibold text-ink">Listening activity</h2>
+                  <p className="mt-0.5 text-[11px] text-ink-3">Last 7 days · minutes listened per day</p>
+                </div>
+                <span className="text-[11px] text-ink-3">Today</span>
+              </div>
+              <div className="grid h-32 grid-cols-7 items-end gap-3" role="img" aria-label={`Listening minutes over the last seven days: ${days.map((day) => `${day.letter} ${day.value} minutes`).join(", ")}`}>
+                {days.map((day, index) => (
+                  <div key={index} className="flex h-full min-w-0 flex-col items-center justify-end gap-2">
+                    <span className="text-[10px] tabular-nums text-ink-3">{day.value > 0 ? day.value : ""}</span>
+                    <div className="flex h-full w-full items-end">
+                      <div title={`${day.letter}: ${day.value} min`} className="w-full rounded-t-[5px]" style={{ height: `${Math.max(5, Math.round((day.value / day.max) * 100))}%`, background: day.value === 0 ? "var(--panel-2)" : `color-mix(in srgb, var(--accent) ${day.today ? 100 : 55}%, transparent)` }} />
+                    </div>
+                    <span className={`text-[10px] ${day.today ? "font-semibold text-accent" : "text-ink-3"}`}>{day.letter}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
             <div className="grid max-w-[720px] grid-cols-1 gap-3 sm:grid-cols-3">
               <Figure label="Plays" value={String(totalPlays)} />
               <Figure label="Time listened" value={hours(totalListenedMs)} />
