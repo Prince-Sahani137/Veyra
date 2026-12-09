@@ -51,7 +51,7 @@ fn ranked_ytmusic_ids(songs: &[SongStat]) -> Vec<String> {
             match reference {
                 PlayRef::Provider { track }
                     if track.provider == ProviderId::YtMusic
-                        && !track.id.is_empty()
+                        && valid_video_id(&track.id)
                         && seen.insert(track.id.clone()) =>
                 {
                     Some(track.id)
@@ -61,6 +61,13 @@ fn ranked_ytmusic_ids(songs: &[SongStat]) -> Vec<String> {
         })
         .take(CACHE_LIMIT)
         .collect()
+}
+
+fn valid_video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 fn reconcile(
