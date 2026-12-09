@@ -2672,12 +2672,10 @@ mod tests {
         .expect("fallback engine");
         let snapshot = handle.snapshot().expect("snapshot");
         assert_eq!(snapshot.output_device.expect("device").id, "default");
-        assert!(errors
-            .lock()
-            .expect("errors")
-            .iter()
-            .any(|error| error.code() == "AUDIO_DEVICE_LOST"
-                && error.to_string().contains("saved audio output")));
+        assert!(
+            errors.lock().expect("errors").is_empty(),
+            "stale saved-device fallback must not emit a false disconnection error"
+        );
         assert!(saved.lock().expect("writes").is_empty());
         handle
             .set_device(Some("headphones".into()))
@@ -2855,7 +2853,9 @@ mod tests {
         )
         .expect("engine");
         handle.play(vec![track()], 0).expect("play");
-        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Playing);
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+        });
 
         inner.lock().expect("backend").disconnect();
         wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Playing);
@@ -3102,12 +3102,10 @@ mod tests {
             writes.lock().expect("writes").as_slice(),
             &[Some("headphones".into())]
         );
-        assert!(events
-            .errors
-            .lock()
-            .expect("errors")
-            .iter()
-            .any(|error| error.contains("saved preference is kept")));
+        assert!(
+            events.errors.lock().expect("errors").is_empty(),
+            "automatic fallback must not report a false device-disconnected error"
+        );
     }
 
     fn recorder() -> (PlayRecorder, Arc<Mutex<Vec<String>>>) {
