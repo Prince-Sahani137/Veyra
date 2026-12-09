@@ -882,12 +882,12 @@ mod tests {
             }
             loop {
                 let mut header = String::new();
-                if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\\r\\n" {
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
                     break;
                 }
             }
 
-            let head = b"HTTP/1.1 206 Partial Content\\r\\nContent-Length: 64\\r\\nContent-Range: bytes 0-63/64\\r\\nAccept-Ranges: bytes\\r\\nConnection: close\\r\\n\\r\\n";
+            let head = b"HTTP/1.1 206 Partial Content\r\nContent-Length: 64\r\nContent-Range: bytes 0-63/64\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n";
             if stream.write_all(head).is_err() || stream.write_all(&[7u8; 16]).is_err() {
                 return;
             }
