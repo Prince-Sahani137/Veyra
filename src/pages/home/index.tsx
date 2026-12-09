@@ -38,7 +38,7 @@ import {
   trackKey,
   type HeroPool,
 } from "@/utils/discovery";
-import { homeGreeting, shortDate } from "@/utils/format";
+import { shortDate } from "@/utils/format";
 import {
   becauseYouListen,
   madeForYou,
