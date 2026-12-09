@@ -1,127 +1,223 @@
 /*
- * Veyra — studio monochrome.
+ * Veyra — Liquid Glass studio tokens (aligned with Stitch design reference).
  *
- * Two themes, one accent rule: playback is the only place colour appears.
- * Dark is true black; light is true white. Everything else is a neutral
- * surface separated by hairlines, never by glow or gradient.
+ * Dark: obsidian → deep-charcoal → graphite elevations.
+ * Light: surface-container scales.
+ * Accent: single accent colour (#E2E5EA), playback only.
+ * Glass: two levels (glass-l1, glass-l2) with precise shadows.
  */
 :root {
   color-scheme: dark;
 
-  /* canvas — true black, layered by elevation */
-  --canvas: #000000;
-  --canvas-deep: #050506;
-  --surface: #0b0b0d;
-  --raised: #161619;
-  --panel: #0b0b0d;
-  --panel-2: #111114;
+  /* === Dark theme — obsidian/charcoal/graphite stack === */
+  --obsidian: #090b0f;
+  --deep-charcoal: #10151b;
+  --graphite: #181e27;
+  --soft-silver: #c9cdd4;
+  --silver-highlight: #f4f5f7;
 
-  --hover: rgba(255, 255, 255, 0.06);
-  --nav-active: rgba(255, 255, 255, 0.1);
+  /* Canvas layers (dark) */
+  --canvas: var(--obsidian);
+  --canvas-deep: var(--deep-charcoal);
+  --surface: var(--graphite);
+  --raised: var(--graphite);
+  --panel: var(--graphite);
+  --panel-2: var(--graphite);
 
-  /* ink */
-  --ink: #f5f5f5;
-  --ink-2: #a1a1aa;
-  --ink-3: #71717a;
+  /* Glass surface layers (dark) */
+  --surface-container-lowest: var(--obsidian);
+  --surface-container-low: var(--deep-charcoal);
+  --surface-container: #161c24;
+  --surface-container-high: #1d242e;
+  --surface-container-highest: #262f3b;
 
-  /* lines */
-  --line: rgba(255, 255, 255, 0.1);
-  --line-strong: rgba(255, 255, 255, 0.18);
-  --glass-1: rgba(255, 255, 255, 0.03);
-  --glass-2: rgba(255, 255, 255, 0.05);
-  --glass-3: rgba(255, 255, 255, 0.07);
-  --glass-highlight: rgba(255, 255, 255, 0.1);
-  --glass-border: rgba(255, 255, 255, 0.1);
+  /* Ink (dark) */
+  --ink: #f3f4f6;
+  --ink-2: var(--soft-silver);
+  --ink-3: var(--soft-silver);
+  --on-surface-variant: var(--soft-silver);
 
-  /* blurred artwork behind the Home hero */
-  --hero-wash: 0.3;
+  /* Lines (dark) */
+  --line: var(--dark-outline-variant);
+  --line-strong: var(--dark-outline);
 
-  /* accent — white marks playback on black */
-  --accent: #ffffff;
-  --accent-hover: #e4e4e7;
-  --accent-soft: rgba(255, 255, 255, 0.14);
-  --on-accent: #000000;
+  /* Glass tokens (dark) — two levels */
+  --glass-l1-bg: var(--surface-container-lowest);
+  --glass-l2-bg: var(--surface-container-low);
+  --glass-border: var(--dark-outline-variant);
+  --glass-highlight: rgba(255, 255, 255, 0.14);
 
-  /* secondary neutrals (kept for existing references) */
-  --lavender: #a1a1aa;
-  --violet: #8b8b93;
-  --teal: #9ca3af;
-  --iris-1: #ffffff;
-  --iris-2: #d4d4d8;
-  --iris-3: #a1a1aa;
+  /* Legacy glass refs (kept for backward compat) */
+  --glass-1: rgba(255, 255, 255, 0.035);
+  --glass-2: rgba(255, 255, 255, 0.06);
+  --glass-3: rgba(255, 255, 255, 0.09);
 
-  /* status */
-  --success: #4ade80;
-  --warning: #fbbf24;
-  --danger: #f87171;
+  /* Accent — single colour, playback only */
+  --accent: #e2e5ea;
+  --accent-hover: #f4f5f7;
+  --accent-soft: rgba(226, 229, 234, 0.16);
+  --on-accent: #0d1015;
 
-  /* geometry */
+  /* Status */
+  --success: #4ca874;
+  --on-success: #071a0f;
+  --warning: #a5a9b0;
+  --on-warning: #0d1015;
+  --danger: #d95d5d;
+  --on-error: #1e1e1e;
+
+  /* Legacy neutrals (kept for existing refs) */
+  --lavender: var(--soft-silver);
+  --violet: var(--soft-silver);
+  --teal: var(--soft-silver);
+  --iris-1: var(--silver-highlight);
+  --iris-2: var(--soft-silver);
+  --iris-3: var(--soft-silver);
+
+  /* Dark outline tokens */
+  --dark-outline: #747b85;
+  --dark-outline-variant: #2b333f;
+
+  /* Geometry */
   --radius-xs: 6px;
   --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
   --radius-2xl: 24px;
   --radius-card: 16px;
 
-  /* elevation — hairline first, shadow second */
-  --elev-1: 0 10px 28px -18px rgba(0, 0, 0, 0.75);
-  --elev-2: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 18px 48px -28px rgba(0, 0, 0, 0.8);
+  /* Elevation — precise glass shadows (dark) */
+  --elev-1: inset 0 1px 0 0 rgba(255, 255, 255, 0.14), 0 20px 48px -12px rgba(0, 0, 0, 0.65);
+  --elev-2: inset 0 1px 0 0 rgba(255, 255, 255, 0.10), 0 12px 32px -10px rgba(0, 0, 0, 0.45);
   --elev-3: 0 28px 70px -30px rgba(0, 0, 0, 0.85);
-  --elev-menu: 0 18px 44px -18px rgba(0, 0, 0, 0.8);
+  --elev-menu: inset 0 1px 0 0 rgba(255, 255, 255, 0.10), 0 12px 32px -10px rgba(0, 0, 0, 0.45);
 
-  /* motion */
+  /* Motion */
   --dur-fast: 120ms;
   --dur-base: 180ms;
   --dur-slow: 280ms;
-  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --dur-search: 200ms;
+  --dur-nav: 240ms;
+  --dur-sidebar: 300ms;
+  --dur-artwork: 320ms;
+  --dur-panel: 320ms;
+  --dur-player-expand: 420ms;
+  --dur-player-collapse: 420ms;
+
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Spacing scale (Stitch) */
+  --space-gutter-xs: 4px;
+  --space-gutter-sm: 8px;
+  --space-gutter-md: 12px;
+  --space-gutter-lg: 16px;
+  --space-gutter-xl: 24px;
+  --space-section: 32px;
+  --space-page-margin: 28px;
+
+  /* Light theme — Material 3 surface container scale */
+  --light-primary: #1e222a;
+  --light-on-primary: #ffffff;
+  --light-primary-container: #dde1e7;
+  --light-on-primary-container: #161920;
+  --light-secondary: #5a5d64;
+  --light-on-secondary: #ffffff;
+  --light-secondary-container: #e3e5e8;
+  --light-on-secondary-container: #2c2f35;
+  --light-background: #f4f5f7;
+  --light-on-background: #161920;
+  --light-surface: #f4f5f7;
+  --light-on-surface: #161920;
+  --light-surface-container-lowest: #ffffff;
+  --light-surface-container-low: #eceef1;
+  --light-surface-container: #e3e6ea;
+  --light-surface-container-high: #dadde3;
+  --light-surface-container-highest: #d0d4dc;
+  --light-on-surface-variant: #525760;
+  --light-outline: #6c7079;
+  --light-outline-variant: #ccd0d6;
+
+  --light-accent: var(--accent);
+  --light-on-accent: var(--on-accent);
+  --light-success: var(--success);
+  --light-on-success: var(--on-success);
+  --light-warning: var(--warning);
+  --light-on-warning: var(--on-warning);
+  --light-danger: var(--danger);
+  --light-on-error: var(--on-error);
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  --canvas: #ffffff;
-  --canvas-deep: #f4f4f5;
-  --surface: #fafafa;
-  --raised: #f0f0f1;
-  --panel: #ffffff;
-  --panel-2: #f4f4f5;
+  /* Canvas layers (light) */
+  --canvas: var(--light-background);
+  --canvas-deep: var(--light-surface-container-low);
+  --surface: var(--light-surface-container);
+  --raised: var(--light-surface-container-high);
+  --panel: var(--light-surface);
+  --panel-2: var(--light-surface-container-high);
 
-  --hover: rgba(0, 0, 0, 0.05);
-  --nav-active: rgba(0, 0, 0, 0.08);
+  /* Glass surface layers (light) */
+  --surface-container-lowest: var(--light-surface-container-lowest);
+  --surface-container-low: var(--light-surface-container-low);
+  --surface-container: var(--light-surface-container);
+  --surface-container-high: var(--light-surface-container-high);
+  --surface-container-highest: var(--light-surface-container-highest);
 
-  --ink: #09090b;
-  --ink-2: #52525b;
-  --ink-3: #71717a;
+  /* Ink (light) */
+  --ink: var(--light-on-surface);
+  --ink-2: var(--light-on-surface-variant);
+  --ink-3: var(--light-on-surface-variant);
+  --on-surface-variant: var(--light-on-surface-variant);
 
-  --line: rgba(0, 0, 0, 0.1);
-  --line-strong: rgba(0, 0, 0, 0.18);
+  /* Lines (light) */
+  --line: var(--light-outline-variant);
+  --line-strong: var(--light-outline);
+
+  /* Glass tokens (light) — two levels */
+  --glass-l1-bg: var(--light-surface-container-lowest);
+  --glass-l2-bg: var(--light-surface-container-low);
+  --glass-border: var(--light-outline-variant);
+  --glass-highlight: rgba(226, 229, 234, 0.16);
+
+  /* Legacy glass refs */
   --glass-1: rgba(255, 255, 255, 0.55);
   --glass-2: rgba(255, 255, 255, 0.68);
   --glass-3: rgba(255, 255, 255, 0.78);
-  --glass-highlight: rgba(255, 255, 255, 0.95);
-  --glass-border: rgba(0, 0, 0, 0.1);
 
-  --hero-wash: 0.1;
+  /* Accent (light uses same accent) */
+  --accent: #e2e5ea;
+  --accent-hover: #f4f5f7;
+  --accent-soft: rgba(226, 229, 234, 0.16);
+  --on-accent: #0d1015;
 
-  --accent: #000000;
-  --accent-hover: #27272a;
-  --accent-soft: rgba(0, 0, 0, 0.1);
-  --on-accent: #ffffff;
+  /* Status (light) */
+  --success: #4ca874;
+  --on-success: #071a0f;
+  --warning: #a5a9b0;
+  --on-warning: #0d1015;
+  --danger: #d95d5d;
+  --on-error: #1e1e1e;
 
-  --lavender: #52525b;
-  --violet: #3f3f46;
-  --teal: #52525b;
-  --iris-1: #000000;
-  --iris-2: #3f3f46;
-  --iris-3: #52525b;
+  /* Legacy neutrals */
+  --lavender: var(--light-on-surface-variant);
+  --violet: var(--light-on-surface-variant);
+  --teal: var(--light-on-surface-variant);
+  --iris-1: var(--light-surface-container-lowest);
+  --iris-2: var(--light-surface-container-low);
+  --iris-3: var(--light-surface-container);
 
-  --success: #16a34a;
-  --warning: #d97706;
-  --danger: #dc2626;
+  /* Light outline tokens */
+  --dark-outline: var(--light-outline);
+  --dark-outline-variant: var(--light-outline-variant);
 
-  --elev-1: 0 10px 28px -18px rgba(0, 0, 0, 0.22);
-  --elev-2: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 18px 48px -28px rgba(0, 0, 0, 0.2);
-  --elev-3: 0 28px 70px -30px rgba(0, 0, 0, 0.24);
-  --elev-menu: 0 18px 44px -18px rgba(0, 0, 0, 0.2);
+  /* Elevation — precise glass shadows (light) */
+  --elev-1: inset 0 1px 0 0 rgba(255, 255, 255, 0.85), 0 20px 44px -12px rgba(24, 26, 31, 0.14);
+  --elev-2: inset 0 1px 0 0 rgba(255, 255, 255, 0.75), 0 10px 28px -10px rgba(24, 26, 31, 0.09);
+  --elev-3: 0 28px 70px -30px rgba(24, 26, 31, 0.24);
+  --elev-menu: inset 0 1px 0 0 rgba(255, 255, 255, 0.75), 0 10px 28px -10px rgba(24, 26, 31, 0.09);
 }

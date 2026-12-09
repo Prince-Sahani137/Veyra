@@ -1,36 +1,11 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Laptop, Minus, Moon, Square, Sun, X } from "lucide-react";
+import { Copy, Minus, Square, Sun, X, Search, SunMoon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Link } from "react-router-dom";
 
-import { GlobalSearch } from "@/components/layout/GlobalSearch";
-import GlassSurface from "@/components/common/GlassSurface.jsx";
 import { useUiStore } from "@/stores/uiStore";
 import { isAndroid, isTauri } from "@/utils/env";
-
-const PAGE_TITLES: Record<string, string> = {
-  "": "Home",
-  discover: "Discover",
-  search: "Search",
-  library: "Library",
-  liked: "Liked Songs",
-  playlists: "Playlists",
-  albums: "Albums",
-  artists: "Artists",
-  recent: "Recently Played",
-  stats: "Stats",
-  album: "Album",
-  artist: "Artist",
-  playlist: "Playlist",
-  queue: "Queue",
-  settings: "Settings",
-};
-
-function usePageTitle(): string {
-  const { pathname } = useLocation();
-  const segment = pathname.split("/")[1] ?? "";
-  return PAGE_TITLES[segment] ?? "Veyra";
-}
+import { cn } from "@/utils/cn";
 
 function useMaximized(): boolean {
   const [maximized, setMaximized] = useState(false);
@@ -76,41 +51,44 @@ function WindowControls({ maximized }: { maximized: boolean }) {
     void action(getCurrentWindow()).catch(() => undefined);
   };
 
-  const buttonClass =
-    "grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink";
+  const buttonClass = cn(
+    "grid h-7 w-7 place-items-center rounded text-ink-3",
+    "transition-colors duration-fast ease-button",
+    "hover:bg-hover hover:text-ink"
+  );
 
   return (
     <div className="flex items-center gap-0.5">
       <button
         type="button"
-        aria-label="Minimise window"
-        title="Minimise"
+        aria-label="Minimize window"
+        title="Minimize"
         className={buttonClass}
         onClick={withWindow((win) => win.minimize())}
       >
-        <Minus size={14} strokeWidth={2} aria-hidden />
+        <Minus size={12} strokeWidth={2} aria-hidden />
       </button>
       <button
         type="button"
-        aria-label={maximized ? "Restore window" : "Maximise window"}
-        title={maximized ? "Restore" : "Maximise"}
+        aria-label={maximized ? "Restore window" : "Maximize window"}
+        title={maximized ? "Restore" : "Maximize"}
         className={buttonClass}
         onClick={withWindow((win) => win.toggleMaximize())}
       >
         {maximized ? (
-          <Copy size={12} strokeWidth={2} aria-hidden />
+          <Copy size={10} strokeWidth={2} aria-hidden />
         ) : (
-          <Square size={11} strokeWidth={2} aria-hidden />
+          <Square size={10} strokeWidth={2} aria-hidden />
         )}
       </button>
       <button
         type="button"
         aria-label="Close window"
         title="Close"
-        className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-[#c4453f] hover:text-white"
+        className="grid h-7 w-7 place-items-center rounded text-ink-3 transition-colors duration-fast ease-button hover:bg-danger hover:text-on-error"
         onClick={withWindow((win) => win.close())}
       >
-        <X size={14} strokeWidth={2} aria-hidden />
+        <X size={12} strokeWidth={2} aria-hidden />
       </button>
     </div>
   );
@@ -130,66 +108,90 @@ function ThemeToggle() {
         const current = document.documentElement.dataset.theme === "light" ? "light" : "dark";
         setTheme(current === "dark" ? "light" : "dark");
       }}
-      className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+      className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-hover/50 border border-line/50 text-ink-3 transition-colors duration-fast ease-button hover:text-ink hover:border-accent/50"
     >
-      {theme === "system" ? (
-        <Laptop size={15} strokeWidth={1.7} aria-hidden />
-      ) : resolvedTheme === "dark" ? (
-        <Sun size={15} strokeWidth={1.7} aria-hidden />
-      ) : (
-        <Moon size={15} strokeWidth={1.7} aria-hidden />
-      )}
+      <SunMoon size={14} strokeWidth={1.7} aria-hidden />
+      <span className="font-label text-label-md">Theme</span>
     </button>
   );
 }
 
+function AudioStatus() {
+  return (
+    <span className="hidden xl:inline-flex items-center gap-1.5 font-mono text-mono-sm text-ink-3 px-3 py-1 rounded-full bg-hover/50 border border-line/50">
+      <span className="w-1.5 h-1.5 rounded-full bg-success" aria-hidden />
+      24-bit · WASAPI
+    </span>
+  );
+}
+
 export function TitleBar() {
-  const title = usePageTitle();
   const maximized = useMaximized();
 
   const header = (
     <header
       data-tauri-drag-region={isAndroid() ? undefined : true}
-      className="safe-top relative flex h-14 w-full shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
+      className={cn(
+        "safe-top sticky top-0 z-30",
+        "flex h-11 w-full shrink-0 items-center justify-between gap-4",
+        "px-gutter-lg",
+        "glass-l1",
+        "border-b border-line",
+        "backdrop-blur-xl"
+      )}
     >
       <div
         data-tauri-drag-region={isAndroid() ? undefined : true}
-        className="flex min-w-0 select-none items-center gap-2.5"
+        className="flex items-center gap-gutter-md"
       >
-        <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
-          {title}
-        </span>
-        <span className="hidden text-[11px] text-ink-3 sm:inline" aria-hidden>
-          /
-        </span>
-        <span className="hidden truncate text-[11.5px] text-ink-3 sm:inline">Your library</span>
+        <button
+          id="sidebar-toggle"
+          type="button"
+          aria-label="Toggle sidebar"
+          className="inline-flex items-center justify-center w-7 h-7 rounded text-ink-3 transition-colors duration-fast ease-button hover:text-ink hover:bg-hover"
+        >
+          <Search size={14} strokeWidth={1.7} aria-hidden />
+        </button>
+        <div className="flex items-center gap-gutter-sm">
+          <div className="w-5 h-5 rounded-sm bg-accent flex items-center justify-center text-on-accent">
+            <Sun size={12} strokeWidth={2} aria-hidden />
+          </div>
+          <span className="font-title text-title-md text-ink tracking-tight">Veyra</span>
+        </div>
       </div>
 
-      <div className="flex items-center gap-2">
-        <GlobalSearch />
+      {/* Global Search Trigger */}
+      <div className="flex-1 max-w-md">
+        <Link
+          to="/search"
+          className={cn(
+            "w-full flex items-center justify-between gap-gutter-md",
+            "px-gutter-md py-1 rounded-full",
+            "bg-surface-container/80 border border-line/50",
+            "text-ink-3 transition-colors duration-search ease-search",
+            "hover:border-accent/50"
+          )}
+        >
+          <span className="flex items-center gap-gutter-sm">
+            <Search size={14} strokeWidth={1.7} aria-hidden />
+            <span className="font-body text-body-md">Search tracks, albums, artists, or local files</span>
+          </span>
+          <span className="font-mono text-mono-sm px-gutter-xs py-0.5 rounded-sm bg-hover/50 border border-line/50">Ctrl K</span>
+        </Link>
+      </div>
+
+      {/* Contextual Status & Window Controls */}
+      <div className="flex items-center gap-gutter-sm">
         <ThemeToggle />
-        {!isTauri() && !isAndroid() && (
-          <span className="hidden text-[11px] text-ink-3 lg:inline">Preview</span>
-        )}
-        <WindowControls maximized={maximized} />
+        <AudioStatus />
+        <div className="flex items-center gap-gutter-xs pl-gutter-sm border-l border-line/50">
+          <WindowControls maximized={maximized} />
+        </div>
       </div>
     </header>
   );
 
   if (isAndroid()) return header;
 
-  return (
-    <GlassSurface
-      width="100%"
-      height="calc(3.5rem + env(safe-area-inset-top, 0px))"
-      borderRadius={0}
-      refraction={false}
-      blur={16}
-      backgroundOpacity={0.14}
-      saturation={1.2}
-      className="desktop-glass-surface w-full shrink-0"
-    >
-      {header}
-    </GlassSurface>
-  );
+  return header;
 }

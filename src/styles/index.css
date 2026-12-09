@@ -10,6 +10,7 @@
  * a colour.
  */
 @theme inline {
+  /* --- Colour --- */
   --color-canvas: var(--canvas);
   --color-canvas-deep: var(--canvas-deep);
   --color-surface: var(--surface);
@@ -22,6 +23,7 @@
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
+  --color-on-surface-variant: var(--on-surface-variant);
 
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
@@ -39,20 +41,130 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
 
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  /* Glass levels (new) */
+  --color-glass-l1: var(--glass-l1-bg);
+  --color-glass-l2: var(--glass-l2-bg);
+  --color-glass-border: var(--glass-border);
+  --color-glass-highlight: var(--glass-highlight);
 
-  /* layout rhythm */
-  --spacing-page: 1.5rem;
-  --spacing-gutter: 1.5rem;
-  --spacing-section: 2.5rem;
-  --spacing-card: 0.75rem;
+  /* Surface containers (new) */
+  --color-surface-container-lowest: var(--surface-container-lowest);
+  --color-surface-container-low: var(--surface-container-low);
+  --color-surface-container: var(--surface-container);
+  --color-surface-container-high: var(--surface-container-high);
+  --color-surface-container-highest: var(--surface-container-highest);
 
+  /* Legacy glass (kept for compat) */
+  --color-glass-1: var(--glass-1);
+  --color-glass-2: var(--glass-2);
+  --color-glass-3: var(--glass-3);
+
+  /* --- Typography (Stitch scale) --- */
+  --font-display: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-headline: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-title: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-label: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Source Code Pro", ui-monospace, monospace;
+
+  --text-display-lg: 44px;
+  --text-display-lg--line-height: 50px;
+  --text-display-lg--letter-spacing: -0.5px;
+  --text-display-lg--font-weight: 700;
+
+  --text-headline-lg: 28px;
+  --text-headline-lg--line-height: 34px;
+  --text-headline-lg--letter-spacing: -0.25px;
+  --text-headline-lg--font-weight: 600;
+
+  --text-headline-md: 22px;
+  --text-headline-md--line-height: 28px;
+  --text-headline-md--letter-spacing: -0.15px;
+  --text-headline-md--font-weight: 600;
+
+  --text-title-lg: 18px;
+  --text-title-lg--line-height: 24px;
+  --text-title-lg--letter-spacing: 0px;
+  --text-title-lg--font-weight: 600;
+
+  --text-title-md: 15px;
+  --text-title-md--line-height: 20px;
+  --text-title-md--letter-spacing: 0px;
+  --text-title-md--font-weight: 600;
+
+  --text-body-lg: 15px;
+  --text-body-lg--line-height: 22px;
+  --text-body-lg--letter-spacing: 0px;
+  --text-body-lg--font-weight: 400;
+
+  --text-body-md: 13px;
+  --text-body-md--line-height: 19px;
+  --text-body-md--letter-spacing: 0px;
+  --text-body-md--font-weight: 400;
+
+  --text-label-lg: 13px;
+  --text-label-lg--line-height: 18px;
+  --text-label-lg--letter-spacing: 0.1px;
+  --text-label-lg--font-weight: 600;
+
+  --text-label-md: 12px;
+  --text-label-md--line-height: 16px;
+  --text-label-md--letter-spacing: 0.1px;
+  --text-label-md--font-weight: 500;
+
+  --text-label-sm: 11px;
+  --text-label-sm--line-height: 14px;
+  --text-label-sm--letter-spacing: 0.2px;
+  --text-label-sm--font-weight: 500;
+
+  --text-mono-sm: 11px;
+  --text-mono-sm--line-height: 16px;
+  --text-mono-sm--letter-spacing: 0px;
+  --text-mono-sm--font-weight: 500;
+
+  /* --- Spacing (Stitch scale) --- */
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 12px;
+  --spacing-gutter-lg: 16px;
+  --spacing-gutter-xl: 24px;
+  --spacing-section: 32px;
+  --spacing-page: 28px;
+  --spacing-card: 12px;
+
+  /* --- Radius --- */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 24px;
   --radius-card: 16px;
+  --radius-full: 9999px;
 
+  /* --- Elevation (glass shadows) --- */
   --shadow-artwork: var(--elev-1);
   --shadow-panel: var(--elev-2);
   --shadow-float: var(--elev-3);
   --shadow-menu: var(--elev-menu);
+
+  /* Glass level shadows */
+  --shadow-glass-l1: var(--elev-1);
+  --shadow-glass-l2: var(--elev-2);
+
+  /* --- Transitions (Stitch timings) --- */
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 280ms;
+  --duration-search: 200ms;
+  --duration-nav: 240ms;
+  --duration-sidebar: 300ms;
+  --duration-artwork: 320ms;
+  --duration-panel: 320ms;
+  --duration-player-expand: 420ms;
+  --duration-player-collapse: 420ms;
+
+  --ease-button: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 }

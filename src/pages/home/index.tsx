@@ -13,6 +13,7 @@ import {
   MixTile,
   TrackCard,
   TrackRow,
+  QuickAccessGrid,
 } from "@/components/home/HomeCards";
 import { HomeSection, Rail } from "@/components/home/HomeSection";
 import { useDiscoveryPool } from "@/hooks/useDiscoveryPool";
@@ -166,6 +167,7 @@ export function HomePage() {
         ) : (
           <>
         {hero && <HeroPanel label={hero.label} tracks={hero.tracks} onRadio={() => void startRadio()} />}
+        <QuickAccessGrid />
 
         {!nothing && (
           <HomeSection

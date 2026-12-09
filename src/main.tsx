@@ -9,10 +9,18 @@ import { isDemoEnabled } from "@/utils/env";
 import "@/styles/index.css";
 
 // WebKitGTK needs a lighter glass treatment than Chromium/WebView2. Mark only
-// the native Linux desktop webview so browser previews, Windows and Android
-// retain the full Liquid Glass styling.
+// the native Linux desktop webview so browser previews and Android retain
+// their existing styling.
 if (isTauri() && /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent)) {
   document.documentElement.dataset.tauriLinux = "true";
+}
+
+// WebView2 runs over an opaque window, so the desktop shell paints its own
+// soft aurora behind the glass layer to keep surfaces from flattening into
+// the canvas. Scoped to native Windows; browser previews and Android are not
+// touched.
+if (isTauri() && /Windows/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent)) {
+  document.documentElement.dataset.tauriWindows = "true";
 }
 
 if (isDemoEnabled()) {

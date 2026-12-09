@@ -1,4 +1,4 @@
-import { Play } from "lucide-react";
+import { Flame, Heart, Library, Disc, Mic2, Play, Flame as FlameIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -265,5 +265,87 @@ export function InfoNote({ children }: { children: ReactNode }) {
     <p className="rounded-[12px] border border-line bg-surface px-4 py-3 text-[12.5px] leading-relaxed text-ink-2">
       {children}
     </p>
+  );
+}
+
+/** Quick Access tiles grid (Stitch design). */
+export function QuickAccessGrid() {
+  const tiles = [
+    {
+      to: "/library",
+      label: "Most Played",
+      count: "Top 50 tracks",
+      icon: Flame,
+      variant: "primary",
+      size: "large",
+    },
+    {
+      to: "/liked",
+      label: "Liked",
+      count: "142",
+      icon: Heart,
+      variant: "secondary",
+    },
+    {
+      to: "/library",
+      label: "Library",
+      count: "1,284",
+      icon: Library,
+      variant: "tertiary",
+    },
+    {
+      to: "/albums",
+      label: "Albums",
+      count: "118",
+      icon: Disc,
+      variant: "tertiary",
+    },
+    {
+      to: "/artists",
+      label: "Artists",
+      count: "94",
+      icon: Mic2,
+      variant: "tertiary",
+    },
+    {
+      to: "/playlists",
+      label: "Playlists",
+      count: "27",
+      icon: FlameIcon,
+      variant: "tertiary",
+    },
+  ];
+
+  return (
+    <section aria-labelledby="quick-access-heading" className="flex flex-col gap-gutter-md">
+      <h2 id="quick-access-heading" className="font-headline text-headline-md text-ink">Quick Access</h2>
+      <div className="quick-access-grid">
+        {tiles.map((tile) => (
+          <Link
+            key={tile.to}
+            to={tile.to}
+            className={cn(
+              "quick-access-tile",
+              tile.size === "large" && "lg:col-span-2"
+            )}
+          >
+            <div
+              className={cn(
+                "icon-wrap",
+                tile.variant === "primary" && "primary large",
+                tile.variant === "secondary" && "secondary",
+                tile.variant === "tertiary" && "tertiary"
+              )}
+            >
+              <tile.icon size={tile.size === "large" ? 24 : 20} strokeWidth={1.7} aria-hidden />
+            </div>
+            <div className="label min-w-0">
+              <p className="font-title text-title-md text-ink truncate">{tile.label}</p>
+              <p className="font-label text-label-md text-ink-2 tabular-nums truncate">{tile.count}</p>
+            </div>
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }

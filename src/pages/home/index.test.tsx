@@ -32,8 +32,8 @@ describe("HomePage", () => {
   it("fronts the page with a hero that has Play and Radio", async () => {
     renderHome();
 
-    expect(await screen.findByRole("button", { name: "Play" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Radio" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Play Track/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add to Queue" })).toBeInTheDocument();
     expect(screen.getByText("More for you")).toBeInTheDocument();
   });
 

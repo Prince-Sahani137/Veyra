@@ -18,7 +18,6 @@ import {
 import { Link } from "react-router-dom";
 
 import appIcon from "@/assets/brand/app-icon.svg";
-import GlassSurface from "@/components/common/GlassSurface.jsx";
 import { Tooltip } from "@/components/common/Tooltip";
 import { NavItem } from "@/components/layout/NavItem";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -60,22 +59,12 @@ export function Sidebar() {
     <aside
       aria-label="Primary navigation"
       className={cn(
-        "relative z-20 hidden shrink-0 flex-col overflow-hidden border-r border-line bg-transparent md:flex",
+        "relative z-20 hidden shrink-0 flex-col overflow-hidden border-r border-line md:flex glass-l1",
         "transition-[width] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
         collapsed ? "w-[72px]" : "w-[240px]",
       )}
     >
-      <GlassSurface
-        width="100%"
-        height="100%"
-        borderRadius={0}
-        refraction={false}
-        blur={16}
-        backgroundOpacity={0.16}
-        saturation={1.18}
-        className="desktop-glass-surface"
-      >
-        <div className="flex h-full min-h-0 w-full flex-col">
+      <div className="flex h-full min-h-0 w-full flex-col">
       <div
         className={cn(
           "flex h-14 shrink-0 items-center gap-2.5",
@@ -174,7 +163,6 @@ export function Sidebar() {
         )}
       </div>
         </div>
-      </GlassSurface>
     </aside>
   );
 }
