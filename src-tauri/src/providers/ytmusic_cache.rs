@@ -180,25 +180,25 @@ mod tests {
     fn cache_ranking_keeps_only_unique_youtube_music_tracks_in_stats_order() {
         let songs = vec![
             song(Some(provider_ref("jamendo", "jam"))),
-            song(Some(provider_ref("ytmusic", "one"))),
-            song(Some(provider_ref("ytmusic", "one"))),
+            song(Some(provider_ref("ytmusic", "abcdefghijk"))),
+            song(Some(provider_ref("ytmusic", "abcdefghijk"))),
             song(Some(provider_ref("spotify", "spotify"))),
-            song(Some(provider_ref("ytmusic", "two"))),
+            song(Some(provider_ref("ytmusic", "lmnopqrstuv"))),
         ];
         assert_eq!(
             ranked_ytmusic_ids(&songs),
-            vec!["one".to_owned(), "two".to_owned()]
+            vec!["abcdefghijk".to_owned(), "lmnopqrstuv".to_owned()]
         );
     }
 
     #[test]
     fn cache_ranking_is_limited_to_ten_youtube_music_tracks() {
         let songs = (0..15)
-            .map(|index| song(Some(provider_ref("ytmusic", &format!("video{index:02}")))))
+            .map(|index| song(Some(provider_ref("ytmusic", &format!("video{index:06}")))))
             .collect::<Vec<_>>();
         let ranked = ranked_ytmusic_ids(&songs);
         assert_eq!(ranked.len(), CACHE_LIMIT);
-        assert_eq!(ranked[0], "video00");
-        assert_eq!(ranked[9], "video09");
+        assert_eq!(ranked[0], "video000000");
+        assert_eq!(ranked[9], "video000009");
     }
 }
