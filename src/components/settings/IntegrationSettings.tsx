@@ -174,15 +174,20 @@ export function IntegrationSettings() {
 
   const { discord, trayAvailable, closeToTray, mediaControlsActive, credentialBackend } = status.data;
   const discordReady = discord.supported && discord.configured;
+  const isAndroid = /android/i.test(navigator.userAgent);
 
   const discordDescription = !discord.supported
-    ? "Available in the desktop app only. The browser preview cannot reach Discord."
+    ? isAndroid
+      ? "Android Rich Presence needs the local Discord Social SDK AAR. Add it to the Android plugin and rebuild."
+      : "Available in the desktop app only. The browser preview cannot reach Discord."
     : !discord.configured
       ? "Add a numeric Discord application ID to app.config.json, then rebuild to enable Rich Presence."
       : discord.status === "connected"
         ? "Your current track is shown on your Discord profile. Nothing is shared until a track is playing."
         : discord.status === "disconnected"
-          ? "Enabled, but Discord is not running. Veyra reconnects automatically when Discord starts."
+          ? isAndroid
+            ? "Enabled, but Discord has not acknowledged the activity. Keep Discord installed and signed in."
+            : "Enabled, but Discord is not running. Veyra reconnects automatically when Discord starts."
           : "Off. Enable it to show the track you are playing on your Discord profile.";
 
   const update = async (
@@ -210,7 +215,7 @@ export function IntegrationSettings() {
         label="Discord Rich Presence"
         labelId="discord-presence-label"
         description={discordDescription}
-        status={!discord.supported ? "Desktop only" : !discord.configured ? "Not configured" : discord.enabled ? (discord.status === "connected" ? "Connected" : "Waiting for Discord") : "Off"}
+        status={!discord.supported ? (isAndroid ? "SDK missing" : "Desktop only") : !discord.configured ? "Not configured" : discord.enabled ? (discord.status === "connected" ? "Connected" : "Waiting for Discord") : "Off"}
         tone={discord.status === "connected" ? "on" : discord.status === "disconnected" ? "idle" : "off"}
         disabled={!discordReady}
         checked={discord.enabled}

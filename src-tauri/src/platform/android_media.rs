@@ -71,6 +71,12 @@ impl Bridge {
         })
     }
 
+    fn call_bool_no_args(&self, method: &str) -> jni::errors::Result<bool> {
+        self.with_env(|env, class| {
+            env.call_static_method(class, method, "()Z", &[])?.z()
+        })
+    }
+
     fn run_ytdlp(&self, args: &[String]) -> jni::errors::Result<String> {
         self.with_env(|env, class| {
             let string_class = env.find_class("java/lang/String")?;
@@ -199,6 +205,33 @@ fn parse_ytdlp_output(json: &str) -> Result<String, AppError> {
     Ok(text("stdout").to_owned())
 }
 
+/// True only when the local Discord Social SDK AAR initialized successfully.
+pub fn discord_supported() -> bool {
+    bridge()
+        .and_then(|bridge| bridge.call_bool_no_args("discordSdkAvailable").map_err(jni_failure))
+        .unwrap_or(false)
+}
+
+/// Whether Discord has acknowledged the latest Android presence update.
+pub fn discord_connected() -> bool {
+    bridge()
+        .and_then(|bridge| bridge.call_bool_no_args("discordPresenceConnected").map_err(jni_failure))
+        .unwrap_or(false)
+}
+
+/// Applies the persisted opt-in setting through the Android Discord SDK bridge.
+pub fn discord_set_enabled(enabled: bool) -> Result<(), AppError> {
+    match bridge()?
+        .call_bool("setDiscordEnabled", &[if enabled { "true" } else { "false" }])
+        .map_err(jni_failure)?
+    {
+        true => Ok(()),
+        false => Err(AppError::unsupported(
+            "The local Discord Social SDK AAR is missing or could not be initialized.",
+        )),
+    }
+}
+
 pub fn secret_get(key: &str) -> Result<Option<String>, AppError> {
     bridge()?.secret_get(key).map_err(jni_failure)
 }
@@ -234,6 +267,18 @@ pub fn publish(snapshot: &PlayerSnapshot) {
         .as_ref()
         .and_then(|track| track.artwork_url.as_deref())
         .and_then(|url| artwork_source(app, url));
+    // Reapply the saved opt-in value on player state changes as well as on
+    // Settings changes. This covers startup ordering around the Android JNI load.
+    let enabled = app
+        .state::<AppState>()
+        .database
+        .setting(crate::state::DISCORD_ENABLED_KEY)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("true");
+    let _ = bridge.call_bool("setDiscordEnabled", &[if enabled { "true" } else { "false" }]);
+
     send(bridge, &session_payload::build(snapshot, artwork));
 }
 

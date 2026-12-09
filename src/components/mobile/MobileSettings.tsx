@@ -222,7 +222,7 @@ export function MobileSettingsScreen() {
         <SettingsTile
           id="integrations"
           title="Integrations"
-          caption="Last.fm, ListenBrainz and more"
+          caption="Discord Rich Presence and platform controls"
           icon="hub"
           open={open}
           onToggle={toggle}

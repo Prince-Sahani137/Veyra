@@ -9,12 +9,12 @@ use crate::util::error::AppError;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscordInfo {
-    /// Rich Presence exists on this platform (desktop only).
+    /// Rich Presence is supported when the platform transport and its dependency are available.
     pub supported: bool,
     /// A Discord application ID is set in `app.config.json`.
     pub configured: bool,
     pub enabled: bool,
-    /// `disabled`, `disconnected` (Discord not running) or `connected`.
+    /// `disabled`, `disconnected` (Discord unavailable) or `connected`.
     pub status: &'static str,
 }
 
@@ -55,7 +55,32 @@ pub fn integrations_status(state: State<'_, AppState>) -> IntegrationsStatus {
             true,
         )
     };
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+
+    #[cfg(target_os = "android")]
+    let (discord, media_controls_active, tray_available) = {
+        let configured = crate::config::identity::discord_configured();
+        let supported = configured && crate::platform::android_media::discord_supported();
+        let enabled = supported && flag(&state, DISCORD_ENABLED_KEY);
+        let status = if !enabled {
+            "disabled"
+        } else if crate::platform::android_media::discord_connected() {
+            "connected"
+        } else {
+            "disconnected"
+        };
+        (
+            DiscordInfo {
+                supported,
+                configured,
+                enabled,
+                status,
+            },
+            false,
+            false,
+        )
+    };
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
     let (discord, media_controls_active, tray_available) = (
         DiscordInfo {
             supported: false,
@@ -66,6 +91,7 @@ pub fn integrations_status(state: State<'_, AppState>) -> IntegrationsStatus {
         false,
         false,
     );
+
     IntegrationsStatus {
         discord,
         tray_available,
@@ -95,14 +121,29 @@ pub fn integrations_set(
                 .set_setting(DISCORD_ENABLED_KEY, if enabled { "true" } else { "false" })?;
             discord.set_enabled(enabled);
         }
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+
+        #[cfg(target_os = "android")]
+        {
+            if !crate::config::identity::discord_configured() {
+                return Err(AppError::unsupported(
+                    "Discord Rich Presence needs an application ID in app.config.json.",
+                ));
+            }
+            crate::platform::android_media::discord_set_enabled(enabled)?;
+            state
+                .database
+                .set_setting(DISCORD_ENABLED_KEY, if enabled { "true" } else { "false" })?;
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
         {
             let _ = enabled;
             return Err(AppError::unsupported(
-                "Discord Rich Presence is desktop only.",
+                "Discord Rich Presence is not supported on this platform.",
             ));
         }
     }
+
     if let Some(value) = close_to_tray {
         state
             .database
