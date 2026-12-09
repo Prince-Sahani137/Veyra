@@ -197,12 +197,49 @@ fn youtube_stream_lazy(
     ))
 }
 
+fn provider_track_summary(track: &ProviderTrack) -> crate::models::player::TrackSummary {
+    crate::models::player::TrackSummary {
+        id: format!("{}:{}", track.provider.as_str(), track.id),
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        album: track.album.clone(),
+        artwork_url: track.artwork_url.clone(),
+        duration_ms: track.duration_ms,
+        provider: track.provider.as_str().to_owned(),
+        is_local: false,
+        license_name: track.license.as_ref().map(|license| license.name.clone()),
+        license_url: track.license.as_ref().map(|license| license.url.clone()),
+        attribution: track
+            .license
+            .as_ref()
+            .map(|license| license.attribution.clone()),
+    }
+}
+
 /// Turn a provider search row into an engine track. The URL is resolved now,
 /// and `resolve` refreshes it if the CDN later answers 403/410.
 pub(crate) fn resolve_provider_playback(
     state: &AppState,
     track: &ProviderTrack,
 ) -> Result<PlaybackTrack, AppError> {
+    #[cfg(feature = "ytmusic")]
+    if track.provider == ProviderId::YtMusic
+        && track.id.len() == 11
+        && track
+            .id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        let cached = state
+            .paths
+            .cache_dir
+            .join("ytmusic-top10")
+            .join(format!("{}.m4a", track.id));
+        if cached.is_file() {
+            return Ok(PlaybackTrack::new(provider_track_summary(track), cached));
+        }
+    }
+
     #[allow(unused_mut)]
     let mut initial_resolve: Option<ResolveStream> = None;
     let (url, resolve): (String, Option<ResolveStream>) = match track.provider {
@@ -256,22 +293,7 @@ pub(crate) fn resolve_provider_playback(
         }
     };
 
-    let summary = crate::models::player::TrackSummary {
-        id: format!("{}:{}", track.provider.as_str(), track.id),
-        title: track.title.clone(),
-        artist: track.artist.clone(),
-        album: track.album.clone(),
-        artwork_url: track.artwork_url.clone(),
-        duration_ms: track.duration_ms,
-        provider: track.provider.as_str().to_owned(),
-        is_local: false,
-        license_name: track.license.as_ref().map(|license| license.name.clone()),
-        license_url: track.license.as_ref().map(|license| license.url.clone()),
-        attribution: track
-            .license
-            .as_ref()
-            .map(|license| license.attribution.clone()),
-    };
+    let summary = provider_track_summary(track);
 
     #[allow(unused_mut)]
     let mut playback = PlaybackTrack::remote(summary, url, resolve);
