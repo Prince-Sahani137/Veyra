@@ -17,7 +17,7 @@ import { MobileStitchHome } from "@/components/mobile/MobileStitchHome";
 import { CatalogueState } from "@/components/common/CatalogueState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { HeroPanel } from "@/components/home/HeroPanel";
-import { TrackCard, TrackRow } from "@/components/home/HomeCards";
+import { AlbumTile, LibraryArtistTile, TrackCard, TrackRow } from "@/components/home/HomeCards";
 import { HomeSection, Rail } from "@/components/home/HomeSection";
 import { useDiscoveryPool } from "@/hooks/useDiscoveryPool";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -38,11 +38,12 @@ import {
   trackKey,
   type HeroPool,
 } from "@/utils/discovery";
-import { shortDate } from "@/utils/format";
+import { homeGreeting, shortDate } from "@/utils/format";
 import {
   becauseYouListen,
   madeForYou,
   quickPicks as chooseQuickPicks,
+  recommendAlbums,
   recommendArtists,
   topArtists,
 } from "@/utils/home";
@@ -215,6 +216,11 @@ export function HomePage() {
   }, [because, topArtist, recent]);
   const becauseRefs = useMemo(() => refsOf(becauseTracks), [becauseTracks]);
 
+  const forYouAlbums = useMemo(
+    () => recommendAlbums(albums.data ?? [], tracks, played, 6),
+    [albums.data, tracks, played],
+  );
+
   const forYouArtists = useMemo(
     () => recommendArtists(artists.data ?? [], tracks, played, 6),
     [artists.data, tracks, played],
@@ -246,9 +252,8 @@ export function HomePage() {
       {!mobile && (
         <header className="home-heading flex flex-wrap items-end justify-between gap-3 pt-1">
           <div>
-            <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">Your listening space</p>
-            <h1 className="font-display text-[28px] font-semibold leading-[1.1] tracking-[-0.035em] text-ink">
-              Made for you{userName ? `, ${userName}` : ""}
+            <h1 className="font-display text-[22px] font-semibold leading-[1.1] tracking-[-0.03em] text-ink">
+              {homeGreeting()}{userName ? `, ${userName}` : ""}
             </h1>
             <p className="mt-1.5 text-[12px] text-ink-3">{subtitle}</p>
           </div>
@@ -301,7 +306,11 @@ export function HomePage() {
           />
         ) : (
           <div className="flex flex-col gap-8">
-            {hero && <HeroPanel label={hero.label} tracks={hero.tracks} onRadio={() => void startRadio()} />}
+            {hero && (
+              <HomeSection eyebrow="Your rotation" title="Made For You" action={{ label: "Open Mix Lab", to: "/discover" }}>
+                <HeroPanel label={hero.label} tracks={hero.tracks} onRadio={() => void startRadio()} />
+              </HomeSection>
+            )}
 
             <HomeSection title="Quick Access" count={5}>
               <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-5">
@@ -344,7 +353,7 @@ export function HomePage() {
             )}
 
             {recent.length > 0 && (
-              <HomeSection eyebrow="Pick up where you left off" title="Jump Back In" count={recent.length} action={{ label: "Listening history", to: "/recent" }}>
+              <HomeSection eyebrow="Jump back in" title="Continue Listening" count={recent.length} action={{ label: "Listening history", to: "/recent" }}>
                 <Rail>
                   {recent.map((track, index) => (
                     <TrackCard key={track.id} track={track} refs={recentRefs} index={index} caption="Recently played" />
@@ -353,9 +362,24 @@ export function HomePage() {
               </HomeSection>
             )}
 
-            {spotlightArtist && (
-              <HomeSection eyebrow="From your collection" title="Artist Spotlight">
-                <div className="max-w-[680px]"><ArtistSpotlight artist={spotlightArtist} /></div>
+            {forYouAlbums.length > 0 && (
+              <HomeSection eyebrow="From your rotation" title="Albums For You" count={forYouAlbums.length} action={{ label: "See all", to: "/albums" }}>
+                <Rail>
+                  {forYouAlbums.map((album) => <AlbumTile key={album.id} album={album} />)}
+                </Rail>
+              </HomeSection>
+            )}
+
+            {forYouArtists.length > 0 && (
+              <HomeSection eyebrow="From your collection" title="Artists For You" count={forYouArtists.length} action={{ label: "See all", to: "/artists" }}>
+                <div className="mb-3 max-w-[680px]">
+                  {spotlightArtist && <ArtistSpotlight artist={spotlightArtist} />}
+                </div>
+                {forYouArtists.length > 1 && (
+                  <Rail className="gap-6">
+                    {forYouArtists.slice(1).map((artist) => <LibraryArtistTile key={artist.id} artist={artist} />)}
+                  </Rail>
+                )}
               </HomeSection>
             )}
 
