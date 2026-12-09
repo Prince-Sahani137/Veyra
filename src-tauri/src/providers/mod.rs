@@ -25,6 +25,8 @@ pub mod testutil;
 pub mod types;
 #[cfg(feature = "ytmusic")]
 pub mod ytmusic;
+#[cfg(feature = "ytmusic")]
+pub mod ytmusic_cache;
 
 pub use types::{
     MusicProvider, ProviderCapabilities, ProviderId, RemoteAction, RemoteControl, SearchKinds,
