@@ -291,8 +291,17 @@ struct HttpRangeSource {
 impl HttpRangeSource {
     fn open(config: RemoteConfig) -> io::Result<Self> {
         validate_stream_url(&config.url).map_err(|error| invalid(error.to_string()))?;
+        // A stream response can remain open for the entire song. A global
+        // timeout also counts time spent consuming that response body, so it
+        // would terminate otherwise healthy playback after the configured limit.
+        // Bound connection/headers and each individual network read instead;
+        // the per-read budget resets as audio bytes continue to arrive.
         let client = ureq::Agent::config_builder()
-            .timeout_global(Some(config.timeout))
+            .timeout_resolve(Some(config.timeout))
+            .timeout_connect(Some(config.timeout))
+            .timeout_send_request(Some(config.timeout))
+            .timeout_recv_response(Some(config.timeout))
+            .timeout_per_read(Some(config.timeout))
             .http_status_as_error(false)
             .max_redirects(0)
             .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
@@ -859,6 +868,60 @@ mod tests {
         source.read_to_end(&mut out).expect("read stream");
         assert_eq!(out, data);
         assert!(request_count(&server) > 1);
+    }
+
+    #[test]
+    fn remote_body_can_stream_longer_than_the_per_read_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind slow server");
+        let address = listener.local_addr().expect("slow server address");
+        thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let Ok(clone) = stream.try_clone() else {
+                return;
+            };
+            let mut reader = BufReader::new(clone);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                return;
+            }
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                    break;
+                }
+            }
+
+            let head = b"HTTP/1.1 206 Partial Content\r\nContent-Length: 48\r\nContent-Range: bytes 0-47/48\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n";
+            if stream.write_all(head).is_err() || stream.write_all(&[1u8; 16]).is_err() {
+                return;
+            }
+            let _ = stream.flush();
+            thread::sleep(Duration::from_millis(120));
+            if stream.write_all(&[2u8; 16]).is_err() {
+                return;
+            }
+            let _ = stream.flush();
+            thread::sleep(Duration::from_millis(120));
+            let _ = stream.write_all(&[3u8; 16]);
+            let _ = stream.flush();
+        });
+
+        let url = format!("http://{address}/stream.mp3");
+        let mut source = Source::remote(
+            RemoteConfig::new(url, "long stream")
+                .with_window(48)
+                .with_timeout(Duration::from_millis(200)),
+        )
+        .expect("open remote source");
+        let mut bytes = [0u8; 48];
+        source
+            .read_exact(&mut bytes)
+            .expect("stream should outlive the per-read timeout");
+        assert_eq!(&bytes[..16], &[1u8; 16]);
+        assert_eq!(&bytes[16..32], &[2u8; 16]);
+        assert_eq!(&bytes[32..], &[3u8; 16]);
     }
 
     #[test]
