@@ -65,8 +65,8 @@ dependencies {
     implementation("androidx.media:media:1.7.0")
     implementation(project(":tauri-android"))
 
-    // This proprietary binary is supplied by the developer on the local machine.
-    // It is deliberately not downloaded or committed by CI.
+    // The licensed binary is supplied locally for development and fetched from
+    // Veyra's private SDK repository by the Android GitHub Actions workflow.
     if (discordSdkAvailable) {
         implementation(files(discordSdkAar))
     }
