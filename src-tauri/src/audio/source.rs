@@ -865,6 +865,54 @@ mod tests {
     }
 
     #[test]
+    fn remote_source_yields_bytes_before_the_range_finishes_downloading() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind slow server");
+        let address = listener.local_addr().expect("slow server address");
+        thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let Ok(clone) = stream.try_clone() else {
+                return;
+            };
+            let mut reader = BufReader::new(clone);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                return;
+            }
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\\r\\n" {
+                    break;
+                }
+            }
+
+            let head = b"HTTP/1.1 206 Partial Content\\r\\nContent-Length: 64\\r\\nContent-Range: bytes 0-63/64\\r\\nAccept-Ranges: bytes\\r\\nConnection: close\\r\\n\\r\\n";
+            if stream.write_all(head).is_err() || stream.write_all(&[7u8; 16]).is_err() {
+                return;
+            }
+            let _ = stream.flush();
+            // A full-window read would block here. Incremental reads should
+            // return the first bytes while the remainder is still in flight.
+            thread::sleep(Duration::from_secs(1));
+            let _ = stream.write_all(&[9u8; 48]);
+            let _ = stream.flush();
+        });
+
+        let url = format!("http://{address}/stream.mp3");
+        let mut source = Source::remote(RemoteConfig::new(url, "slow test").with_window(64))
+            .expect("open slow source");
+        let started = std::time::Instant::now();
+        let mut head = [0u8; 16];
+        source.read_exact(&mut head).expect("read first bytes");
+        assert_eq!(head, [7u8; 16]);
+        assert!(
+            started.elapsed() < Duration::from_millis(800),
+            "the first bytes were not exposed until the full range arrived"
+        );
+    }
+
+    #[test]
     fn remote_seek_within_window_does_not_refetch() {
         let server = serve(sample(256), Behaviour::HonorRange);
         let mut source = Source::remote(RemoteConfig::new(&server.url, "test").with_window(64))
