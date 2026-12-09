@@ -554,7 +554,7 @@ impl YtMusicProvider {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn with_binary(binary: impl Into<PathBuf>) -> Self {
         Self {
             binary: binary.into(),
