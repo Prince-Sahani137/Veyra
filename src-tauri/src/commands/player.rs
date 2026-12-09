@@ -223,19 +223,11 @@ pub(crate) fn resolve_provider_playback(
     track: &ProviderTrack,
 ) -> Result<PlaybackTrack, AppError> {
     #[cfg(feature = "ytmusic")]
-    if track.provider == ProviderId::YtMusic
-        && track.id.len() == 11
-        && track
-            .id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-    {
-        let cached = state
-            .paths
-            .cache_dir
-            .join("ytmusic-top10")
-            .join(format!("{}.m4a", track.id));
-        if cached.is_file() {
+    if track.provider == ProviderId::YtMusic {
+        crate::providers::ytmusic_cache::note_active(&track.id);
+        if let Some(cached) =
+            crate::providers::ytmusic_cache::cached_file(&state.paths.cache_dir, &track.id)
+        {
             return Ok(PlaybackTrack::new(provider_track_summary(track), cached));
         }
     }
