@@ -1444,9 +1444,32 @@ fn run(binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppErr
 
 /// Runs yt-dlp while streaming stdout lines to a callback.
 ///
-/// Downloads take minutes, so this cannot use `wait_with_output()`: progress
-/// must reach the UI as it happens, and the process still needs a hard timeout.
+/// Android executes yt-dlp inside its embedded Python bridge rather than
+/// spawning a sidecar process. Desktop streams process output incrementally.
 fn run_streaming(
+    binary: &Path,
+    args: &[&str],
+    timeout: Duration,
+    mut on_line: impl FnMut(&str),
+) -> Result<Vec<String>, AppError> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = binary;
+        let output = crate::platform::android_media::ytdlp_run(args, timeout)?;
+        let lines = output.lines().map(str::to_owned).collect::<Vec<_>>();
+        for line in &lines {
+            on_line(line);
+        }
+        Ok(lines)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        run_streaming_process(binary, args, timeout, on_line)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn run_streaming_process(
     binary: &Path,
     args: &[&str],
     timeout: Duration,
