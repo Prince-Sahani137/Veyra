@@ -902,7 +902,11 @@ impl EngineWorker {
         if self.snapshot.track.is_none() {
             return;
         }
-        let position_ms = self.shared.position_ms(self.config.sample_rate);
+        let position_ms = if self.shared.prepared_generation.load(Ordering::Acquire) == self.generation {
+            self.shared.position_ms(self.config.sample_rate)
+        } else {
+            self.snapshot.position_ms
+        };
         let was_playing = resume_override.unwrap_or_else(|| {
             self.shared.playing.load(Ordering::Acquire) && self.snapshot.track.is_some()
         });
@@ -927,6 +931,10 @@ impl EngineWorker {
         self.finished = false;
         self.reopen = None;
         self.backend.stop();
+        // The old callback may have observed the generation change just before
+        // stop() completed. Discard that stale acknowledgement so only the
+        // replacement stream can mark this generation ready.
+        self.shared.prepared_generation.store(0, Ordering::Release);
         // A dying device fires several errors in a burst. Forget the rest, or
         // each one starts another recovery right after this one succeeds.
         while self.backend_events.try_recv().is_ok() {}
@@ -3520,50 +3528,109 @@ mod tests {
         assert!((0.0..=1.0).contains(&snapshot.volume));
     }
 
+    struct BlockingDevicesBackend {
+        inner: super::super::backend::SyntheticBackend,
+        entered: Arc<AtomicBool>,
+        release: Arc<AtomicBool>,
+    }
+
+    impl AudioBackend for BlockingDevicesBackend {
+        fn configure(&mut self, device_id: Option<&str>) -> Result<OutputConfig, AppError> {
+            self.inner.configure(device_id)
+        }
+
+        fn start(
+            &mut self,
+            config: OutputConfig,
+            consumer: rtrb::Consumer<AudioFrame>,
+            shared: Arc<StreamShared>,
+            device_id: Option<&str>,
+            events: mpsc::Sender<BackendEvent>,
+        ) -> Result<(), AppError> {
+            self.inner
+                .start(config, consumer, shared, device_id, events)
+        }
+
+        fn replace_consumer(&mut self, consumer: rtrb::Consumer<AudioFrame>) {
+            self.inner.replace_consumer(consumer);
+        }
+
+        fn take_consumer(&mut self) -> Option<rtrb::Consumer<AudioFrame>> {
+            self.inner.take_consumer()
+        }
+
+        fn stop(&mut self) {
+            self.inner.stop();
+        }
+
+        fn devices(&self) -> Result<Vec<super::super::backend::AudioDeviceInfo>, AppError> {
+            self.entered.store(true, Ordering::Release);
+            while !self.release.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            self.inner.devices()
+        }
+
+        fn active_device(&self) -> Option<super::super::backend::AudioDeviceInfo> {
+            self.inner.active_device()
+        }
+    }
+
     #[test]
     fn full_command_queue_returns_typed_unavailable() {
-        let long_factory: DecoderFactory = Arc::new(|_, _, _, _, _| {
-            Ok(Box::new(ScriptedDecoder {
-                remaining: 48_000 * 60,
-            }))
-        });
-        let handle = Arc::new(
-            AudioEngine::start_test(Arc::new(Events::default()), long_factory).expect("engine"),
-        );
-        handle.play(vec![real_track("long")], 0).expect("play");
-        wait_for(&handle, |snapshot| {
-            snapshot.status == PlaybackStatus::Playing
-        });
-        let barrier = Arc::new(std::sync::Barrier::new(96));
-        let (results, received) = mpsc::channel();
-        let mut threads = Vec::new();
-        for _ in 0..96 {
-            let handle = Arc::clone(&handle);
-            let barrier = Arc::clone(&barrier);
-            let results = results.clone();
-            threads.push(thread::spawn(move || {
-                barrier.wait();
-                let result = handle.play(vec![real_track("other")], 0);
-                results.send(result.map(|_| ())).ok();
-            }));
+        let entered = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(BlockingDevicesBackend {
+                inner: super::super::backend::SyntheticBackend::new(),
+                entered: Arc::clone(&entered),
+                release: Arc::clone(&release),
+            }),
+            Arc::new(Events::default()),
+            scripted_factory(),
+            None,
+            None,
+        )
+        .expect("engine");
+
+        // Hold the worker inside one backend operation, then fill every command
+        // slot directly. This tests the public try_send contract without relying
+        // on the old synchronous play-start delay to create artificial load.
+        let (device_reply, device_result) = mpsc::sync_channel(1);
+        handle
+            .commands
+            .try_send(EngineCommand::Devices(device_reply))
+            .expect("queue device request");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !entered.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
         }
-        drop(results);
-        let mut outcomes = Vec::new();
-        for _ in 0..96 {
-            outcomes.push(
-                received
-                    .recv_timeout(Duration::from_secs(5))
-                    .expect("every command must be answered"),
-            );
+        assert!(entered.load(Ordering::Acquire), "worker did not enter backend");
+
+        let mut queued_results = Vec::with_capacity(COMMAND_CAPACITY);
+        for _ in 0..COMMAND_CAPACITY {
+            let (reply, result) = mpsc::sync_channel(1);
+            handle
+                .commands
+                .try_send(EngineCommand::Snapshot(reply))
+                .expect("fill command queue");
+            queued_results.push(result);
         }
-        for thread in threads {
-            thread.join().expect("command thread");
-        }
-        assert!(outcomes.iter().any(|result| {
+
+        let error = handle.pause().expect_err("full queue must reject a command");
+        assert_eq!(error.code(), "UNAVAILABLE");
+
+        release.store(true, Ordering::Release);
+        device_result
+            .recv_timeout(Duration::from_secs(2))
+            .expect("device request reply")
+            .expect("device request");
+        for result in queued_results {
             result
-                .as_ref()
-                .is_err_and(|error| error.code() == "UNAVAILABLE")
-        }));
+                .recv_timeout(Duration::from_secs(2))
+                .expect("queued snapshot reply")
+                .expect("queued snapshot");
+        }
         handle.snapshot().expect("engine still answers");
     }
 
