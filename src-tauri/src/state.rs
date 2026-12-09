@@ -126,6 +126,7 @@ impl PlayerHandle {
         &self,
         sink: Arc<dyn PlayerEventSink>,
         database: Arc<Database>,
+        cache_dir: std::path::PathBuf,
     ) -> Result<(), crate::util::error::AppError> {
         let preferred_device = database.setting("audio.output_device")?;
         // Gapless defaults to on; only an explicit stored "false" disables it.
@@ -149,6 +150,13 @@ impl PlayerHandle {
                 if history_enabled {
                     if let Err(error) = database.record_listen(report) {
                         tracing::warn!(%error, "could not record audible playback");
+                    } else if report.counted {
+                        #[cfg(feature = "ytmusic")]
+                        crate::providers::ytmusic_cache::schedule(
+                            Arc::clone(&database),
+                            cache_dir.clone(),
+                            report.track.id.clone(),
+                        );
                     }
                 }
             }),

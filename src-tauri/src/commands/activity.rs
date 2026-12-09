@@ -223,7 +223,19 @@ pub fn stats_get(
 
 #[tauri::command]
 pub fn history_clear(state: State<'_, AppState>) -> Result<(), AppError> {
-    state.database.clear_play_history()
+    state.database.clear_play_history()?;
+    #[cfg(feature = "ytmusic")]
+    crate::providers::ytmusic_cache::schedule(
+        std::sync::Arc::clone(&state.database),
+        state.paths.cache_dir.clone(),
+        state
+            .player
+            .snapshot()
+            .track
+            .map(|track| track.id)
+            .unwrap_or_default(),
+    );
+    Ok(())
 }
 
 #[tauri::command]

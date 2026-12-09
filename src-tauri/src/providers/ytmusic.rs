@@ -37,6 +37,9 @@ const DETECT_TIMEOUT: Duration = Duration::from_secs(20);
 const DETECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Downloads include the full transfer, so this is deliberately generous.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Background cache downloads are throttled so they cannot starve a stream the
+/// listener is playing at the same time.
+const CACHE_DOWNLOAD_RATE: &str = "2M";
 /// YouTube Music's "Songs" search filter. This only exists on the Music site;
 /// regular `youtube.com/results` silently ignores it. Encoded once, because the
 /// query string itself is URL-decoded by the server (matching yt-dlp's own
@@ -697,44 +700,90 @@ impl YtMusicProvider {
         directory: &Path,
         mut on_progress: impl FnMut(u8),
     ) -> Result<PathBuf, AppError> {
+        match self.download_with(video_id, directory, &mut on_progress, None) {
+            Ok(path) => Ok(path),
+            Err(error) => {
+                // The APK has no ffmpeg, so yt-dlp's post-processing cannot run.
+                // The native resolver can still save the same audio bytes.
+                #[cfg(target_os = "android")]
+                {
+                    tracing::debug!(%error, "yt-dlp download failed; using the native downloader");
+                    crate::providers::android_stream::download_audio(video_id, directory)
+                }
+                #[cfg(not(target_os = "android"))]
+                Err(error)
+            }
+        }
+    }
+
+    /// Downloads one track for the background top-ten cache.
+    ///
+    /// Android uses the native resolver because the embedded Python runtime has
+    /// no ffmpeg; desktop uses yt-dlp at a reduced rate so cache work cannot
+    /// monopolise the connection a listener is streaming from.
+    pub fn download_cache_audio(
+        &self,
+        video_id: &str,
+        directory: &Path,
+    ) -> Result<PathBuf, AppError> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = self;
+            crate::providers::android_stream::download_audio(video_id, directory)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.download_with(video_id, directory, &mut |_| {}, Some(CACHE_DOWNLOAD_RATE))
+        }
+    }
+
+    fn download_with(
+        &self,
+        video_id: &str,
+        directory: &Path,
+        on_progress: &mut impl FnMut(u8),
+        limit_rate: Option<&str>,
+    ) -> Result<PathBuf, AppError> {
         if !valid_video_id(video_id) {
             return Err(AppError::invalid_input("Invalid YouTube video id"));
         }
         std::fs::create_dir_all(directory)?;
         let dir = directory.to_string_lossy().to_string();
         let watch = format!("https://www.youtube.com/watch?v={video_id}");
-        let lines = self.run_streaming_yt(
-            &[
-                "-f",
-                AUDIO_FORMAT,
-                "--extract-audio",
-                "--audio-format",
-                "m4a",
-                "--audio-quality",
-                "0",
-                "--embed-metadata",
-                "--embed-thumbnail",
-                "--convert-thumbnails",
-                "jpg",
-                "--newline",
-                "--progress",
-                "--no-playlist",
-                "--no-warnings",
-                "-P",
-                &dir,
-                "-o",
-                "%(title)s [%(id)s].%(ext)s",
-                "--print",
-                "after_move:filepath",
-                &watch,
-            ],
-            DOWNLOAD_TIMEOUT,
-            |line| {
-                if let Some(percent) = parse_percent(line) {
-                    on_progress(percent);
-                }
-            },
-        )?;
+        let mut args = vec![
+            "-f",
+            AUDIO_FORMAT,
+            "--extract-audio",
+            "--audio-format",
+            "m4a",
+            "--audio-quality",
+            "0",
+            "--embed-metadata",
+            "--embed-thumbnail",
+            "--convert-thumbnails",
+            "jpg",
+            "--newline",
+            "--progress",
+            "--no-playlist",
+            "--no-warnings",
+        ];
+        if let Some(rate) = limit_rate {
+            args.extend(["--limit-rate", rate]);
+        }
+        args.extend([
+            "-P",
+            &dir,
+            "-o",
+            "%(title)s [%(id)s].%(ext)s",
+            "--print",
+            "after_move:filepath",
+            &watch,
+        ]);
+        let lines = self.run_streaming_yt(&args, DOWNLOAD_TIMEOUT, |line| {
+            if let Some(percent) = parse_percent(line) {
+                on_progress(percent);
+            }
+        })?;
 
         let printed = lines.iter().rev().find_map(|line| {
             let candidate = PathBuf::from(line.trim());
@@ -1444,9 +1493,33 @@ fn run(binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppErr
 
 /// Runs yt-dlp while streaming stdout lines to a callback.
 ///
-/// Downloads take minutes, so this cannot use `wait_with_output()`: progress
-/// must reach the UI as it happens, and the process still needs a hard timeout.
+/// Android executes yt-dlp inside its embedded Python bridge rather than
+/// spawning a sidecar process. Desktop streams process output incrementally.
 fn run_streaming(
+    binary: &Path,
+    args: &[&str],
+    timeout: Duration,
+    on_line: impl FnMut(&str),
+) -> Result<Vec<String>, AppError> {
+    #[cfg(target_os = "android")]
+    {
+        let mut on_line = on_line;
+        let _ = binary;
+        let output = crate::platform::android_media::ytdlp_run(args, timeout)?;
+        let lines = output.lines().map(str::to_owned).collect::<Vec<_>>();
+        for line in &lines {
+            on_line(line);
+        }
+        Ok(lines)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        run_streaming_process(binary, args, timeout, on_line)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn run_streaming_process(
     binary: &Path,
     args: &[&str],
     timeout: Duration,
