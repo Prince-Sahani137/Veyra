@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { BarChart3 } from "lucide-react";
 
 import { CatalogueState } from "@/components/common/CatalogueState";
@@ -9,7 +10,7 @@ import { PlayedRows, type PlayedRow } from "@/components/track/PlayedRows";
 import { historyService } from "@/services/history";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { libraryKeys } from "@/stores/libraryStore";
-import type { SongStat } from "@/types/library";
+import type { PlayHistoryEntry, SongStat } from "@/types/library";
 import { parsePlayRef } from "@/utils/online";
 
 function hours(ms: number): string {
@@ -49,6 +50,11 @@ function Figure({ label, value }: { label: string; value: string }) {
 /** How often each song was really listened to. See `audio::listen` for what counts. */
 export function StatsPage() {
   const stats = useQuery({ queryKey: libraryKeys.playStats(), queryFn: () => historyService.stats(200), staleTime: 0 });
+  const history = useQuery({
+    queryKey: libraryKeys.history(),
+    queryFn: () => historyService.played(500),
+    staleTime: 0,
+  });
   const data = stats.data;
   // Be tolerant of older/mobile IPC payloads written before the current stats
   // DTO added both arrays. One missing collection must not crash the route.
@@ -57,12 +63,30 @@ export function StatsPage() {
   const totalPlays = finiteNumber(data?.totalPlays);
   const totalListenedMs = finiteNumber(data?.totalListenedMs);
   const uniqueSongs = finiteNumber(data?.uniqueSongs);
+  // Keep the desktop activity buckets identical to the Android Stats graph.
+  const days = useMemo(() => {
+    const buckets = Array.from({ length: 7 }, () => 0);
+    const now = new Date();
+    for (const entry of (history.data ?? []) as PlayHistoryEntry[]) {
+      const playedAt = new Date(entry.playedAt).getTime();
+      const age = Math.floor((now.getTime() - playedAt) / 86_400_000);
+      if (Number.isFinite(age) && age >= 0 && age < 7) {
+        const slot = 6 - age;
+        buckets[slot] = (buckets[slot] ?? 0) + Math.max(1, Math.round((entry.msPlayed || 0) / 60_000));
+      }
+    }
+    const max = Math.max(1, ...buckets);
+    return buckets.map((value, index) => {
+      const date = new Date(now.getTime() - (6 - index) * 86_400_000);
+      return { value, max, letter: date.toLocaleDateString(undefined, { weekday: "short" }), today: index === 6 };
+    });
+  }, [history.data]);
   const mobile = useMediaQuery("(max-width: 767px)");
   if (mobile) return <MobileStatsScreen />;
   return (
     <div>
       <PageHeader eyebrow="Listening" title="Stats" description="A song counts once you have heard half of it, up to four minutes. Skipping or jumping to the end does not count, and each listen counts once." />
-      <CatalogueState pending={stats.isPending} error={stats.error} onRetry={() => void stats.refetch()}>
+      <CatalogueState pending={stats.isPending || history.isPending} error={stats.error ?? history.error} onRetry={() => { void stats.refetch(); void history.refetch(); }}>
         {!data || totalPlays === 0 ? (
           <EmptyState icon={BarChart3} title="No counted plays yet" description="Listen to a song for about half its length and it will show up here." />
         ) : (
