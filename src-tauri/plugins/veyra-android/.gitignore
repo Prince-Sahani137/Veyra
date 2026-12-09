@@ -7,3 +7,6 @@ android/.tauri
 android/build
 android/.gradle
 android/local.properties
+
+# Locally supplied Discord Social SDK (licensed binary; never commit)
+android/libs/discord_partner_sdk.aar

@@ -43,6 +43,7 @@ object VeyraBridge {
     fun attach(activity: Activity) {
         activityRef = WeakReference(activity)
         appContext = activity.applicationContext
+        DiscordPresenceBridge.attach(activity)
         if (!nativeReady) {
             try {
                 nativeInit()
@@ -67,6 +68,7 @@ object VeyraBridge {
     fun onPlayerState(json: String) {
         val context = appContext ?: return
         val info = PlaybackInfo.parse(json) ?: return
+        DiscordPresenceBridge.update(info)
         if (info.playing) askNotificationPermissionOnce()
         if (info.idle) {
             PlaybackService.halt(context)
@@ -100,6 +102,22 @@ object VeyraBridge {
     fun runYtDlp(args: Array<String>): String {
         val context = appContext ?: return "{\"unavailable\":\"the app is not ready\"}"
         return YtDlp.run(context, args)
+    }
+
+    /** Android Discord Social SDK availability is a build-time/local-AAR capability. */
+    @JvmStatic
+    fun discordSdkAvailable(): Boolean = DiscordPresenceBridge.isAvailable()
+
+    /** True after Discord has acknowledged a Rich Presence update. */
+    @JvmStatic
+    fun discordPresenceConnected(): Boolean = DiscordPresenceBridge.isConnected()
+
+    /** Called from Rust when the user's persisted Discord setting changes. */
+    @JvmStatic
+    fun setDiscordEnabled(value: String): Boolean {
+        if (!DiscordPresenceBridge.isAvailable()) return false
+        DiscordPresenceBridge.setEnabled(value.equals("true", ignoreCase = true))
+        return true
     }
 
     /** Called from Rust over JNI: Keystore-backed credential storage. */
