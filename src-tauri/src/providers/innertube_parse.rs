@@ -468,10 +468,19 @@ mod tests {
     }
 
     fn song_item(id: &str, title: &str) -> Value {
-        song_item_with_artist(id, title, "Radiohead")
+        song_item_with_artist_and_album(id, title, "Radiohead", "OK Computer")
     }
 
     fn song_item_with_artist(id: &str, title: &str, artist: &str) -> Value {
+        song_item_with_artist_and_album(id, title, artist, "Album")
+    }
+
+    fn song_item_with_artist_and_album(
+        id: &str,
+        title: &str,
+        artist: &str,
+        album: &str,
+    ) -> Value {
         json!({ "musicResponsiveListItemRenderer": {
             "playlistItemData": { "videoId": id },
             "thumbnail": thumb("https://lh3.googleusercontent.com/abc=w226-h226-l90-rj"),
@@ -480,7 +489,7 @@ mod tests {
                 column(vec![
                     linked(artist, "UCr_iyUANPl9xg9m8vMfLiXg"),
                     run(" • "),
-                    linked("Album", "MPREb_abc"),
+                    linked(album, "MPREb_abc"),
                     run(" • "),
                     run("4:50"),
                 ]),
