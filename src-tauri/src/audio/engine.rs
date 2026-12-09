@@ -2116,8 +2116,12 @@ mod tests {
     #[test]
     fn remote_buffer_target_fits_inside_the_audio_ring() {
         assert_eq!(remote_buffer_target_frames(48_000), 60_000);
+        // At 192 kHz, the preferred target (240,000 frames) is below the
+        // ring's 75% ceiling, so it should remain unchanged.
+        assert_eq!(remote_buffer_target_frames(192_000), 240_000);
+        // Exercise the ceiling with a rate whose preferred target exceeds it.
         assert_eq!(
-            remote_buffer_target_frames(192_000),
+            remote_buffer_target_frames(384_000),
             (RING_FRAMES as u64) * 3 / 4
         );
     }
