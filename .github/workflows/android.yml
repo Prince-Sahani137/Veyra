@@ -1,0 +1,135 @@
+name: Android debug APK
+
+# Builds an installable debug APK in the cloud so no local Android toolchain is
+# needed. Run it from the Actions tab ("Run workflow") or push to an android/* branch.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["android/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build debug APK (arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # NDK r28+ links 16 KB page-aligned libraries, which Google Play requires.
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Check out private Discord Android SDK
+        uses: actions/checkout@v4
+        with:
+          repository: Prince-Sahani137/veyra-private-android-sdk
+          ref: main
+          token: ${{ secrets.DISCORD_SDK_READ_TOKEN }}
+          path: .private-discord-sdk
+          persist-credentials: false
+
+      - name: Install Discord Android SDK
+        run: |
+          SDK_AAR=".private-discord-sdk/discord_partner_sdk.aar"
+          test -s "$SDK_AAR"
+          install -D -m 0644 "$SDK_AAR" \
+            "src-tauri/plugins/veyra-android/android/libs/discord_partner_sdk.aar"
+          test -s "src-tauri/plugins/veyra-android/android/libs/discord_partner_sdk.aar"
+          ls -lh "src-tauri/plugins/veyra-android/android/libs/discord_partner_sdk.aar"
+          rm -rf .private-discord-sdk
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Python (Chaquopy runs pip with it to bundle yt-dlp)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+
+      - name: Set up Rust with the Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Resolve Cargo.lock for Android-only dependencies
+        working-directory: src-tauri
+        run: cargo metadata --format-version 1 > /dev/null
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          # Install only platform-tools here. The deprecated standalone
+          # 'tools' SDK package is no longer published by Google.
+          packages: platform-tools
+
+      - name: Install Android 17 SDK platform, NDK, and CMake
+        run: |
+          # Android 17 is published as android-37.0 (not android-37).
+          # Install all native build requirements before Gradle starts.
+          sdkmanager --install \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;3.22.1"
+          test -f "${ANDROID_HOME}/platforms/android-37.0/source.properties"
+          test -x "${ANDROID_HOME}/cmake/3.22.1/bin/cmake"
+          "${ANDROID_HOME}/cmake/3.22.1/bin/cmake" --version
+          NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          ANDROID_LINKER="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          test -x "$ANDROID_LINKER"
+          {
+            echo "NDK_HOME=${NDK_HOME}"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${ANDROID_LINKER}"
+          } >> "$GITHUB_ENV"
+          "$ANDROID_LINKER" --version
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Generate the Android project if it is not committed
+        run: |
+          if [ ! -d src-tauri/gen/android ]; then
+            npm run tauri android init -- --ci
+          fi
+
+      - name: Check the manifest and minSdk
+        run: node scripts/android-patch-project.mjs
+
+      - name: Build optimized debug APK with Discord Social SDK
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: npm run tauri android build -- --debug --apk --target aarch64 --ci
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-debug-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
