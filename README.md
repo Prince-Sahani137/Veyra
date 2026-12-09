@@ -49,7 +49,7 @@ The visual direction is artwork-led: a quiet obsidian and charcoal foundation, w
 
 Veyra is split into a web-based interface, a native command layer, and platform services. The diagram below shows the main runtime relationships.
 
-~~~mermaid
+```mermaid
 flowchart TB
     subgraph UI["Presentation layer · React + TypeScript"]
         Screens["Home · Search · Library · Player · Settings"]
@@ -86,7 +86,7 @@ flowchart TB
     State --> Desktop
     State --> Android
     Audio --> Device["System audio device"]
-~~~
+```
 
 ### The main pieces
 
@@ -114,7 +114,7 @@ A normal player action follows this route:
 
 Veyra's audio design deliberately keeps file access, network reads, decoding, resampling, and DSP away from the real-time CPAL output callback.
 
-~~~mermaid
+```mermaid
 flowchart LR
     User["Play a track"]
     Command["Player command"]
@@ -136,7 +136,7 @@ flowchart LR
     Source -->|"local"| Local --> Decoder
     Source -->|"remote"| Remote --> HTTP --> Decoder
     Decoder --> Resample --> DSP --> Ring --> CPAL --> Device
-~~~
+```
 
 ### What happens between Play and sound?
 
@@ -154,7 +154,7 @@ The CPAL callback is kept free of network and file I/O. This separation is impor
 
 The engine has a command/coordination worker and a separate decoder worker. It can prepare the next queue item before the current track ends, then hand over at the track boundary when gapless playback is enabled.
 
-~~~mermaid
+```mermaid
 flowchart TD
     Current["Current track playing"]
     Plan["Plan next queue item"]
@@ -168,7 +168,7 @@ flowchart TD
     Ready -->|"yes"| Switch --> Current
     Ready -->|"no"| Fallback --> Current
     Prebuffer -->|"open / decode fails"| Error
-~~~
+```
 
 The engine also tracks the position that has actually been consumed by the output backend, rather than treating decoder progress as the audible position. When an output route is lost, the engine can attempt to reopen the output and current track at the last audible position.
 
@@ -176,7 +176,7 @@ The engine also tracks the position that has actually been consumed by the outpu
 
 Providers are adapters, not separate audio engines. They return normalized metadata and declare what capabilities they support. When a provider can supply audio, Veyra resolves its stream and sends it through the same source, decoder, DSP, and output pipeline used for local music.
 
-~~~mermaid
+```mermaid
 flowchart TD
     Search["Search or discover music"]
     Registry["Enabled provider registry"]
@@ -193,7 +193,7 @@ flowchart TD
     Playable -->|"yes"| Resolve --> Engine
     Playable -->|"no · Spotify"| Metadata
     Metadata --> External
-~~~
+```
 
 | Provider | Search and metadata | Audio inside Veyra | Notes |
 |---|:---:|:---:|---|
@@ -216,7 +216,7 @@ For YouTube Music, YouTube may block unauthenticated requests. Veyra supports co
 
 The desktop library is stored locally. Scanning, playback reports, playlists, and listening history feed the same database, so the Home page, Stats, and recommendations can use a consistent local view of listening activity.
 
-~~~mermaid
+```mermaid
 flowchart TD
     Folders["Music folders"]
     Scanner["Library scanner"]
@@ -235,7 +235,7 @@ flowchart TD
     Plays --> History --> DB
     DB --> Stats
     DB --> Recommend --> Home
-~~~
+```
 
 The database stores catalogue records, playlists, queue references, favourites, search history, listening history, settings, and statistics. Artwork is cached separately and referenced by the local catalogue.
 
@@ -245,7 +245,7 @@ Recommendations can use local listening history, liked tracks, and favourite art
 
 On Android, Kotlin owns the operating-system-facing playback service. It does not decode or output music. The Rust engine remains the source of truth for the track, queue, position, and playback state.
 
-~~~mermaid
+```mermaid
 sequenceDiagram
     participant Person as User / Android controls
     participant Session as MediaSession
@@ -264,7 +264,7 @@ sequenceDiagram
     JNI-->>Service: onPlayerState
     Service-->>Session: Update metadata and playback state
     Service-->>Person: Refresh notification and lock-screen controls
-~~~
+```
 
 The Android service provides:
 
@@ -376,16 +376,16 @@ Download a DEB or AppImage from [GitHub Releases](https://github.com/Prince-Saha
 
 Install a DEB:
 
-~~~bash
+```bash
 sudo apt install ./veyra_*.deb
-~~~
+```
 
 Or run an AppImage:
 
-~~~bash
+```bash
 chmod +x Veyra_*.AppImage
 ./Veyra_*.AppImage
-~~~
+```
 
 The DEB is a local package install. Veyra does not currently provide a hosted APT repository, so **sudo apt install veyra** is not available.
 
@@ -419,47 +419,47 @@ The workflow runs automatically for pushes to **main** and **android/** branches
 
 On Debian or Ubuntu, install the native dependencies:
 
-~~~bash
+```bash
 sudo apt update
 sudo apt install -y \
   build-essential curl wget file pkg-config cmake unzip \
   libgtk-3-dev libwebkit2gtk-4.1-dev \
   libayatana-appindicator3-dev librsvg2-dev libasound2-dev
-~~~
+```
 
 Clone and install the project:
 
-~~~bash
+```bash
 git clone https://github.com/Prince-Sahani137/Veyra.git
 cd Veyra
 npm ci
-~~~
+```
 
 Run the full Tauri desktop app:
 
-~~~bash
+```bash
 npm run tauri dev
-~~~
+```
 
 The Tauri development/build hooks prepare the required desktop sidecars. To run only the frontend in a browser without native playback or filesystem access:
 
-~~~bash
+```bash
 npm run dev
-~~~
+```
 
 ### Build desktop packages
 
 Linux:
 
-~~~bash
+```bash
 npm run tauri build -- --bundles deb,appimage
-~~~
+```
 
 Windows (from a Windows environment with the Rust MSVC toolchain and Visual Studio C++ build tools):
 
-~~~powershell
+```powershell
 npm run tauri build -- --bundles nsis
-~~~
+```
 
 The tagged desktop release workflow builds the Linux and Windows installers, checks that the version in package.json, tauri.conf.json, and Cargo.toml matches, and publishes a GitHub Release with SHA-256 checksums.
 
@@ -469,12 +469,12 @@ The Android project uses Tauri's Android tooling, JDK 17, Android SDK/NDK, CMake
 
 After installing and configuring the Android toolchain:
 
-~~~bash
+```bash
 npm ci
 npm run tauri android init -- --ci
 node scripts/android-patch-project.mjs
 npm run tauri android build -- --debug --apk --target aarch64 --ci
-~~~
+```
 
 The [Android GitHub Actions workflow](https://github.com/Prince-Sahani137/Veyra/actions/workflows/android.yml) configures the build environment and produces the ARM64 debug APK. Some Android integration dependencies are supplied to the workflow through the project's private build configuration.
 
@@ -482,29 +482,29 @@ The [Android GitHub Actions workflow](https://github.com/Prince-Sahani137/Veyra/
 
 Run from the repository root:
 
-~~~bash
+```bash
 npm ci
 npm run lint
 npm run typecheck
 npm test
 npm run build
 npm run prepare:sidecars
-~~~
+```
 
 For Rust checks:
 
-~~~bash
+```bash
 cd src-tauri
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-~~~
+```
 
 A successful CI run confirms the checks that the workflow executed. It does not replace playback testing on real audio hardware or Android device testing.
 
 ## Repository map
 
-~~~text
+```text
 veyra/
 ├── src/                         React + TypeScript frontend
 │   ├── components/              Player, navigation, cards, library UI
@@ -528,7 +528,7 @@ veyra/
 ├── scripts/                     Sidecar and Android build helpers
 ├── docs/                        Platform and release guides
 └── .github/workflows/           CI, preview, Android, and release workflows
-~~~
+```
 
 ### Useful implementation entry points
 
