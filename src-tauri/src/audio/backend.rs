@@ -728,7 +728,6 @@ pub struct SyntheticBackend {
     reclaim_consumer: Arc<AtomicBool>,
     available_devices: Vec<AudioDeviceInfo>,
     active_device: Option<AudioDeviceInfo>,
-    startup_delay: Duration,
 }
 
 #[cfg(any(test, feature = "test-utils"))]
@@ -747,14 +746,7 @@ impl SyntheticBackend {
                 is_default: true,
             }],
             active_device: None,
-            startup_delay: Duration::ZERO,
         }
-    }
-
-    /// Delay the synthetic callback to reproduce OS scheduling jitter in tests.
-    pub fn with_startup_delay(mut self, delay: Duration) -> Self {
-        self.startup_delay = delay;
-        self
     }
 
     pub fn with_devices(devices: Vec<AudioDeviceInfo>) -> Self {
@@ -831,11 +823,7 @@ impl AudioBackend for SyntheticBackend {
         self.events = Some(events);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
-        let startup_delay = self.startup_delay;
         self.worker = Some(std::thread::spawn(move || {
-            if !startup_delay.is_zero() {
-                std::thread::sleep(startup_delay);
-            }
             let mut state = CallbackState {
                 generation: 0,
                 track_generation: 0,

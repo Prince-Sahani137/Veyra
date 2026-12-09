@@ -25,7 +25,7 @@ export function HeroPanel({ label, tracks, onRadio, moreLabel = "More for you" }
   const more = tracks.slice(1, 4);
 
   return (
-    <section className="hero-glass-panel relative overflow-hidden rounded-[22px] border border-line bg-surface">
+    <section className="hero-glass-panel relative overflow-hidden rounded-[18px] border border-line bg-surface">
       {ambientGlow && lead.artworkUrl && (
         <div
           aria-hidden
@@ -33,16 +33,16 @@ export function HeroPanel({ label, tracks, onRadio, moreLabel = "More for you" }
           style={{ backgroundImage: `url("${lead.artworkUrl}")` }}
         />
       )}
-      <div className="relative z-10 grid gap-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-0">
+      <div className="relative z-10 grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-0">
         <div className="flex min-w-0 items-center gap-5 sm:gap-6">
-          <span className="art-frame block h-[120px] w-[120px] shrink-0 overflow-hidden rounded-[14px] bg-raised sm:h-[176px] sm:w-[176px]">
+          <span className="art-frame block h-[124px] w-[124px] shrink-0 overflow-hidden rounded-[12px] bg-raised sm:h-[168px] sm:w-[168px]">
             <Artwork src={lead.artworkUrl} alt="" className="h-full w-full" priority />
           </span>
           <div className="min-w-0">
             <p className="truncate text-[10.5px] font-medium uppercase tracking-[0.12em] text-ink-3">
               {label}
             </p>
-            <h2 className="mt-2 truncate text-[26px] font-semibold leading-[1.1] tracking-[-0.03em] text-ink sm:text-[30px]">
+            <h2 className="mt-2 truncate font-display text-[27px] font-semibold leading-[1.08] tracking-[-0.035em] text-ink sm:text-[32px]">
               {lead.title}
             </h2>
             <p className="mt-1.5 truncate text-[14px] text-ink-2">{lead.artist}</p>

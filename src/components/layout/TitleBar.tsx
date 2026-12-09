@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 
 import { GlobalSearch } from "@/components/layout/GlobalSearch";
-import GlassSurface from "@/components/common/GlassSurface.jsx";
 import { useUiStore } from "@/stores/uiStore";
 import { isAndroid, isTauri } from "@/utils/env";
 
@@ -43,22 +42,16 @@ function useMaximized(): boolean {
     let unlisten: (() => void) | undefined;
 
     const sync = () => {
-      void win
-        .isMaximized()
-        .then((value) => {
-          if (!disposed) setMaximized(value);
-        })
-        .catch(() => undefined);
+      void win.isMaximized().then((value) => {
+        if (!disposed) setMaximized(value);
+      }).catch(() => undefined);
     };
 
     sync();
-    void win
-      .onResized(sync)
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      })
-      .catch(() => undefined);
+    void win.onResized(sync).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    }).catch(() => undefined);
 
     return () => {
       disposed = true;
@@ -75,41 +68,18 @@ function WindowControls({ maximized }: { maximized: boolean }) {
   const withWindow = (action: (win: ReturnType<typeof getCurrentWindow>) => Promise<void>) => () => {
     void action(getCurrentWindow()).catch(() => undefined);
   };
-
   const buttonClass =
     "grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink";
 
   return (
-    <div className="flex items-center gap-0.5">
-      <button
-        type="button"
-        aria-label="Minimise window"
-        title="Minimise"
-        className={buttonClass}
-        onClick={withWindow((win) => win.minimize())}
-      >
+    <div className="flex items-center gap-0.5 border-l border-line pl-2">
+      <button type="button" aria-label="Minimise window" title="Minimise" className={buttonClass} onClick={withWindow((win) => win.minimize())}>
         <Minus size={14} strokeWidth={2} aria-hidden />
       </button>
-      <button
-        type="button"
-        aria-label={maximized ? "Restore window" : "Maximise window"}
-        title={maximized ? "Restore" : "Maximise"}
-        className={buttonClass}
-        onClick={withWindow((win) => win.toggleMaximize())}
-      >
-        {maximized ? (
-          <Copy size={12} strokeWidth={2} aria-hidden />
-        ) : (
-          <Square size={11} strokeWidth={2} aria-hidden />
-        )}
+      <button type="button" aria-label={maximized ? "Restore window" : "Maximise window"} title={maximized ? "Restore" : "Maximise"} className={buttonClass} onClick={withWindow((win) => win.toggleMaximize())}>
+        {maximized ? <Copy size={12} strokeWidth={2} aria-hidden /> : <Square size={11} strokeWidth={2} aria-hidden />}
       </button>
-      <button
-        type="button"
-        aria-label="Close window"
-        title="Close"
-        className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-[#c4453f] hover:text-white"
-        onClick={withWindow((win) => win.close())}
-      >
+      <button type="button" aria-label="Close window" title="Close" className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-[#b74d43] hover:text-white" onClick={withWindow((win) => win.close())}>
         <X size={14} strokeWidth={2} aria-hidden />
       </button>
     </div>
@@ -132,13 +102,7 @@ function ThemeToggle() {
       }}
       className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink"
     >
-      {theme === "system" ? (
-        <Laptop size={15} strokeWidth={1.7} aria-hidden />
-      ) : resolvedTheme === "dark" ? (
-        <Sun size={15} strokeWidth={1.7} aria-hidden />
-      ) : (
-        <Moon size={15} strokeWidth={1.7} aria-hidden />
-      )}
+      {theme === "system" ? <Laptop size={15} strokeWidth={1.7} aria-hidden /> : resolvedTheme === "dark" ? <Sun size={15} strokeWidth={1.7} aria-hidden /> : <Moon size={15} strokeWidth={1.7} aria-hidden />}
     </button>
   );
 }
@@ -147,49 +111,22 @@ export function TitleBar() {
   const title = usePageTitle();
   const maximized = useMaximized();
 
-  const header = (
+  return (
     <header
       data-tauri-drag-region={isAndroid() ? undefined : true}
-      className="safe-top relative flex h-14 w-full shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
+      className="app-titlebar safe-top relative flex h-14 w-full shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
     >
-      <div
-        data-tauri-drag-region={isAndroid() ? undefined : true}
-        className="flex min-w-0 select-none items-center gap-2.5"
-      >
-        <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
-          {title}
-        </span>
-        <span className="hidden text-[11px] text-ink-3 sm:inline" aria-hidden>
-          /
-        </span>
-        <span className="hidden truncate text-[11.5px] text-ink-3 sm:inline">Your library</span>
+      <div data-tauri-drag-region={isAndroid() ? undefined : true} className="flex min-w-0 select-none items-center gap-2.5">
+        <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">{title}</span>
+        <span className="hidden text-[11px] text-ink-3 sm:inline" aria-hidden>/</span>
+        <span className="hidden truncate text-[11.5px] text-ink-3 sm:inline">Your music</span>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         <GlobalSearch />
         <ThemeToggle />
-        {!isTauri() && !isAndroid() && (
-          <span className="hidden text-[11px] text-ink-3 lg:inline">Preview</span>
-        )}
         <WindowControls maximized={maximized} />
       </div>
     </header>
-  );
-
-  if (isAndroid()) return header;
-
-  return (
-    <GlassSurface
-      width="100%"
-      height="calc(3.5rem + env(safe-area-inset-top, 0px))"
-      borderRadius={0}
-      refraction={false}
-      blur={16}
-      backgroundOpacity={0.14}
-      saturation={1.2}
-      className="desktop-glass-surface w-full shrink-0"
-    >
-      {header}
-    </GlassSurface>
   );
 }

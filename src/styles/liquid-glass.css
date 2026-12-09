@@ -1,118 +1,42 @@
-/* Desktop Liquid Glass layer. Phone styles stay scoped to the mobile shell. */
+/* Veyra's desktop shell: restrained glass, warm neutrals, readable surfaces. */
 @media (min-width: 768px) {
-  :root {
-    --canvas: #0d0f12;
-    --canvas-deep: #090a0c;
-    --surface: rgba(255, 255, 255, 0.035);
-    --raised: rgba(255, 255, 255, 0.055);
-    --panel: rgba(255, 255, 255, 0.045);
-    --panel-2: rgba(255, 255, 255, 0.075);
-    --hover: rgba(255, 255, 255, 0.075);
-    --nav-active: rgba(255, 255, 255, 0.105);
-    --ink: #f1f2f4;
-    --ink-2: #b3b8c0;
-    --ink-3: #858c96;
-    --line: rgba(226, 232, 240, 0.105);
-    --line-strong: rgba(226, 232, 240, 0.18);
-    --glass-1: rgba(255, 255, 255, 0.035);
-    --glass-2: rgba(255, 255, 255, 0.06);
-    --glass-3: rgba(255, 255, 255, 0.09);
-    --glass-highlight: rgba(255, 255, 255, 0.17);
-    --glass-border: rgba(230, 236, 244, 0.14);
-    --elev-1: 0 8px 28px -18px rgba(0,  0, 0, 0.72);
-    --elev-2: inset 0 1px 0 rgba(255,255,255,0.055), 0 18px 48px -28px rgba(0,0,0,0.82);
-    --elev-3: 0 28px 80px -32px rgba(0,0,0,0.86);
-    --elev-menu: 0 18px 48px -18px rgba(0,0,0,0.78);
-  }
-
-  html[data-theme="light"] {
-    --canvas: #e8eaed;
-    --canvas-deep: #dfe2e6;
-    --surface: rgba(255, 255, 255, 0.52);
-    --raised: rgba(255, 255, 255, 0.66);
-    --panel: rgba(255, 255, 255, 0.58);
-    --panel-2: rgba(255, 255, 255, 0.78);
-    --hover: rgba(28, 34, 42, 0.065);
-    --nav-active: rgba(28, 34, 42, 0.09);
-    --ink: #171a1f;
-    --ink-2: #4f5660;
-    --ink-3: #737b86;
-    --line: rgba(45, 53, 64, 0.11);
-    --line-strong: rgba(45, 53, 64, 0.18);
-    --glass-1: rgba(255, 255, 255, 0.38);
-    --glass-2: rgba(255, 255, 255, 0.56);
-    --glass-3: rgba(255, 255, 255, 0.72);
-    --glass-highlight: rgba(255, 255, 255, 0.88);
-    --glass-border: rgba(255, 255, 255, 0.72);
-    --elev-1: 0 8px 28px -18px rgba(34, 42, 52, 0.22);
-    --elev-2: inset 0 1px 0 rgba(255,255,255,0.85), 0 18px 48px -28px rgba(34,42,52,0.22);
-    --elev-3: 0 28px 80px -32px rgba(34,42,52,0.24);
-    --elev-menu: 0 18px 48px -18px rgba(34,42,52,0.24);
-  }
-
-  html,
-  body {
-    background-color: var(--canvas);
-  }
-
-  .bg-canvas {
-    background-color: transparent;
-  }
-
+  html, body { background-color: var(--canvas); }
   body {
     background-image:
-      radial-gradient(ellipse at 16% 0%, rgba(192, 204, 220, 0.075), transparent 36%),
-      radial-gradient(ellipse at 92% 88%, rgba(142, 155, 174, 0.055), transparent 32%),
-      linear-gradient(145deg, var(--canvas), var(--canvas-deep));
+      radial-gradient(ellipse at 12% -8%, rgba(209, 197, 180, 0.045), transparent 34%),
+      linear-gradient(155deg, var(--canvas), var(--canvas-deep));
     background-attachment: fixed;
   }
-
-  #root {
-    isolation: isolate;
-    background: transparent;
-  }
+  #root { isolation: isolate; background: transparent; }
 
   aside[aria-label="Primary navigation"] {
-    background: rgba(18, 20, 24, 0.66);
-    border-right-color: rgba(231, 236, 244, 0.12);
-    box-shadow: inset -1px 0 0 rgba(255,255,255,0.025), 12px 0 40px -34px rgba(0,0,0,0.8);
-    backdrop-filter: blur(30px) saturate(145%);
-    -webkit-backdrop-filter: blur(30px) saturate(145%);
+    background: rgba(14, 17, 23, 0.92);
+    border-right-color: var(--line);
+    box-shadow: inset -1px 0 0 rgba(244, 244, 242, 0.025);
+    backdrop-filter: blur(14px) saturate(118%);
+    -webkit-backdrop-filter: blur(14px) saturate(118%);
   }
-
   html[data-theme="light"] aside[aria-label="Primary navigation"] {
-    background: rgba(246, 248, 250, 0.66);
-    border-right-color: rgba(255,255,255,0.7);
+    background: rgba(250, 249, 246, 0.94);
+    border-right-color: var(--line);
   }
-
   header[data-tauri-drag-region] {
-    background: rgba(16, 18, 22, 0.46);
-    border-bottom-color: rgba(231, 236, 244, 0.105);
-    backdrop-filter: blur(26px) saturate(145%);
-    -webkit-backdrop-filter: blur(26px) saturate(145%);
+    background: rgba(14, 17, 23, 0.86);
+    border-bottom-color: var(--line);
+    backdrop-filter: blur(14px) saturate(118%);
+    -webkit-backdrop-filter: blur(14px) saturate(118%);
   }
-
   html[data-theme="light"] header[data-tauri-drag-region] {
-    background: rgba(246, 248, 250, 0.55);
-    border-bottom-color: rgba(45, 53, 64, 0.1);
+    background: rgba(250, 249, 246, 0.9);
+    border-bottom-color: var(--line);
   }
 
-  .bg-surface,
-  .bg-raised,
-  .bg-panel,
-  .bg-panel-2 {
-    backdrop-filter: blur(18px) saturate(138%);
-    -webkit-backdrop-filter: blur(18px) saturate(138%);
-  }
-
-  .glass-1,
-  .glass-2,
-  .glass-3 {
+  /* Content cards remain crisp. Only components explicitly marked glass blur. */
+  .glass-1, .glass-2, .glass-3 {
     border: 1px solid var(--glass-border);
-    backdrop-filter: blur(18px) saturate(138%);
-    -webkit-backdrop-filter: blur(18px) saturate(138%);
+    backdrop-filter: blur(10px) saturate(118%);
+    -webkit-backdrop-filter: blur(10px) saturate(118%);
   }
-
   .glass-1 { background: var(--glass-1); }
   .glass-2 { background: var(--glass-2); }
   .glass-3 { background: var(--glass-3); }
@@ -120,120 +44,78 @@
   .glass-panel {
     overflow: hidden;
     border: 1px solid var(--glass-border);
-    background: linear-gradient(145deg, color-mix(in srgb, var(--glass-3) 92%, transparent), var(--glass-1));
-    box-shadow: var(--elev-2);
-    backdrop-filter: blur(26px) saturate(145%);
-    -webkit-backdrop-filter: blur(26px) saturate(145%);
+    background: var(--panel);
+    box-shadow: var(--elev-1);
+    backdrop-filter: blur(10px) saturate(115%);
+    -webkit-backdrop-filter: blur(10px) saturate(115%);
   }
-
   .glass-panel::before {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    border-radius: inherit;
-    content: "";
-    background: linear-gradient(145deg, rgba(255,255,255,0.085), transparent 26%, transparent 72%, rgba(255,255,255,0.025));
+    position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    border-radius: inherit; content: "";
+    background: linear-gradient(135deg, rgba(244, 244, 242, 0.035), transparent 38%);
   }
-
   .glass-edge {
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), inset 0 0 0 1px rgba(255,255,255,0.035);
+    box-shadow: inset 0 1px 0 rgba(244, 244, 242, 0.07), inset 0 0 0 1px rgba(244, 244, 242, 0.025);
   }
-
   .iris-sheen::before {
-    display: block;
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    border-radius: inherit;
-    content: "";
-    background: linear-gradient(135deg, rgba(255,255,255,0.09), transparent 34%, transparent 70%, rgba(220,228,238,0.035));
+    display: block; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    border-radius: inherit; content: "";
+    background: linear-gradient(135deg, rgba(209, 197, 180, 0.08), transparent 36%, transparent 78%);
   }
 
   .dock {
-    border: 1px solid rgba(235, 240, 247, 0.15);
-    background: rgba(21, 23, 27, 0.68);
-    box-shadow: 0 18px 52px -24px rgba(0,0,0,0.78), inset 0 1px 0 rgba(255,255,255,0.09);
-    backdrop-filter: blur(34px) saturate(155%);
-    -webkit-backdrop-filter: blur(34px) saturate(155%);
+    border-top: 1px solid var(--line-strong);
+    background: rgba(14, 17, 23, 0.96);
+    box-shadow: 0 -12px 36px -32px rgba(0, 0, 0, 0.76), inset 0 1px 0 rgba(244, 244, 242, 0.035);
+    backdrop-filter: blur(14px) saturate(120%);
+    -webkit-backdrop-filter: blur(14px) saturate(120%);
   }
-
   html[data-theme="light"] .dock {
-    border-color: rgba(255,255,255,0.82);
-    background: rgba(248, 249, 251, 0.78);
-    box-shadow: 0 18px 52px -24px rgba(34,42,52,0.24), inset 0 1px 0 rgba(255,255,255,0.95);
+    border-top-color: var(--line-strong);
+    background: rgba(250, 249, 246, 0.96);
+    box-shadow: 0 -12px 36px -32px rgba(36, 37, 39, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.82);
   }
 
   .hero-glass-panel {
     isolation: isolate;
-    background: linear-gradient(135deg, rgba(255,255,255,0.075), rgba(255,255,255,0.025));
+    border-color: var(--line-strong);
+    background: linear-gradient(120deg, rgba(209, 197, 180, 0.075), rgba(24, 29, 37, 0.28) 58%), var(--panel);
     box-shadow: var(--elev-2);
-    backdrop-filter: blur(24px) saturate(145%);
-    -webkit-backdrop-filter: blur(24px) saturate(145%);
+    backdrop-filter: blur(8px) saturate(112%);
+    -webkit-backdrop-filter: blur(8px) saturate(112%);
+  }
+  html[data-theme="light"] .hero-glass-panel {
+    background: linear-gradient(120deg, rgba(165, 141, 109, 0.075), rgba(255, 255, 255, 0.48) 62%), var(--panel);
+  }
+  .hero-ambient-art {
+    position: absolute; inset: -30% -10%; z-index: 0;
+    background-position: center; background-size: cover; opacity: 0.12;
+    filter: blur(46px) saturate(0.72); transform: scale(1.08);
+    mask-image: linear-gradient(to bottom, transparent, black 20%, black 72%, transparent);
+    -webkit-mask-image: linear-gradient(to bottom, transparent, black 20%, black 72%, transparent);
   }
 
   .now-playing-backdrop {
-    position: absolute;
-    inset: -18%;
-    z-index: 0;
-    overflow: hidden;
-    pointer-events: none;
+    position: absolute; inset: -18%; z-index: 0; overflow: hidden; pointer-events: none;
   }
-
   .now-playing-backdrop img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    filter: blur(72px) saturate(0.72);
-    opacity: 0.3;
-    transform: scale(1.08);
+    width: 100%; height: 100%; object-fit: cover;
+    filter: blur(58px) saturate(0.7); opacity: 0.2; transform: scale(1.08);
   }
-
   .now-playing-backdrop-shade {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    pointer-events: none;
-    background: linear-gradient(135deg, rgba(10,12,15,0.5), rgba(10,12,15,0.78) 55%, rgba(10,12,15,0.9));
+    position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    background: linear-gradient(135deg, rgba(9, 11, 15, 0.52), rgba(9, 11, 15, 0.84) 58%, rgba(9, 11, 15, 0.94));
   }
-
   html[data-theme="light"] .now-playing-backdrop-shade {
-    background: linear-gradient(135deg, rgba(238,241,245,0.52), rgba(238,241,245,0.78) 55%, rgba(238,241,245,0.9));
+    background: linear-gradient(135deg, rgba(244, 244, 242, 0.54), rgba(244, 244, 242, 0.82) 58%, rgba(244, 244, 242, 0.94));
   }
-
-  .hero-ambient-art {
-    position: absolute;
-    inset: -34% -12%;
-    z-index: 0;
-    background-position: center;
-    background-size: cover;
-    opacity: 0.2;
-    filter: blur(52px) saturate(0.72);
-    transform: scale(1.12);
-    mask-image: linear-gradient(to bottom, transparent, black 18%, black 76%, transparent);
-    -webkit-mask-image: linear-gradient(to bottom, transparent, black 18%, black 76%, transparent);
+  .shadow-menu, [role="menu"], [role="listbox"] {
+    backdrop-filter: blur(14px) saturate(118%);
+    -webkit-backdrop-filter: blur(14px) saturate(118%);
   }
-
-  .shadow-menu,
-  [role="menu"],
-  [role="listbox"] {
-    backdrop-filter: blur(26px) saturate(150%);
-    -webkit-backdrop-filter: blur(26px) saturate(150%);
-  }
-
-  input:not([type="range"]),
-  textarea,
-  select {
-    accent-color: var(--accent);
-  }
-
-  .lift:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 18px 42px -26px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,255,255,0.06);
-  }
+  input:not([type="range"]), textarea, select { accent-color: var(--accent); }
+  .lift:hover { transform: translateY(-2px); box-shadow: var(--elev-2); }
 }
-
 html[data-reduce-motion="true"] *,
 html[data-reduce-motion="true"] *::before,
 html[data-reduce-motion="true"] *::after {
@@ -242,21 +124,12 @@ html[data-reduce-motion="true"] *::after {
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
 }
-
-@media (prefers-reduced-transparency: reduce) and (min-width: 768px) {
-  aside[aria-label="Primary navigation"],
-  header[data-tauri-drag-region],
-  .glass-1,
-  .glass-2,
-  .glass-3,
-  .glass-panel,
-  .dock,
-  .hero-glass-panel {
-    background: var(--surface);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+@media (prefers-reduced-transparency: reduce) {
+  aside[aria-label="Primary navigation"], header[data-tauri-drag-region],
+  .glass-1, .glass-2, .glass-3, .glass-panel, .dock, .hero-glass-panel {
+    background: var(--surface) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
-
-  .hero-ambient-art,
-  .now-playing-backdrop { display: none; }
+  .hero-ambient-art, .now-playing-backdrop { display: none; }
 }

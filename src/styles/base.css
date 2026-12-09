@@ -338,44 +338,44 @@ body {
 
 /* Stitch mobile visual system: scoped to the phone shell so Linux/desktop is untouched. */
 [data-mobile-ui="true"] {
-  --canvas: #121316;
-  --canvas-deep: #0d0e11;
-  --surface: #121316;
-  --raised: #1b1b1f;
-  --panel: #1f1f23;
-  --panel-2: #292a2d;
-  --hover: rgba(227, 226, 230, 0.07);
-  --nav-active: rgba(176, 202, 224, 0.15);
-  --ink: #e3e2e6;
+  --canvas: #090b0f;
+  --canvas-deep: #06080b;
+  --surface: #0e1117;
+  --raised: #11151b;
+  --panel: #181d25;
+  --panel-2: #202630;
+  --hover: rgba(244, 244, 242, 0.06);
+  --nav-active: rgba(209, 197, 180, 0.15);
+  --ink: #f4f4f2;
   --ink-2: #c3c6cf;
-  --ink-3: #8d9196;
-  --line: rgba(195, 199, 204, 0.18);
-  --line-strong: rgba(195, 199, 204, 0.28);
-  --accent: #b0cae0;
-  --accent-hover: #c6d8e8;
-  --accent-soft: rgba(176, 202, 224, 0.16);
-  --on-accent: #1a3345;
-  --elev-1: 0 8px 24px -14px rgba(0, 0, 0, 0.62);
+  --ink-3: #8e949e;
+  --line: rgba(195, 198, 207, 0.14);
+  --line-strong: rgba(195, 198, 207, 0.22);
+  --accent: #d1c5b4;
+  --accent-hover: #e0d5c5;
+  --accent-soft: rgba(209, 197, 180, 0.17);
+  --on-accent: #211b10;
+  --elev-1: 0 8px 24px -14px rgba(0, 0, 0, 0.64);
 }
 html[data-theme="light"] [data-mobile-ui="true"] {
-  --canvas: #faf9fd;
-  --canvas-deep: #dbd9dd;
-  --surface: #faf9fd;
-  --raised: #f5f3f7;
-  --panel: #efedf1;
-  --panel-2: #e9e7ec;
-  --hover: rgba(27, 27, 31, 0.06);
-  --nav-active: rgba(73, 97, 117, 0.14);
-  --ink: #1b1b1f;
-  --ink-2: #43474c;
-  --ink-3: #73777d;
-  --line: rgba(115, 119, 125, 0.22);
-  --line-strong: rgba(115, 119, 125, 0.3);
-  --accent: #496175;
-  --accent-hover: #3e566c;
-  --accent-soft: rgba(73, 97, 117, 0.14);
+  --canvas: #f4f4f2;
+  --canvas-deep: #e9e8e4;
+  --surface: #faf9f6;
+  --raised: #ffffff;
+  --panel: #f0efeb;
+  --panel-2: #e7e5df;
+  --hover: rgba(22, 25, 32, 0.05);
+  --nav-active: rgba(165, 141, 109, 0.15);
+  --ink: #161920;
+  --ink-2: #525760;
+  --ink-3: #777d86;
+  --line: rgba(65, 69, 76, 0.13);
+  --line-strong: rgba(65, 69, 76, 0.2);
+  --accent: #a58d6d;
+  --accent-hover: #8e7659;
+  --accent-soft: rgba(165, 141, 109, 0.15);
   --on-accent: #ffffff;
-  --elev-1: 0 8px 24px -14px rgba(27, 27, 31, 0.2);
+  --elev-1: 0 8px 24px -14px rgba(36, 37, 39, 0.18);
 }
 .stitch-mobile-home {
   width: 100%;
