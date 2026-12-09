@@ -94,7 +94,10 @@ fn reconcile(
         if path.extension().and_then(|value| value.to_str()) != Some("m4a") {
             continue;
         }
-        let id = path.file_stem().and_then(|value| value.to_str()).unwrap_or("");
+        let id = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
         if !desired.contains(id) && id != active_id {
             let _ = std::fs::remove_file(path);
         }
@@ -107,7 +110,9 @@ fn reconcile(
     for video_id in ranked {
         let destination = root.join(format!("{video_id}.m4a"));
         if destination.is_file()
-            && destination.metadata().is_ok_and(|metadata| metadata.len() > 0)
+            && destination
+                .metadata()
+                .is_ok_and(|metadata| metadata.len() > 0)
         {
             continue;
         }
