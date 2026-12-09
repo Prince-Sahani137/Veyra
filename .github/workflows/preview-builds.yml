@@ -5,6 +5,7 @@ name: Cross-platform preview builds
 on:
   push:
     branches:
+      - main
       - "android/**"
   workflow_dispatch:
 
