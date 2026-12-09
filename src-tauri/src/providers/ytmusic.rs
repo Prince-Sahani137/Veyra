@@ -1450,10 +1450,11 @@ fn run_streaming(
     binary: &Path,
     args: &[&str],
     timeout: Duration,
-    mut on_line: impl FnMut(&str),
+    on_line: impl FnMut(&str),
 ) -> Result<Vec<String>, AppError> {
     #[cfg(target_os = "android")]
     {
+        let mut on_line = on_line;
         let _ = binary;
         let output = crate::platform::android_media::ytdlp_run(args, timeout)?;
         let lines = output.lines().map(str::to_owned).collect::<Vec<_>>();
