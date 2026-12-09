@@ -172,6 +172,7 @@ export function Sidebar() {
             </button>
           </Tooltip>
         )}
+      </div>
         </div>
       </GlassSurface>
     </aside>
