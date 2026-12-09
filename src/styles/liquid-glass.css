@@ -348,3 +348,26 @@ html[data-reduce-motion="true"] *::after {
     opacity: 0.24;
   }
 }
+
+/* Keep the OS transparency accessibility preference authoritative. */
+@media (prefers-reduced-transparency: reduce) and (min-width: 768px) {
+  html[data-tauri-linux="true"] aside[aria-label="Primary navigation"],
+  html[data-tauri-linux="true"] header[data-tauri-drag-region],
+  html[data-tauri-linux="true"] .bg-surface,
+  html[data-tauri-linux="true"] .bg-raised,
+  html[data-tauri-linux="true"] .bg-panel,
+  html[data-tauri-linux="true"] .bg-panel-2,
+  html[data-tauri-linux="true"] .glass-1,
+  html[data-tauri-linux="true"] .glass-2,
+  html[data-tauri-linux="true"] .glass-3,
+  html[data-tauri-linux="true"] .glass-panel,
+  html[data-tauri-linux="true"] .dock,
+  html[data-tauri-linux="true"] .hero-glass-panel,
+  html[data-tauri-linux="true"] .shadow-menu,
+  html[data-tauri-linux="true"] [role="menu"],
+  html[data-tauri-linux="true"] [role="listbox"] {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
