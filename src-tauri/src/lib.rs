@@ -119,9 +119,10 @@ pub fn run() {
                 state.paths.cache_dir.clone(),
             );
             #[cfg(feature = "ytmusic")]
-            commands::schedule_ytmusic_cache(
+            crate::providers::ytmusic_cache::schedule(
                 std::sync::Arc::clone(&state.database),
                 state.paths.cache_dir.clone(),
+                String::new(),
             );
             // On Android a missing audio device must not stop the app from
             // opening: playback commands report "engine not initialized".
