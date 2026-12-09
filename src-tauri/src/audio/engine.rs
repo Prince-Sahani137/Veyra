@@ -2506,48 +2506,48 @@ mod tests {
     }
 
     #[test]
-    fn backend_disconnection_rebuilds_output_and_reports_an_error() {
-        let backend = Arc::new(Mutex::new(super::super::backend::SyntheticBackend::new()));
-        let errors = Arc::new(Mutex::new(Vec::new()));
-        let observed = Arc::clone(&errors);
-        struct ErrorEvents(Arc<Mutex<Vec<AppError>>>);
-        impl PlayerEventSink for ErrorEvents {
-            fn send(&self, event: PlayerEvent) {
-                if let PlayerEvent::Error(error) = event {
-                    self.0.lock().expect("errors").push(error);
-                }
-            }
-        }
-        let handle = AudioEngine::start_test_with_history(
+    fn backend_disconnection_rebuilds_output_without_false_device_warning() {
+        let backend = Arc::new(Mutex::new(two_device_backend()));
+        let events = Arc::new(RecordingEvents::default());
+        let handle = AudioEngine::start_test_with_device(
             Box::new(SharedSyntheticBackend(Arc::clone(&backend))),
-            Arc::new(ErrorEvents(observed)),
-            symphonia_factory(),
-            Arc::new(|_report| {}),
+            Arc::clone(&events) as Arc<dyn PlayerEventSink>,
+            scripted_factory(),
+            None,
+            None,
         )
         .expect("engine");
-        handle.play(vec![real_track("flac")], 0).expect("play");
-        wait_for(&handle, |snapshot| {
-            snapshot.status == PlaybackStatus::Playing
-        });
+        handle.play(vec![track()], 0).expect("play");
+        wait_for(&handle, |snapshot| snapshot.status == PlaybackStatus::Playing);
+
+        let previous_count = events.states.lock().expect("states").len();
         backend.lock().expect("backend").disconnect();
+
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !errors
-            .lock()
-            .expect("errors")
-            .iter()
-            .any(|error| error.code() == "AUDIO_DEVICE_LOST")
-            && Instant::now() < deadline
-        {
+        let mut recovered = false;
+        while Instant::now() < deadline {
+            let states = events.states.lock().expect("states");
+            let mut saw_buffering = false;
+            for snapshot in states.iter().skip(previous_count) {
+                saw_buffering |= snapshot.status == PlaybackStatus::Buffering;
+                if saw_buffering && snapshot.status == PlaybackStatus::Playing {
+                    recovered = true;
+                    break;
+                }
+            }
+            if recovered {
+                break;
+            }
+            drop(states);
             thread::sleep(Duration::from_millis(5));
         }
-        assert!(errors
-            .lock()
-            .expect("errors")
-            .iter()
-            .any(|error| error.code() == "AUDIO_DEVICE_LOST"));
-        wait_for(&handle, |snapshot| {
-            snapshot.status == PlaybackStatus::Playing
-        });
+
+        assert!(recovered, "playback did not resume after rebuilding the output");
+        assert!(
+            events.errors.lock().expect("errors").is_empty(),
+            "recovery on the same output must not report a device-disconnected warning"
+        );
+        handle.stop().expect("stop");
     }
 
     fn scripted_factory() -> DecoderFactory {
