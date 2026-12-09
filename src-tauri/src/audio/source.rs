@@ -434,9 +434,8 @@ impl HttpRangeSource {
                     self.buffer.clear();
                     self.buffer_start = range_start;
                     self.range_end = Some(range_end);
-                    if range_end < last {
-                        self.length = Some(range_end.saturating_add(1));
-                    }
+                    // A server may cap each range below the requested end;
+                    // only the advertised total or a later 416 establishes EOF.
                     // Do not read the whole range here. The decoder worker can
                     // consume bytes as the CDN sends them, while received bytes
                     // remain cached for seeks within this range.
@@ -534,6 +533,7 @@ impl Read for HttpRangeSource {
                     continue;
                 }
 
+                self.check_cancel()?;
                 let mut chunk = vec![0u8; limit];
                 let read = {
                     let body = self.body.as_ref().expect("checked above");
