@@ -118,12 +118,6 @@ pub fn run() {
                 std::sync::Arc::clone(&state.database),
                 state.paths.cache_dir.clone(),
             );
-            #[cfg(feature = "ytmusic")]
-            crate::providers::ytmusic_cache::schedule(
-                std::sync::Arc::clone(&state.database),
-                state.paths.cache_dir.clone(),
-                String::new(),
-            );
             // On Android a missing audio device must not stop the app from
             // opening: playback commands report "engine not initialized".
             #[cfg(target_os = "android")]
@@ -134,6 +128,12 @@ pub fn run() {
             engine_start?;
             #[cfg(feature = "ytmusic")]
             commands::load_ytdlp_options(&state);
+            #[cfg(feature = "ytmusic")]
+            crate::providers::ytmusic_cache::schedule(
+                std::sync::Arc::clone(&state.database),
+                state.paths.cache_dir.clone(),
+                String::new(),
+            );
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             setup_desktop_integrations(app);
             Ok(())
