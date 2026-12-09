@@ -116,6 +116,7 @@ pub fn run() {
             let engine_start = state.player.initialize(
                 std::sync::Arc::new(events::TauriEventSink(app.handle().clone())),
                 std::sync::Arc::clone(&state.database),
+                state.paths.cache_dir.clone(),
             );
             // On Android a missing audio device must not stop the app from
             // opening: playback commands report "engine not initialized".
