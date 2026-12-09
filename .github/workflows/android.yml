@@ -26,6 +26,25 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Check out private Discord Android SDK
+        uses: actions/checkout@v4
+        with:
+          repository: Prince-Sahani137/veyra-private-android-sdk
+          ref: main
+          token: ${{ secrets.DISCORD_SDK_READ_TOKEN }}
+          path: .private-discord-sdk
+          persist-credentials: false
+
+      - name: Install Discord Android SDK
+        run: |
+          SDK_AAR=".private-discord-sdk/discord_partner_sdk.aar"
+          test -s "$SDK_AAR"
+          install -D -m 0644 "$SDK_AAR" \
+            "src-tauri/plugins/veyra-android/android/libs/discord_partner_sdk.aar"
+          test -s "src-tauri/plugins/veyra-android/android/libs/discord_partner_sdk.aar"
+          ls -lh "src-tauri/plugins/veyra-android/android/libs/discord_partner_sdk.aar"
+          rm -rf .private-discord-sdk
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -70,12 +89,18 @@ jobs:
           # 'tools' SDK package is no longer published by Google.
           packages: platform-tools
 
-      - name: Install Android 17 SDK platform and NDK
+      - name: Install Android 17 SDK platform, NDK, and CMake
         run: |
           # Android 17 is published as android-37.0 (not android-37).
-          # Install it before Gradle starts so AGP won't try an on-demand install.
-          sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0" "ndk;${NDK_VERSION}"
+          # Install all native build requirements before Gradle starts.
+          sdkmanager --install \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;3.22.1"
           test -f "${ANDROID_HOME}/platforms/android-37.0/source.properties"
+          test -x "${ANDROID_HOME}/cmake/3.22.1/bin/cmake"
+          "${ANDROID_HOME}/cmake/3.22.1/bin/cmake" --version
           NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
           ANDROID_LINKER="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           test -x "$ANDROID_LINKER"
@@ -97,7 +122,7 @@ jobs:
       - name: Check the manifest and minSdk
         run: node scripts/android-patch-project.mjs
 
-      - name: Build optimized debug APK
+      - name: Build optimized debug APK with Discord Social SDK
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: npm run tauri android build -- --debug --apk --target aarch64 --ci
