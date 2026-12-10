@@ -1,7 +1,7 @@
 {
   "name": "veyra-music",
-  "version": "1.0.0",
-  "description": "Install and manage the Veyra desktop music player.",
+  "version": "1.0.1",
+  "description": "Install, update, and launch the Veyra cross-platform desktop music player.",
   "type": "module",
   "bin": {
     "veyra-music": "./bin/veyra-music.js"
@@ -16,11 +16,23 @@
   "engines": {
     "node": ">=18"
   },
+  "keywords": [
+    "veyra",
+    "music-player",
+    "audio-player",
+    "desktop-music-player",
+    "music",
+    "linux",
+    "windows",
+    "installer",
+    "tauri"
+  ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/Prince-Sahani137/Veyra.git"
+    "url": "https://github.com/Prince-Sahani137/Veyra.git",
+    "directory": "npm-package"
   },
-  "homepage": "https://github.com/Prince-Sahani137/Veyra",
+  "homepage": "https://github.com/Prince-Sahani137/Veyra#readme",
   "bugs": {
     "url": "https://github.com/Prince-Sahani137/Veyra/issues"
   },

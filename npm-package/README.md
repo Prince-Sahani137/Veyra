@@ -2,72 +2,72 @@
 
 The official command-line installer and launcher for the Veyra desktop music player.
 
+Veyra is an open-source music player built with Rust, Tauri 2, and React. The CLI fetches the latest stable desktop release from the official GitHub repository, verifies its SHA-256 checksum, and runs the native installer.
+
 ## Requirements
 
 - Node.js 18 or newer
-- Linux x64: Debian, Ubuntu, Kali, or compatible APT-based distribution
-- Windows x64: Windows NSIS installer
+- Linux x64: Debian, Ubuntu, Kali, or another compatible APT-based distribution
+- Windows x64: Windows with support for the official NSIS installer
 
-## Installation
+The CLI currently supports Linux and Windows desktop installations. Android uses a separate APK and is not installed by this CLI.
 
-Install the CLI:
+## Install the CLI
 
 ```bash
-npm install -g veyra-music
+npm install --global veyra-music
 ```
 
-Install Veyra:
+## Install or update Veyra
 
 ```bash
 veyra-music install
+# or
+veyra-music update
 ```
 
-Launch Veyra:
+Both commands download the latest stable release. You can run them again whenever a new desktop release is published.
+
+## Launch Veyra
 
 ```bash
 veyra-music
 ```
 
+On Linux, the command launches the installed `veyra` application. On Windows, it uses the Veyra Start Menu shortcut created by the installer.
+
 ## Commands
 
 | Command | Description |
 |---|---|
-| `veyra-music install` | Download and install Veyra |
-| `veyra-music update` | Install the latest release |
+| `veyra-music install` | Download and install the latest stable desktop release |
+| `veyra-music update` | Install the latest stable desktop release |
 | `veyra-music` | Launch Veyra |
-| `veyra-music version` | Show the latest available release |
+| `veyra-music version` | Show the latest GitHub release tag |
 | `veyra-music help` | Show command help |
 
-## How it works
+## Supported downloads
 
-The CLI downloads the latest official stable release from GitHub:
+The CLI selects the installer for the current platform from the latest GitHub release:
 
-https://github.com/Prince-Sahani137/Veyra
+- **Linux x64:** official `.deb` package, installed through APT
+- **Windows x64:** official NSIS `_x64-setup.exe` installer
 
-Before installation, it verifies the downloaded installer against the release's SHA256SUMS.txt file.
+It does not install the Linux AppImage or Android APK.
 
-### Linux
+## Security
 
-Downloads the official Debian package and installs it using APT. Administrator privileges are required.
+Downloads are fetched over HTTPS from the official Veyra GitHub Releases page. Before launching the installer, the CLI verifies the downloaded file against the release's `SHA256SUMS.txt`. Installation stops if the checksum is missing or does not match.
 
-The Debian package manages the application files and desktop launcher.
-
-### Windows
-
-Downloads and starts the official NSIS setup installer. The installer is configured for current-user installation.
-
-Windows launching must be validated on a Windows machine before production support is claimed.
-
-## Important
-
-The npm package contains the installer and launcher, not the Veyra desktop application itself.
+On Linux, APT may request administrator privileges through `sudo`. On Windows, the official current-user NSIS installer is launched.
 
 ## Links
 
-- GitHub: https://github.com/Prince-Sahani137/Veyra
-- Releases: https://github.com/Prince-Sahani137/Veyra/releases
-- Bug reports: https://github.com/Prince-Sahani137/Veyra/issues
+- **GitHub:** https://github.com/Prince-Sahani137/Veyra
+- **Latest releases:** https://github.com/Prince-Sahani137/Veyra/releases
+- **Issues:** https://github.com/Prince-Sahani137/Veyra/issues
+- **npm:** https://www.npmjs.com/package/veyra-music
 
 ## License
 
-Dual-licensed under MIT or Apache-2.0. See LICENSE-MIT and LICENSE-APACHE.
+Dual-licensed under MIT or Apache-2.0. See `LICENSE-MIT` and `LICENSE-APACHE`.
