@@ -13,6 +13,8 @@ mod android;
 pub(crate) mod android_media;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -61,7 +63,12 @@ pub fn info() -> PlatformInfo {
     android::info()
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+#[cfg(target_os = "macos")]
+pub fn info() -> PlatformInfo {
+    macos::info()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
 pub fn info() -> PlatformInfo {
     PlatformInfo {
         os: std::env::consts::OS,
@@ -86,5 +93,10 @@ pub fn init(app: &tauri::AppHandle) {
     android::init(app);
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+#[cfg(target_os = "macos")]
+pub fn init(app: &tauri::AppHandle) {
+    macos::init(app);
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
 pub fn init(_app: &tauri::AppHandle) {}

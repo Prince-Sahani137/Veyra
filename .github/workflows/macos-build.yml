@@ -1,0 +1,127 @@
+name: macOS native build
+
+on:
+  push:
+    branches:
+      - feat/macos-phase-1
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build macOS app (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            arch: apple-silicon
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: intel
+    runs-on: ${{ matrix.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.2"
+      RUST_TARGET: ${{ matrix.target }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Verify runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "Rust host: $HOST_TARGET"
+          echo "Expected:  $RUST_TARGET"
+          [[ "$HOST_TARGET" == "$RUST_TARGET" ]] || {
+            echo "::error::The selected macOS runner does not match the requested native target."
+            exit 1
+          }
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Prepare macOS sidecars
+        run: npm run prepare:sidecars
+
+      - name: Verify executable sidecars
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x "src-tauri/binaries/veyra-yt-dlp-$RUST_TARGET"
+          test -x "src-tauri/binaries/deno-$RUST_TARGET"
+          "src-tauri/binaries/veyra-yt-dlp-$RUST_TARGET" --version
+          "src-tauri/binaries/deno-$RUST_TARGET" --version
+
+      - name: Frontend checks
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Rust formatting
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: Rust lint
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" --all-targets --locked -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" --locked
+
+      - name: Build native macOS app bundle
+        run: npm run tauri build -- --target "$RUST_TARGET" --bundles app
+
+      - name: Verify app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/$RUST_TARGET/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          if [[ -z "$APP" ]]; then
+            echo "::error::Tauri did not produce a macOS .app bundle."
+            find "src-tauri/target/$RUST_TARGET/release/bundle" -maxdepth 3 -print || true
+            exit 1
+          fi
+          test -d "$APP/Contents/MacOS"
+          test -d "$APP/Contents/Resources"
+          echo "Built app bundle: $APP"
+          /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" | grep -Fx '14.2'
+
+      - name: Upload unsigned app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-macos-app-${{ matrix.arch }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app
+          if-no-files-found: error
+          retention-days: 14

@@ -71,6 +71,9 @@ libloading = "0.7"
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+
 # MPRIS on Linux (pure-Rust D-Bus) and System Media Transport Controls on Windows.
 # This also receives hardware media keys through the desktop / Windows.
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]

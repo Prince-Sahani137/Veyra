@@ -66,10 +66,10 @@ impl CredentialStore for MemoryStore {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub struct KeyringStore;
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 impl KeyringStore {
     fn entry(key: &str) -> Result<keyring::Entry, AppError> {
         validate_key(key)?;
@@ -77,24 +77,27 @@ impl KeyringStore {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn map_keyring_error(error: keyring::Error) -> AppError {
     // Keyring errors never contain the secret, but the platform detail is only
     // logged, not shown to the user.
     tracing::warn!(error = %error, "secure credential store error");
-    AppError::unsupported(
-        "Secure credential storage is unavailable. On Linux, run a Secret Service provider \
-         such as GNOME Keyring or KWallet and unlock it.",
-    )
+    #[cfg(target_os = "linux")]
+    let message = "Secure credential storage is unavailable. Run and unlock a Secret Service provider such as GNOME Keyring or KWallet.";
+    #[cfg(target_os = "windows")]
+    let message = "Windows Credential Manager is unavailable. Check that your Windows profile is loaded correctly.";
+    #[cfg(target_os = "macos")]
+    let message = "Apple Keychain is unavailable. Unlock your login keychain and try again.";
+    AppError::unsupported(message)
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 impl CredentialStore for KeyringStore {
     fn backend(&self) -> &'static str {
-        if cfg!(target_os = "windows") {
-            "Windows Credential Manager"
-        } else {
-            "Secret Service"
+        match std::env::consts::OS {
+            "macos" => "Apple Keychain",
+            "windows" => "Windows Credential Manager",
+            _ => "Secret Service",
         }
     }
 
@@ -144,10 +147,10 @@ impl CredentialStore for KeystoreStore {
 }
 
 /// Used on platforms with no secure store wired up yet (macOS).
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
 pub struct UnavailableStore;
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
 impl CredentialStore for UnavailableStore {
     fn backend(&self) -> &'static str {
         "unavailable"
@@ -163,13 +166,13 @@ impl CredentialStore for UnavailableStore {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
 fn unavailable() -> AppError {
     AppError::unsupported("Secure credential storage is not available on this platform yet.")
 }
 
 pub fn default_store() -> Arc<dyn CredentialStore> {
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     {
         Arc::new(KeyringStore)
     }
@@ -177,7 +180,7 @@ pub fn default_store() -> Arc<dyn CredentialStore> {
     {
         Arc::new(KeystoreStore)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
     {
         Arc::new(UnavailableStore)
     }

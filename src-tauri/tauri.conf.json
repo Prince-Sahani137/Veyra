@@ -65,6 +65,9 @@
         "installMode": "currentUser"
       }
     },
+    "macOS": {
+      "minimumSystemVersion": "14.2"
+    },
     "externalBin": [
       "binaries/veyra-yt-dlp",
       "binaries/deno"

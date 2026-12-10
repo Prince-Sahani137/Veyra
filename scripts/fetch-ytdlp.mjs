@@ -8,6 +8,9 @@ const assets = {
   "x86_64-unknown-linux-gnu": ["yt-dlp_linux", ""],
   "aarch64-unknown-linux-gnu": ["yt-dlp_linux_aarch64", ""],
   "x86_64-pc-windows-msvc": ["yt-dlp.exe", ".exe"],
+  // Official standalone macOS build is universal (Intel + Apple Silicon).
+  "x86_64-apple-darwin": ["yt-dlp_macos", ""],
+  "aarch64-apple-darwin": ["yt-dlp_macos", ""],
 };
 const [asset, ext] = assets[triple] ?? [];
 if (!asset) throw new Error(`No standalone yt-dlp build known for ${triple}`);
