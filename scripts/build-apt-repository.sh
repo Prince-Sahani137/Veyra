@@ -81,8 +81,8 @@ KEY_FINGERPRINT="$(
     exit 1
 }
 
-gpg --batch --export "$KEY_FINGERPRINT" > veyra-archive-keyring.gpg
-printf '%s\n' "$KEY_FINGERPRINT" > veyra-archive-keyring-fingerprint.txt
+gpg --batch --export "$KEY_FINGERPRINT" > "$SITE_DIR/veyra-archive-keyring.gpg"
+printf '%s\n' "$KEY_FINGERPRINT" > "$SITE_DIR/veyra-archive-keyring-fingerprint.txt"
 
 gpg --batch --yes --pinentry-mode loopback \
     --passphrase "$APT_SIGNING_PASSPHRASE" \
@@ -94,9 +94,11 @@ gpg --batch --yes --pinentry-mode loopback \
     --local-user "$KEY_FINGERPRINT" --digest-algo SHA256 \
     --detach-sign --output dists/stable/Release.gpg dists/stable/Release
 
-# Verify both signatures before anything is deployed.
-gpgv --keyring veyra-archive-keyring.gpg dists/stable/InRelease
-gpgv --keyring veyra-archive-keyring.gpg \
+# Verify both signatures against the public key exported into the site.
+# Use an absolute path: GNUPGHOME is a temporary directory, and gpgv
+# resolves relative --keyring paths from that directory.
+gpgv --keyring "$SITE_DIR/veyra-archive-keyring.gpg" dists/stable/InRelease
+gpgv --keyring "$SITE_DIR/veyra-archive-keyring.gpg" \
     dists/stable/Release.gpg dists/stable/Release
 
 grep -Fqx "Package: veyra" dists/stable/main/binary-amd64/Packages
