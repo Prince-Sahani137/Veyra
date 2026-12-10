@@ -8,7 +8,7 @@ EXPECTED_VERSION="${3:-}"
 : "${APT_SIGNING_KEY:?APT_SIGNING_KEY must contain the ASCII-armored private signing key}"
 : "${APT_SIGNING_PASSPHRASE:?APT_SIGNING_PASSPHRASE must contain the signing-key passphrase}"
 
-for command in dpkg-deb dpkg-scanpackages apt-ftparchive gzip gpg gpgv apt-get apt-cache; do
+for command in dpkg-deb dpkg-scanpackages apt-ftparchive gzip gpg gpgv; do
     command -v "$command" >/dev/null 2>&1 || {
         echo "Required command not found: $command" >&2
         exit 1
@@ -38,7 +38,7 @@ if [[ -n "$EXPECTED_VERSION" && "$VERSION" != "$EXPECTED_VERSION" ]]; then
 fi
 
 SITE_DIR="$(mkdir -p "$SITE_DIR_INPUT" && cd "$SITE_DIR_INPUT" && pwd)"
-rm -rf "$SITE_DIR"/*
+find "$SITE_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 mkdir -p \
     "$SITE_DIR/pool/main/v/veyra" \
     "$SITE_DIR/dists/stable/main/binary-amd64"
