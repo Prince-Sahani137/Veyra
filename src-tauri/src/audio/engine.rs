@@ -2535,7 +2535,9 @@ mod tests {
         let previous_count = events.states.lock().expect("states").len();
         backend.lock().expect("backend").disconnect();
 
-        let deadline = Instant::now() + Duration::from_secs(2);
+        // Recovery is asynchronous and these tests run alongside the rest of
+        // the crate's suite on CI. Use the same five-second bound as wait_for.
+        let deadline = Instant::now() + Duration::from_secs(5);
         let mut recovered = false;
         while Instant::now() < deadline {
             let states = events.states.lock().expect("states");
@@ -2554,10 +2556,20 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
 
-        assert!(
-            recovered,
-            "playback did not resume after rebuilding the output"
-        );
+        if !recovered {
+            let observed: Vec<_> = events
+                .states
+                .lock()
+                .expect("states")
+                .iter()
+                .skip(previous_count)
+                .map(|snapshot| snapshot.status)
+                .collect();
+            let current = handle.snapshot().expect("snapshot after recovery timeout");
+            panic!(
+                "playback did not resume after rebuilding the output; observed states: {observed:?}; current snapshot: {current:?}"
+            );
+        }
         assert!(
             events.errors.lock().expect("errors").is_empty(),
             "recovery on the same output must not report a device-disconnected warning"
