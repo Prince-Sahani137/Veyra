@@ -159,6 +159,362 @@ jobs:
           retention-days: 30
 
   # ============================================================
+  # MACOS: APPLE SILICON DMG + ZIP
+  # ============================================================
+  macos-arm64:
+    name: macOS Apple Silicon (DMG + ZIP)
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.2"
+      RUST_TARGET: aarch64-apple-darwin
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Verify release version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION=$(node -p "require('./package.json').version")
+          TAURI_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n1)
+
+          echo "package.json: $VERSION"
+          echo "tauri.conf.json: $TAURI_VERSION"
+          echo "Cargo.toml: $CARGO_VERSION"
+          echo "Git ref: $GITHUB_REF_NAME"
+
+          if [[ -z "$VERSION" || -z "$TAURI_VERSION" || -z "$CARGO_VERSION" ]]; then
+            echo "::error::Could not read application versions"
+            exit 1
+          fi
+
+          if [[ "$VERSION" != "$TAURI_VERSION" || "$VERSION" != "$CARGO_VERSION" ]]; then
+            echo "::error::Application versions do not match"
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            REF_VERSION="${GITHUB_REF_NAME#v}"
+
+            if [[ "$VERSION" != "$REF_VERSION" ]]; then
+              echo "::error::Git tag does not match application version"
+              exit 1
+            fi
+          fi
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Prepare Tauri sidecars
+        run: npm run prepare:sidecars
+
+      - name: Verify runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "Rust host: $HOST_TARGET"
+          echo "Expected:  $RUST_TARGET"
+          [[ "$HOST_TARGET" == "$RUST_TARGET" ]] || {
+            echo "::error::The selected macOS runner does not match the requested native target."
+            exit 1
+          }
+
+      - name: Run release checks
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          npm run lint
+          npm run typecheck
+          npm test
+
+          cargo fmt \
+            --manifest-path src-tauri/Cargo.toml \
+            --all -- --check
+
+          cargo clippy \
+            --manifest-path src-tauri/Cargo.toml \
+            --target aarch64-apple-darwin \
+            --all-targets --locked -- -D warnings
+
+          cargo test \
+            --manifest-path src-tauri/Cargo.toml \
+            --target aarch64-apple-darwin \
+            --locked
+
+      - name: Build macOS app bundle and DMG
+        run: npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg
+
+      - name: Verify app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          if [[ -z "$APP" ]]; then
+            echo "::error::Tauri did not produce a macOS .app bundle."
+            find "src-tauri/target/aarch64-apple-darwin/release/bundle" -maxdepth 3 -print || true
+            exit 1
+          fi
+          test -d "$APP/Contents/MacOS"
+          test -d "$APP/Contents/Resources"
+          echo "Built app bundle: $APP"
+          /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" | grep -Fx '14.2'
+
+      - name: Verify DMG installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg"
+          DMG="$(find "$DMG_DIR" -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+          if [[ -z "$DMG" ]]; then
+            echo "::error::Tauri did not produce a macOS DMG installer."
+            find "src-tauri/target/aarch64-apple-darwin/release/bundle" -maxdepth 3 -print || true
+            exit 1
+          fi
+          test -s "$DMG"
+          echo "Built DMG installer: $DMG"
+
+      - name: Create ZIP distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          ZIP_NAME="Veyra-macOS-Apple-Silicon.zip"
+          (cd "$APP_DIR" && zip -r -y "$OLDPWD/$ZIP_NAME" Veyra.app)
+          echo "Created ZIP: $ZIP_NAME"
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src-tauri/target/aarch64-apple-darwin/release/bundle
+          find . -maxdepth 2 -type f \( -name '*.dmg' -o -name '*.zip' \) -print0 |
+            sort -z |
+            xargs -0 sha256sum > SHA256SUMS.txt
+          echo "Generated checksums:"
+          cat SHA256SUMS.txt
+
+      - name: Collect macOS artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg release-assets/ 2>/dev/null || true
+          cp src-tauri/target/aarch64-apple-darwin/release/bundle/*.zip release-assets/ 2>/dev/null || true
+          cp src-tauri/target/aarch64-apple-darwin/release/bundle/SHA256SUMS.txt release-assets/ 2>/dev/null || true
+          echo "macOS Apple Silicon artifacts:"
+          ls -lh release-assets/
+
+      - name: Upload macOS Apple Silicon packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: veyra-macos-apple-silicon
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  # ============================================================
+  # MACOS: INTEL DMG + ZIP
+  # ============================================================
+  macos-x64:
+    name: macOS Intel (DMG + ZIP)
+    runs-on: macos-15-intel
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.2"
+      RUST_TARGET: x86_64-apple-darwin
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Verify release version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION=$(node -p "require('./package.json').version")
+          TAURI_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n1)
+
+          echo "package.json: $VERSION"
+          echo "tauri.conf.json: $TAURI_VERSION"
+          echo "Cargo.toml: $CARGO_VERSION"
+          echo "Git ref: $GITHUB_REF_NAME"
+
+          if [[ -z "$VERSION" || -z "$TAURI_VERSION" || -z "$CARGO_VERSION" ]]; then
+            echo "::error::Could not read application versions"
+            exit 1
+          fi
+
+          if [[ "$VERSION" != "$TAURI_VERSION" || "$VERSION" != "$CARGO_VERSION" ]]; then
+            echo "::error::Application versions do not match"
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            REF_VERSION="${GITHUB_REF_NAME#v}"
+
+            if [[ "$VERSION" != "$REF_VERSION" ]]; then
+              echo "::error::Git tag does not match application version"
+              exit 1
+            fi
+          fi
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Prepare Tauri sidecars
+        run: npm run prepare:sidecars
+
+      - name: Verify runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "Rust host: $HOST_TARGET"
+          echo "Expected:  $RUST_TARGET"
+          [[ "$HOST_TARGET" == "$RUST_TARGET" ]] || {
+            echo "::error::The selected macOS runner does not match the requested native target."
+            exit 1
+          }
+
+      - name: Run release checks
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          npm run lint
+          npm run typecheck
+          npm test
+
+          cargo fmt \
+            --manifest-path src-tauri/Cargo.toml \
+            --all -- --check
+
+          cargo clippy \
+            --manifest-path src-tauri/Cargo.toml \
+            --target x86_64-apple-darwin \
+            --all-targets --locked -- -D warnings
+
+          cargo test \
+            --manifest-path src-tauri/Cargo.toml \
+            --target x86_64-apple-darwin \
+            --locked
+
+      - name: Build macOS app bundle and DMG
+        run: npm run tauri build -- --target x86_64-apple-darwin --bundles app,dmg
+
+      - name: Verify app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/x86_64-apple-darwin/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          if [[ -z "$APP" ]]; then
+            echo "::error::Tauri did not produce a macOS .app bundle."
+            find "src-tauri/target/x86_64-apple-darwin/release/bundle" -maxdepth 3 -print || true
+            exit 1
+          fi
+          test -d "$APP/Contents/MacOS"
+          test -d "$APP/Contents/Resources"
+          echo "Built app bundle: $APP"
+          /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" | grep -Fx '14.2'
+
+      - name: Verify DMG installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG_DIR="src-tauri/target/x86_64-apple-darwin/release/bundle/dmg"
+          DMG="$(find "$DMG_DIR" -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+          if [[ -z "$DMG" ]]; then
+            echo "::error::Tauri did not produce a macOS DMG installer."
+            find "src-tauri/target/x86_64-apple-darwin/release/bundle" -maxdepth 3 -print || true
+            exit 1
+          fi
+          test -s "$DMG"
+          echo "Built DMG installer: $DMG"
+
+      - name: Create ZIP distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/x86_64-apple-darwin/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          ZIP_NAME="Veyra-macOS-Intel.zip"
+          (cd "$APP_DIR" && zip -r -y "$OLDPWD/$ZIP_NAME" Veyra.app)
+          echo "Created ZIP: $ZIP_NAME"
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src-tauri/target/x86_64-apple-darwin/release/bundle
+          find . -maxdepth 2 -type f \( -name '*.dmg' -o -name '*.zip' \) -print0 |
+            sort -z |
+            xargs -0 sha256sum > SHA256SUMS.txt
+          echo "Generated checksums:"
+          cat SHA256SUMS.txt
+
+      - name: Collect macOS artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg release-assets/ 2>/dev/null || true
+          cp src-tauri/target/x86_64-apple-darwin/release/bundle/*.zip release-assets/ 2>/dev/null || true
+          cp src-tauri/target/x86_64-apple-darwin/release/bundle/SHA256SUMS.txt release-assets/ 2>/dev/null || true
+          echo "macOS Intel artifacts:"
+          ls -lh release-assets/
+
+      - name: Upload macOS Intel packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: veyra-macos-intel
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  # ============================================================
   # WINDOWS: NSIS EXE INSTALLER
   # ============================================================
   windows:
@@ -279,15 +635,15 @@ jobs:
           retention-days: 30
 
   # ============================================================
-  # PUBLISH: COLLECT ALL THREE INSTALLERS
+  # PUBLISH: COLLECT ALL FIVE INSTALLERS
   # ============================================================
   publish:
     name: Collect and publish release
-    needs: [linux, windows]
+    needs: [linux, windows, macos-arm64, macos-x64]
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download Linux and Windows packages
+      - name: Download all platform packages
         uses: actions/download-artifact@v8
         with:
           path: release-assets
@@ -305,23 +661,20 @@ jobs:
           DEB=$(find release-assets -maxdepth 1 -type f -iname '*.deb' -print -quit)
           APPIMAGE=$(find release-assets -maxdepth 1 -type f -iname '*.appimage' -print -quit)
           EXE=$(find release-assets -maxdepth 1 -type f -iname '*.exe' -print -quit)
+          DMG_ARM=$(find release-assets -maxdepth 1 -type f -iname '*Apple-Silicon*.dmg' -print -quit)
+          DMG_X64=$(find release-assets -maxdepth 1 -type f -iname '*Intel*.dmg' -print -quit)
+          ZIP_ARM=$(find release-assets -maxdepth 1 -type f -iname '*Apple-Silicon*.zip' -print -quit)
+          ZIP_X64=$(find release-assets -maxdepth 1 -type f -iname '*Intel*.zip' -print -quit)
 
-          [[ -n "$DEB" ]] || {
-            echo "::error::DEB installer missing"
-            exit 1
-          }
+          [[ -n "$DEB" ]] || { echo "::error::DEB installer missing"; exit 1; }
+          [[ -n "$APPIMAGE" ]] || { echo "::error::AppImage missing"; exit 1; }
+          [[ -n "$EXE" ]] || { echo "::error::Windows installer missing"; exit 1; }
+          [[ -n "$DMG_ARM" ]] || { echo "::error::macOS Apple Silicon DMG missing"; exit 1; }
+          [[ -n "$DMG_X64" ]] || { echo "::error::macOS Intel DMG missing"; exit 1; }
+          [[ -n "$ZIP_ARM" ]] || { echo "::error::macOS Apple Silicon ZIP missing"; exit 1; }
+          [[ -n "$ZIP_X64" ]] || { echo "::error::macOS Intel ZIP missing"; exit 1; }
 
-          [[ -n "$APPIMAGE" ]] || {
-            echo "::error::AppImage missing"
-            exit 1
-          }
-
-          [[ -n "$EXE" ]] || {
-            echo "::error::Windows installer missing"
-            exit 1
-          }
-
-          echo "All three installers verified."
+          echo "All five installers verified."
 
       - name: Generate SHA-256 checksums
         shell: bash

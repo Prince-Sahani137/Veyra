@@ -7,7 +7,7 @@
   <a href="https://react.dev"><img alt="React 19" src="https://img.shields.io/badge/React-19-171717?logo=react&logoColor=white"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 1.90+" src="https://img.shields.io/badge/Rust-1.90%2B-171717?logo=rust&logoColor=white"></a>
   <img alt="Version" src="https://img.shields.io/badge/version-0.1.2-c8b99f">
-  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20Android-171717">
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-171717">
 </p>
 
 <p align="center">
@@ -131,6 +131,17 @@ Download and run the Veyra NSIS EXE installer from the latest GitHub Release.
 ### Install on Android
 
 Download the veyra-debug-apk artifact from a successful Android Actions run, extract the APK, and install it on an ARM64 Android device. Debug APKs are for testing and are not signed production Play Store releases.
+
+### Install on macOS
+
+See [docs/macos-installation.md](docs/macos-installation.md) for complete instructions including:
+
+- Choosing Apple Silicon vs Intel
+- DMG and ZIP installation
+- Gatekeeper "Open Anyway" approval
+- SHA-256 checksum verification
+- Updating and uninstalling
+- Common problems
 
 ## Build from source
 

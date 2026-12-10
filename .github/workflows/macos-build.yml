@@ -99,8 +99,8 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" --locked
 
-      - name: Build native macOS app bundle
-        run: npm run tauri build -- --target "$RUST_TARGET" --bundles app
+      - name: Build native macOS app bundle and DMG
+        run: npm run tauri build -- --target "$RUST_TARGET" --bundles app,dmg
 
       - name: Verify app bundle
         shell: bash
@@ -118,10 +118,49 @@ jobs:
           echo "Built app bundle: $APP"
           /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" | grep -Fx '14.2'
 
-      - name: Upload unsigned app bundle
+      - name: Verify DMG installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG_DIR="src-tauri/target/$RUST_TARGET/release/bundle/dmg"
+          DMG="$(find "$DMG_DIR" -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+          if [[ -z "$DMG" ]]; then
+            echo "::error::Tauri did not produce a macOS DMG installer."
+            find "src-tauri/target/$RUST_TARGET/release/bundle" -maxdepth 3 -print || true
+            exit 1
+          fi
+          test -s "$DMG"
+          echo "Built DMG installer: $DMG"
+
+      - name: Create ZIP distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/$RUST_TARGET/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          ZIP_NAME="Veyra-macOS-${{ matrix.arch }}.zip"
+          (cd "$APP_DIR" && zip -r -y "$OLDPWD/$ZIP_NAME" Veyra.app)
+          echo "Created ZIP: $ZIP_NAME"
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src-tauri/target/$RUST_TARGET/release/bundle
+          find . -maxdepth 2 -type f \( -name '*.dmg' -o -name '*.zip' \) -print0 |
+            sort -z |
+            xargs -0 sha256sum > SHA256SUMS.txt
+          echo "Generated checksums:"
+          cat SHA256SUMS.txt
+
+      - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-macos-app-${{ matrix.arch }}
-          path: src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app
+          name: veyra-macos-${{ matrix.arch }}
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/*.zip
+            src-tauri/target/${{ matrix.target }}/release/bundle/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
