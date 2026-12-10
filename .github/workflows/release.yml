@@ -359,3 +359,99 @@ jobs:
           files: release-assets/*
           fail_on_unmatched_files: true
           overwrite_files: true
+
+  # ============================================================
+  # APT: SIGN AND DEPLOY THE LATEST DEBIAN PACKAGE
+  # ============================================================
+  apt-repository:
+    name: Publish signed APT repository
+    needs: publish
+    if: ${{ needs.publish.result == 'success' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: veyra-apt-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Check APT signing secrets
+        id: signing
+        shell: bash
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          if [[ -z "$APT_SIGNING_KEY" || -z "$APT_SIGNING_PASSPHRASE" ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## APT repository"
+              echo ""
+              echo "Skipped: configure the APT_SIGNING_KEY and APT_SIGNING_PASSPHRASE repository secrets to enable signed APT publishing."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::APT publishing skipped because signing secrets are not configured."
+            exit 0
+          fi
+
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Download release packages
+        if: steps.signing.outputs.ready == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: veyra-release-assets
+          path: release-assets
+
+      - name: Install APT repository tools
+        if: steps.signing.outputs.ready == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes apt-utils dpkg-dev gnupg
+
+      - name: Build and verify signed APT repository
+        if: steps.signing.outputs.ready == 'true'
+        shell: bash
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+
+          DEB_FILE="$(find release-assets -maxdepth 1 -type f -name '*.deb' -print -quit)"
+          if [[ -z "$DEB_FILE" ]]; then
+            echo "::error::The release artifact does not contain a Debian package."
+            exit 1
+          fi
+
+          EXPECTED_VERSION=""
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            EXPECTED_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+
+          bash scripts/build-apt-repository.sh \
+            "$DEB_FILE" \
+            "$GITHUB_WORKSPACE/veyra-apt-site" \
+            "$EXPECTED_VERSION"
+
+      - name: Configure GitHub Pages
+        if: steps.signing.outputs.ready == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload APT repository to Pages
+        if: steps.signing.outputs.ready == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: veyra-apt-site
+
+      - name: Deploy APT repository
+        if: steps.signing.outputs.ready == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v4
