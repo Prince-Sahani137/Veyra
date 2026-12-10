@@ -196,11 +196,11 @@ pub fn default_store() -> Arc<dyn CredentialStore> {
         Arc::new(KeystoreStore)
     }
     #[cfg(not(any(
-    target_os = "linux",
-    target_os = "windows",
-    target_os = "android",
-    target_os = "macos"
-)))]
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android",
+        target_os = "macos"
+    )))]
     {
         Arc::new(UnavailableStore)
     }
