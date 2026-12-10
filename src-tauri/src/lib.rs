@@ -13,7 +13,12 @@ pub mod discord;
 pub mod events;
 pub mod import;
 pub mod lyrics;
-#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+))]
 pub mod media;
 pub mod models;
 mod platform;
@@ -136,6 +141,8 @@ pub fn run() {
             );
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             setup_desktop_integrations(app);
+            #[cfg(target_os = "macos")]
+            setup_macos_media_controls(app);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -301,5 +308,26 @@ fn setup_desktop_integrations(app: &mut tauri::App) {
             let _ = state.media.set(integration);
         }
         Err(error) => tracing::warn!(%error, "OS media controls unavailable"),
+    }
+}
+
+/// Registers macOS Now Playing and Control Center without altering other platforms.
+#[cfg(target_os = "macos")]
+fn setup_macos_media_controls(app: &mut tauri::App) {
+    use std::sync::Arc;
+
+    let controller: Arc<dyn media::PlayerController> =
+        Arc::new(media::AppController::new(app.handle().clone()));
+
+    match media::MacOSMediaIntegration::new(controller) {
+        Ok(integration) => {
+            let state = app.state::<state::AppState>();
+            if state.media.set(integration).is_ok() {
+                state.publish_player(&state.player.snapshot());
+            } else {
+                tracing::warn!("macOS media controls were already initialised");
+            }
+        }
+        Err(error) => tracing::warn!(%error, "macOS Now Playing unavailable"),
     }
 }

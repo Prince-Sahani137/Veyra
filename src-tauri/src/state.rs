@@ -32,6 +32,9 @@ pub struct AppState {
     /// OS media controls (MPRIS / SMTC); set once the window exists.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub media: OnceLock<crate::media::MediaIntegration>,
+    /// Native macOS Now Playing and Control Center integration.
+    #[cfg(target_os = "macos")]
+    pub media: OnceLock<crate::media::MacOSMediaIntegration>,
 }
 
 pub const DISCORD_ENABLED_KEY: &str = "discord.enabled";
@@ -72,6 +75,8 @@ impl AppState {
             discord,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             media: OnceLock::new(),
+            #[cfg(target_os = "macos")]
+            media: OnceLock::new(),
             database: Arc::new(database),
             scan: ScanControl::default(),
             credentials: credentials::default_store(),
@@ -95,10 +100,52 @@ impl AppState {
                 media.update(snapshot);
             }
         }
+        #[cfg(target_os = "macos")]
+        if let Some(media) = self.media.get() {
+            let snapshot = self.with_file_artwork(snapshot);
+            media.update(&snapshot);
+        }
         #[cfg(target_os = "android")]
         crate::platform::android_media::publish(snapshot);
-        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "android"
+        )))]
         let _ = snapshot;
+    }
+
+    /// Resolves the cached artwork path after validating Veyra’s content hash.
+    #[cfg(target_os = "macos")]
+    fn artwork_file_for_now_playing(&self, hash: &str) -> std::path::PathBuf {
+        self.database
+            .artwork_path(hash)
+            .ok()
+            .flatten()
+            .filter(|path| {
+                std::path::Path::new(path)
+                    .file_name()
+                    .is_some_and(|name| name == std::ffi::OsStr::new(&format!("{hash}.webp")))
+            })
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                self.paths.cache_dir.join("artwork").join(format!("{hash}.webp"))
+            })
+    }
+
+    /// Replace Veyra’s custom artwork scheme with a file URL for macOS Now Playing.
+    #[cfg(target_os = "macos")]
+    fn with_file_artwork(&self, snapshot: &PlayerSnapshot) -> PlayerSnapshot {
+        let mut snapshot = snapshot.clone();
+        if let Some(track) = &mut snapshot.track {
+            track.artwork_url = track.artwork_url.as_deref().and_then(|url| {
+                crate::media::artwork_url_for_now_playing(url, |hash| {
+                    self.artwork_file_for_now_playing(hash)
+                })
+            });
+        }
+        snapshot
     }
 
     /// Clears Discord presence and closes its socket (called on exit).
@@ -106,6 +153,10 @@ impl AppState {
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Some(discord) = &self.discord {
             discord.shutdown();
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(media) = self.media.get() {
+            media.clear();
         }
     }
 }

@@ -73,6 +73,8 @@ keyring = { version = "3.6", default-features = false, features = ["windows-nati
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+# Native macOS Now Playing and Control Center. Do not enable the Linux zbus backend here.
+souvlaki = { version = "0.9", default-features = false }
 
 # MPRIS on Linux (pure-Rust D-Bus) and System Media Transport Controls on Windows.
 # This also receives hardware media keys through the desktop / Windows.
