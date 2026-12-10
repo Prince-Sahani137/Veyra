@@ -104,6 +104,7 @@ grep -Fqx "Version: $VERSION" dists/stable/main/binary-amd64/Packages
 grep -Fqx "Architecture: amd64" dists/stable/main/binary-amd64/Packages
 grep -Fq "Filename: pool/main/v/veyra/veyra_${VERSION}_amd64.deb" \
     dists/stable/main/binary-amd64/Packages
+grep -Fq "main/binary-amd64/Packages.gz" dists/stable/Release
 
 touch .nojekyll
 cat > index.html <<'HTML'
