@@ -3,7 +3,9 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::state::{AppState, DISCORD_ENABLED_KEY};
+use crate::state::AppState;
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
+use crate::state::DISCORD_ENABLED_KEY;
 use crate::util::error::AppError;
 
 #[derive(Serialize)]
