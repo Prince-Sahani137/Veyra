@@ -1,8 +1,0 @@
-Veyra queue, audio-focus, Stats, and mobile UI patch
-
-1) Extract this archive into the root of your Veyra repository, preserving paths.
-2) Commit and push on the existing android/stabilization branch.
-3) Run the Android debug APK GitHub Actions workflow.
-4) Install the new artifact and test queue saving (mixed local/provider), shuffle, Stats, back navigation, and Google Voice Search audio-focus recovery.
-
-The patch does not include the LastWave project code or assets and does not modify Spotify import implementation files.
