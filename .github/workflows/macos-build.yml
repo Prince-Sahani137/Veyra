@@ -26,9 +26,11 @@ jobs:
           - runner: macos-15
             target: aarch64-apple-darwin
             arch: apple-silicon
+            dist_name: Apple-Silicon
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             arch: intel
+            dist_name: Intel
     runs-on: ${{ matrix.runner }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.2"
@@ -118,7 +120,7 @@ jobs:
           echo "Built app bundle: $APP"
           /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" | grep -Fx '14.2'
 
-      - name: Verify DMG installer
+      - name: Verify and rename DMG installer
         shell: bash
         run: |
           set -euo pipefail
@@ -132,26 +134,50 @@ jobs:
           test -s "$DMG"
           echo "Built DMG installer: $DMG"
 
+          # Rename to architecture-specific distribution name
+          FINAL_DMG="src-tauri/target/$RUST_TARGET/release/bundle/dmg/Veyra-macOS-${{ matrix.dist_name }}.dmg"
+          cp "$DMG" "$FINAL_DMG"
+          test -s "$FINAL_DMG"
+          echo "Distribution DMG: $FINAL_DMG"
+
       - name: Create ZIP distribution
         shell: bash
         run: |
           set -euo pipefail
           APP_DIR="src-tauri/target/$RUST_TARGET/release/bundle/macos"
           APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
-          ZIP_NAME="Veyra-macOS-${{ matrix.arch }}.zip"
-          (cd "$APP_DIR" && zip -r -y "$OLDPWD/$ZIP_NAME" Veyra.app)
-          echo "Created ZIP: $ZIP_NAME"
+          if [[ -z "$APP" ]]; then
+            echo "::error::No .app bundle found for ZIP creation."
+            exit 1
+          fi
+          ZIP_NAME="Veyra-macOS-${{ matrix.dist_name }}.zip"
+          ZIP_PATH="src-tauri/target/$RUST_TARGET/release/bundle/$ZIP_NAME"
+          # Create ZIP directly in the bundle directory where subsequent steps expect it
+          (cd "$APP_DIR" && zip -r -y "$ZIP_PATH" "$(basename "$APP")")
+          test -s "$ZIP_PATH"
+          echo "Created ZIP: $ZIP_PATH"
 
-      - name: Generate SHA-256 checksums
+      - name: Verify ZIP contents
         shell: bash
         run: |
           set -euo pipefail
-          cd src-tauri/target/$RUST_TARGET/release/bundle
+          ZIP_PATH="src-tauri/target/$RUST_TARGET/release/bundle/Veyra-macOS-${{ matrix.dist_name }}.zip"
+          echo "ZIP contents:"
+          unzip -l "$ZIP_PATH" | head -30
+
+      - name: Generate architecture-specific checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="src-tauri/target/$RUST_TARGET/release/bundle"
+          cd "$BUNDLE_DIR"
+          # Generate per-architecture checksum file with unique name
+          CHECKSUM_FILE="SHA256SUMS-${{ matrix.dist_name }}.txt"
           find . -maxdepth 2 -type f \( -name '*.dmg' -o -name '*.zip' \) -print0 |
             sort -z |
-            xargs -0 sha256sum > SHA256SUMS.txt
-          echo "Generated checksums:"
-          cat SHA256SUMS.txt
+            xargs -0 sha256sum > "$CHECKSUM_FILE"
+          echo "Generated checksums ($CHECKSUM_FILE):"
+          cat "$CHECKSUM_FILE"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -159,8 +185,8 @@ jobs:
           name: veyra-macos-${{ matrix.arch }}
           path: |
             src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app
-            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            src-tauri/target/${{ matrix.target }}/release/bundle/*.zip
-            src-tauri/target/${{ matrix.target }}/release/bundle/SHA256SUMS.txt
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/Veyra-macOS-${{ matrix.dist_name }}.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/Veyra-macOS-${{ matrix.dist_name }}.zip
+            src-tauri/target/${{ matrix.target }}/release/bundle/SHA256SUMS-${{ matrix.dist_name }}.txt
           if-no-files-found: error
           retention-days: 14

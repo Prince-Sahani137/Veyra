@@ -1,4 +1,3 @@
-
 name: Build and publish release
 
 on:
@@ -282,7 +281,7 @@ jobs:
           echo "Built app bundle: $APP"
           /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" | grep -Fx '14.2'
 
-      - name: Verify DMG installer
+      - name: Verify and rename DMG installer
         shell: bash
         run: |
           set -euo pipefail
@@ -296,35 +295,42 @@ jobs:
           test -s "$DMG"
           echo "Built DMG installer: $DMG"
 
+          # Rename to architecture-specific distribution name
+          FINAL_DMG="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/Veyra-macOS-Apple-Silicon.dmg"
+          cp "$DMG" "$FINAL_DMG"
+          test -s "$FINAL_DMG"
+          echo "Distribution DMG: $FINAL_DMG"
+
       - name: Create ZIP distribution
         shell: bash
         run: |
           set -euo pipefail
           APP_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/macos"
           APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
-          ZIP_NAME="Veyra-macOS-Apple-Silicon.zip"
-          (cd "$APP_DIR" && zip -r -y "$OLDPWD/$ZIP_NAME" Veyra.app)
-          echo "Created ZIP: $ZIP_NAME"
+          if [[ -z "$APP" ]]; then
+            echo "::error::No .app bundle found for ZIP creation."
+            exit 1
+          fi
+          ZIP_PATH="src-tauri/target/aarch64-apple-darwin/release/bundle/Veyra-macOS-Apple-Silicon.zip"
+          (cd "$APP_DIR" && zip -r -y "$ZIP_PATH" "$(basename "$APP")")
+          test -s "$ZIP_PATH"
+          echo "Created ZIP: $ZIP_PATH"
 
-      - name: Generate SHA-256 checksums
+      - name: Verify ZIP contents
         shell: bash
         run: |
           set -euo pipefail
-          cd src-tauri/target/aarch64-apple-darwin/release/bundle
-          find . -maxdepth 2 -type f \( -name '*.dmg' -o -name '*.zip' \) -print0 |
-            sort -z |
-            xargs -0 sha256sum > SHA256SUMS.txt
-          echo "Generated checksums:"
-          cat SHA256SUMS.txt
+          ZIP_PATH="src-tauri/target/aarch64-apple-darwin/release/bundle/Veyra-macOS-Apple-Silicon.zip"
+          echo "ZIP contents:"
+          unzip -l "$ZIP_PATH" | head -30
 
       - name: Collect macOS artifacts
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          cp src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg release-assets/ 2>/dev/null || true
-          cp src-tauri/target/aarch64-apple-darwin/release/bundle/*.zip release-assets/ 2>/dev/null || true
-          cp src-tauri/target/aarch64-apple-darwin/release/bundle/SHA256SUMS.txt release-assets/ 2>/dev/null || true
+          cp src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/Veyra-macOS-Apple-Silicon.dmg release-assets/
+          cp src-tauri/target/aarch64-apple-darwin/release/bundle/Veyra-macOS-Apple-Silicon.zip release-assets/
           echo "macOS Apple Silicon artifacts:"
           ls -lh release-assets/
 
@@ -460,7 +466,7 @@ jobs:
           echo "Built app bundle: $APP"
           /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" | grep -Fx '14.2'
 
-      - name: Verify DMG installer
+      - name: Verify and rename DMG installer
         shell: bash
         run: |
           set -euo pipefail
@@ -474,35 +480,42 @@ jobs:
           test -s "$DMG"
           echo "Built DMG installer: $DMG"
 
+          # Rename to architecture-specific distribution name
+          FINAL_DMG="src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/Veyra-macOS-Intel.dmg"
+          cp "$DMG" "$FINAL_DMG"
+          test -s "$FINAL_DMG"
+          echo "Distribution DMG: $FINAL_DMG"
+
       - name: Create ZIP distribution
         shell: bash
         run: |
           set -euo pipefail
           APP_DIR="src-tauri/target/x86_64-apple-darwin/release/bundle/macos"
           APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
-          ZIP_NAME="Veyra-macOS-Intel.zip"
-          (cd "$APP_DIR" && zip -r -y "$OLDPWD/$ZIP_NAME" Veyra.app)
-          echo "Created ZIP: $ZIP_NAME"
+          if [[ -z "$APP" ]]; then
+            echo "::error::No .app bundle found for ZIP creation."
+            exit 1
+          fi
+          ZIP_PATH="src-tauri/target/x86_64-apple-darwin/release/bundle/Veyra-macOS-Intel.zip"
+          (cd "$APP_DIR" && zip -r -y "$ZIP_PATH" "$(basename "$APP")")
+          test -s "$ZIP_PATH"
+          echo "Created ZIP: $ZIP_PATH"
 
-      - name: Generate SHA-256 checksums
+      - name: Verify ZIP contents
         shell: bash
         run: |
           set -euo pipefail
-          cd src-tauri/target/x86_64-apple-darwin/release/bundle
-          find . -maxdepth 2 -type f \( -name '*.dmg' -o -name '*.zip' \) -print0 |
-            sort -z |
-            xargs -0 sha256sum > SHA256SUMS.txt
-          echo "Generated checksums:"
-          cat SHA256SUMS.txt
+          ZIP_PATH="src-tauri/target/x86_64-apple-darwin/release/bundle/Veyra-macOS-Intel.zip"
+          echo "ZIP contents:"
+          unzip -l "$ZIP_PATH" | head -30
 
       - name: Collect macOS artifacts
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          cp src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg release-assets/ 2>/dev/null || true
-          cp src-tauri/target/x86_64-apple-darwin/release/bundle/*.zip release-assets/ 2>/dev/null || true
-          cp src-tauri/target/x86_64-apple-darwin/release/bundle/SHA256SUMS.txt release-assets/ 2>/dev/null || true
+          cp src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/Veyra-macOS-Intel.dmg release-assets/
+          cp src-tauri/target/x86_64-apple-darwin/release/bundle/Veyra-macOS-Intel.zip release-assets/
           echo "macOS Intel artifacts:"
           ls -lh release-assets/
 

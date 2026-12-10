@@ -105,6 +105,8 @@ For YouTube Music, Veyra may need a browser-exported cookies.txt when YouTube bl
 |---|---|---|
 | **Linux x86_64** | DEB and AppImage | Desktop release packages are built by GitHub Actions. |
 | **Windows x86_64** | NSIS EXE installer | Desktop release installer is built by GitHub Actions. |
+| **macOS Apple Silicon** | DMG and ZIP | Desktop release packages are built by GitHub Actions. |
+| **macOS Intel** | DMG and ZIP | Desktop release packages are built by GitHub Actions. |
 | **Android ARM64** | Debug APK | Experimental target; APK is built by the Android workflow and is not currently part of the desktop release workflow. |
 
 Get desktop packages from [GitHub Releases](https://github.com/Prince-Sahani137/Veyra/releases).

@@ -59,8 +59,8 @@ Every release includes a `SHA256SUMS.txt` file. Verify your download:
 
 ```bash
 # Download SHA256SUMS.txt from the same release
-# Then run:
-sha256sum -c SHA256SUMS.txt
+# Then run (macOS native command):
+shasum -a 256 -c SHA256SUMS.txt
 ```
 
 Or verify a single file:
@@ -69,6 +69,8 @@ Or verify a single file:
 shasum -a 256 Veyra-macOS-Apple-Silicon.dmg
 # Compare output with the value in SHA256SUMS.txt
 ```
+
+**Note:** Use `shasum -a 256` on macOS (the native equivalent of `sha256sum`).
 
 **If the checksums don't match, do not run the application.**
 
