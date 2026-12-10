@@ -146,11 +146,21 @@ impl CredentialStore for KeystoreStore {
     }
 }
 
-/// Used on platforms with no secure store wired up yet (macOS).
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
+/// Used on platforms where no native secure credential store is wired up.
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "macos"
+)))]
 pub struct UnavailableStore;
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "macos"
+)))]
 impl CredentialStore for UnavailableStore {
     fn backend(&self) -> &'static str {
         "unavailable"
@@ -166,7 +176,12 @@ impl CredentialStore for UnavailableStore {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "macos"
+)))]
 fn unavailable() -> AppError {
     AppError::unsupported("Secure credential storage is not available on this platform yet.")
 }
@@ -180,7 +195,12 @@ pub fn default_store() -> Arc<dyn CredentialStore> {
     {
         Arc::new(KeystoreStore)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
+    #[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "macos"
+)))]
     {
         Arc::new(UnavailableStore)
     }

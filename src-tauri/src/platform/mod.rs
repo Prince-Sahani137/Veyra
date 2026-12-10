@@ -68,7 +68,12 @@ pub fn info() -> PlatformInfo {
     macos::info()
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "macos"
+)))]
 pub fn info() -> PlatformInfo {
     PlatformInfo {
         os: std::env::consts::OS,
@@ -98,5 +103,10 @@ pub fn init(app: &tauri::AppHandle) {
     macos::init(app);
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "macos"
+)))]
 pub fn init(_app: &tauri::AppHandle) {}
