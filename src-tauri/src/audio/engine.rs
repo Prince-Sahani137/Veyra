@@ -2271,11 +2271,7 @@ mod tests {
     #[test]
     fn basic_transport_follows_output_consumption() {
         let events = Arc::new(Events::default());
-        let handle = AudioEngine::start_test(
-            events,
-            scripted_factory(),
-        )
-        .expect("engine");
+        let handle = AudioEngine::start_test(events, scripted_factory()).expect("engine");
         assert_eq!(
             handle.play(vec![track()], 0).expect("play").status,
             PlaybackStatus::Buffering
@@ -2572,8 +2568,7 @@ mod tests {
     fn scripted_factory_for_duration(duration_ms: u64) -> DecoderFactory {
         // The synthetic backend consumes faster than real time. Allow tests
         // that observe asynchronous recovery to keep their track alive.
-        let remaining =
-            usize::try_from(duration_ms.saturating_mul(48)).unwrap_or(usize::MAX);
+        let remaining = usize::try_from(duration_ms.saturating_mul(48)).unwrap_or(usize::MAX);
         Arc::new(move |_, _, _, _, _| {
             Ok(Box::new(ScriptedDecoder {
                 remaining,
