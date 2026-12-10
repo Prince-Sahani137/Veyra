@@ -1066,8 +1066,10 @@ impl EngineWorker {
         self.shared
             .seek_offset_ms
             .store(position_ms, Ordering::Release);
+        // begin_recovery_with_resume cleared these generation markers before
+        // restarting the backend. Do not clear prepared_generation here:
+        // the new callback may already have acknowledged this generation.
         self.shared.active_generation.store(0, Ordering::Release);
-        self.shared.prepared_generation.store(0, Ordering::Release);
         self.shared.finished_generation.store(0, Ordering::Release);
         self.shared.starved_generation.store(0, Ordering::Release);
         self.shared.playing.store(was_playing, Ordering::Release);
@@ -1196,6 +1198,12 @@ impl EngineWorker {
         })?;
         let old_device = self.snapshot.output_device.clone();
         let old_config = self.config;
+        // The new callback acknowledges the current generation on its first
+        // render. Clear the old acknowledgement before starting it: clearing
+        // prepared_generation after start can erase a fast callback's signal
+        // and leave playback waiting in Buffering forever.
+        self.shared.active_generation.store(0, Ordering::Release);
+        self.shared.prepared_generation.store(0, Ordering::Release);
         match self.backend.start(
             next_config,
             consumer,
@@ -1249,8 +1257,6 @@ impl EngineWorker {
         self.shared
             .seek_offset_ms
             .store(position_ms, Ordering::Release);
-        self.shared.active_generation.store(0, Ordering::Release);
-        self.shared.prepared_generation.store(0, Ordering::Release);
         self.shared.playing.store(was_playing, Ordering::Release);
         self.snapshot.position_ms = position_ms;
         self.snapshot.output_device = self.backend.active_device();
