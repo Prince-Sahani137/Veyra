@@ -2932,7 +2932,7 @@ mod tests {
         let handle = AudioEngine::start_test_with_device(
             Box::new(two_device_backend()),
             Arc::clone(&events) as Arc<dyn PlayerEventSink>,
-            scripted_factory(),
+            scripted_factory_for_duration(30_000),
             None,
             None,
         )
