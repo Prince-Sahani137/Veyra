@@ -93,6 +93,13 @@ jobs:
         working-directory: src-tauri
         run: cargo fmt --all -- --check
 
+      - name: Resolve macOS dependency lock for diagnosis
+        run: |
+          set -euo pipefail
+          cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 >/dev/null
+          echo "Cargo.lock changes produced by Cargo for this target:"
+          git --no-pager diff --no-ext-diff -- src-tauri/Cargo.lock
+
       - name: Rust lint
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" --all-targets --locked -- -D warnings
 
