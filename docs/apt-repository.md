@@ -48,7 +48,7 @@ Alternatively, with GitHub CLI:
 ```bash
 gh secret set APT_SIGNING_KEY < veyra-apt-signing-private.asc
 read -rsp "APT signing-key passphrase: " APT_SIGNING_PASSPHRASE
-printf '\\n'
+printf '\n'
 printf '%s' "$APT_SIGNING_PASSPHRASE" | gh secret set APT_SIGNING_PASSPHRASE
 unset APT_SIGNING_PASSPHRASE
 ```
