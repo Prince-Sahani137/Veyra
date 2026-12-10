@@ -2207,6 +2207,7 @@ mod tests {
 
     struct ScriptedDecoder {
         remaining: usize,
+        duration_ms: u64,
     }
     impl AudioDecoderWorker for ScriptedDecoder {
         fn output_rate(&self) -> u32 {
@@ -2216,7 +2217,7 @@ mod tests {
             2
         }
         fn duration_ms(&self) -> u64 {
-            1_000
+            self.duration_ms
         }
         fn next_chunk(&mut self) -> Result<Option<DecodedChunk>, AppError> {
             if self.remaining == 0 {
@@ -2245,6 +2246,10 @@ mod tests {
     }
 
     fn track() -> PlaybackTrack {
+        track_with_duration(1_000)
+    }
+
+    fn track_with_duration(duration_ms: u64) -> PlaybackTrack {
         PlaybackTrack::new(
             TrackSummary {
                 id: "test".into(),
@@ -2252,7 +2257,7 @@ mod tests {
                 artist: "Test".into(),
                 album: None,
                 artwork_url: None,
-                duration_ms: 1_000,
+                duration_ms,
                 provider: "local".into(),
                 is_local: true,
                 license_name: None,
@@ -2268,7 +2273,7 @@ mod tests {
         let events = Arc::new(Events::default());
         let handle = AudioEngine::start_test(
             events,
-            Arc::new(|_, _, _, _, _| Ok(Box::new(ScriptedDecoder { remaining: 48_000 }))),
+            scripted_factory(),
         )
         .expect("engine");
         assert_eq!(
@@ -2515,12 +2520,14 @@ mod tests {
         let handle = AudioEngine::start_test_with_device(
             Box::new(SharedSyntheticBackend(Arc::clone(&backend))),
             Arc::clone(&events) as Arc<dyn PlayerEventSink>,
-            scripted_factory(),
+            scripted_factory_for_duration(60_000),
             None,
             None,
         )
         .expect("engine");
-        handle.play(vec![track()], 0).expect("play");
+        handle
+            .play(vec![track_with_duration(60_000)], 0)
+            .expect("play");
         wait_for(&handle, |snapshot| {
             snapshot.status == PlaybackStatus::Playing
         });
@@ -2559,7 +2566,20 @@ mod tests {
     }
 
     fn scripted_factory() -> DecoderFactory {
-        Arc::new(|_, _, _, _, _| Ok(Box::new(ScriptedDecoder { remaining: 48_000 })))
+        scripted_factory_for_duration(1_000)
+    }
+
+    fn scripted_factory_for_duration(duration_ms: u64) -> DecoderFactory {
+        // The synthetic backend consumes faster than real time. Allow tests
+        // that observe asynchronous recovery to keep their track alive.
+        let remaining =
+            usize::try_from(duration_ms.saturating_mul(48)).unwrap_or(usize::MAX);
+        Arc::new(move |_, _, _, _, _| {
+            Ok(Box::new(ScriptedDecoder {
+                remaining,
+                duration_ms,
+            }))
+        })
     }
 
     fn two_device_backend() -> super::super::backend::SyntheticBackend {

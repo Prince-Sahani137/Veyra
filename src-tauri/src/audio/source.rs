@@ -894,34 +894,36 @@ mod tests {
             }
 
             let head = b"HTTP/1.1 206 Partial Content\r\nContent-Length: 48\r\nContent-Range: bytes 0-47/48\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n";
-            if stream.write_all(head).is_err() || stream.write_all(&[1u8; 16]).is_err() {
+            if stream.write_all(head).is_err() || stream.write_all(&[1u8; 12]).is_err() {
                 return;
             }
             let _ = stream.flush();
-            thread::sleep(Duration::from_millis(120));
-            if stream.write_all(&[2u8; 16]).is_err() {
-                return;
+            // Keep the full response longer than the timeout while ensuring
+            // each individual body read has a generous scheduling margin.
+            for value in [2u8, 3, 4] {
+                thread::sleep(Duration::from_millis(400));
+                if stream.write_all(&[value; 12]).is_err() {
+                    return;
+                }
+                let _ = stream.flush();
             }
-            let _ = stream.flush();
-            thread::sleep(Duration::from_millis(120));
-            let _ = stream.write_all(&[3u8; 16]);
-            let _ = stream.flush();
         });
 
         let url = format!("http://{address}/stream.mp3");
         let mut source = Source::remote(
             RemoteConfig::new(url, "long stream")
                 .with_window(48)
-                .with_timeout(Duration::from_millis(200)),
+                .with_timeout(Duration::from_secs(1)),
         )
         .expect("open remote source");
         let mut bytes = [0u8; 48];
         source
             .read_exact(&mut bytes)
             .expect("stream should outlive the per-read timeout");
-        assert_eq!(&bytes[..16], &[1u8; 16]);
-        assert_eq!(&bytes[16..32], &[2u8; 16]);
-        assert_eq!(&bytes[32..], &[3u8; 16]);
+        assert_eq!(&bytes[..12], &[1u8; 12]);
+        assert_eq!(&bytes[12..24], &[2u8; 12]);
+        assert_eq!(&bytes[24..36], &[3u8; 12]);
+        assert_eq!(&bytes[36..], &[4u8; 12]);
     }
 
     #[test]
