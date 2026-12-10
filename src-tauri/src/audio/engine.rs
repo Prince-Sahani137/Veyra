@@ -2328,7 +2328,8 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(5));
         }
-        panic!("timed out waiting for playback state");
+        let last_snapshot = handle.snapshot().expect("snapshot after playback timeout");
+        panic!("timed out waiting for playback state; last snapshot: {last_snapshot:?}");
     }
 
     #[test]
@@ -2932,7 +2933,7 @@ mod tests {
         let handle = AudioEngine::start_test_with_device(
             Box::new(two_device_backend()),
             Arc::clone(&events) as Arc<dyn PlayerEventSink>,
-            scripted_factory_for_duration(30_000),
+            scripted_factory_for_duration(10 * 60 * 1_000),
             None,
             None,
         )
