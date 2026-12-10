@@ -1,1 +1,0 @@
-Replace scripts/android-patch-project.mjs with the included file. It will patch the generated Android RustPlugin.kt to expose only the arm64/aarch64 flavor. Keep the existing API 26 linker and minSdk 26 changes.\n
