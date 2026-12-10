@@ -86,10 +86,7 @@ impl MacOSMediaIntegration {
         });
 
         let mut controls = self.controls.lock().unwrap_or_else(|p| p.into_inner());
-        let mut last_metadata = self
-            .last_metadata
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut last_metadata = self.last_metadata.lock().unwrap_or_else(|p| p.into_inner());
 
         if *last_metadata != next_metadata {
             let result = match next_metadata.as_ref() {
@@ -240,12 +237,30 @@ mod tests {
 
     #[test]
     fn media_events_map_to_existing_player_commands() {
-        assert_eq!(command_for(&MediaControlEvent::Play), Some(MediaCommand::Play));
-        assert_eq!(command_for(&MediaControlEvent::Pause), Some(MediaCommand::Pause));
-        assert_eq!(command_for(&MediaControlEvent::Toggle), Some(MediaCommand::PlayPause));
-        assert_eq!(command_for(&MediaControlEvent::Next), Some(MediaCommand::Next));
-        assert_eq!(command_for(&MediaControlEvent::Previous), Some(MediaCommand::Previous));
-        assert_eq!(command_for(&MediaControlEvent::Stop), Some(MediaCommand::Stop));
+        assert_eq!(
+            command_for(&MediaControlEvent::Play),
+            Some(MediaCommand::Play)
+        );
+        assert_eq!(
+            command_for(&MediaControlEvent::Pause),
+            Some(MediaCommand::Pause)
+        );
+        assert_eq!(
+            command_for(&MediaControlEvent::Toggle),
+            Some(MediaCommand::PlayPause)
+        );
+        assert_eq!(
+            command_for(&MediaControlEvent::Next),
+            Some(MediaCommand::Next)
+        );
+        assert_eq!(
+            command_for(&MediaControlEvent::Previous),
+            Some(MediaCommand::Previous)
+        );
+        assert_eq!(
+            command_for(&MediaControlEvent::Stop),
+            Some(MediaCommand::Stop)
+        );
         assert_eq!(
             command_for(&MediaControlEvent::Seek(SeekDirection::Backward)),
             Some(MediaCommand::SeekBy(-5_000))
@@ -258,11 +273,19 @@ mod tests {
             Some(MediaCommand::SeekBy(10_000))
         );
         assert_eq!(
-            command_for(&MediaControlEvent::SetPosition(MediaPosition(Duration::from_secs(61)))),
+            command_for(&MediaControlEvent::SetPosition(MediaPosition(
+                Duration::from_secs(61)
+            ))),
             Some(MediaCommand::SeekTo(61_000))
         );
-        assert_eq!(command_for(&MediaControlEvent::Raise), Some(MediaCommand::Raise));
-        assert_eq!(command_for(&MediaControlEvent::Quit), Some(MediaCommand::Quit));
+        assert_eq!(
+            command_for(&MediaControlEvent::Raise),
+            Some(MediaCommand::Raise)
+        );
+        assert_eq!(
+            command_for(&MediaControlEvent::Quit),
+            Some(MediaCommand::Quit)
+        );
         assert_eq!(
             command_for(&MediaControlEvent::OpenUri("file:///etc/passwd".into())),
             None

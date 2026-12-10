@@ -130,7 +130,10 @@ impl AppState {
             })
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
-                self.paths.cache_dir.join("artwork").join(format!("{hash}.webp"))
+                self.paths
+                    .cache_dir
+                    .join("artwork")
+                    .join(format!("{hash}.webp"))
             })
     }
 
