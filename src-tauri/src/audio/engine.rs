@@ -2434,7 +2434,7 @@ mod tests {
                         done: false,
                     }));
                 }
-                Ok(Box::new(ScriptedDecoder { remaining: 48_000 }))
+                Ok(Box::new(ScriptedDecoder { remaining: 48_000, duration_ms: 1_000 }))
             }),
             Arc::new(move |report| {
                 recorded
@@ -3384,6 +3384,7 @@ mod tests {
         let long_factory: DecoderFactory = Arc::new(|_, _, _, _, _| {
             Ok(Box::new(ScriptedDecoder {
                 remaining: 48_000 * 60,
+                duration_ms: 60_000,
             }))
         });
         let handle =
@@ -3412,6 +3413,7 @@ mod tests {
         let long_factory: DecoderFactory = Arc::new(|_, _, _, _, _| {
             Ok(Box::new(ScriptedDecoder {
                 remaining: 48_000 * 60,
+                duration_ms: 60_000,
             }))
         });
         let handle = Arc::new(
@@ -3459,6 +3461,7 @@ mod tests {
         let long_factory: DecoderFactory = Arc::new(|_, _, _, _, _| {
             Ok(Box::new(ScriptedDecoder {
                 remaining: 48_000 * 60,
+                duration_ms: 60_000,
             }))
         });
         let handle =
