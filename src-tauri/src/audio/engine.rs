@@ -2434,7 +2434,10 @@ mod tests {
                         done: false,
                     }));
                 }
-                Ok(Box::new(ScriptedDecoder { remaining: 48_000, duration_ms: 1_000 }))
+                Ok(Box::new(ScriptedDecoder {
+                    remaining: 48_000,
+                    duration_ms: 1_000,
+                }))
             }),
             Arc::new(move |report| {
                 recorded
