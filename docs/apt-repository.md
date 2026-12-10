@@ -2,7 +2,7 @@
 
 This document covers the one-time maintainer setup and the installation steps for Linux users.
 
-The repository is published as a signed APT archive at:
+After the first successful deployment, the signed APT archive will be available at:
 
 `https://prince-sahani137.github.io/Veyra/`
 
@@ -47,10 +47,7 @@ Alternatively, with GitHub CLI:
 
 ```bash
 gh secret set APT_SIGNING_KEY < veyra-apt-signing-private.asc
-read -rsp "APT signing-key passphrase: " APT_SIGNING_PASSPHRASE
-printf '\n'
-printf '%s' "$APT_SIGNING_PASSPHRASE" | gh secret set APT_SIGNING_PASSPHRASE
-unset APT_SIGNING_PASSPHRASE
+bash -c 'read -rsp "APT signing-key passphrase: " pass; printf "\\n"; printf "%s" "$pass" | gh secret set APT_SIGNING_PASSPHRASE'
 ```
 
 Do not paste either secret into workflow files.
