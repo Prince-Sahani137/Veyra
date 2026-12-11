@@ -82,7 +82,26 @@ pub fn integrations_status(state: State<'_, AppState>) -> IntegrationsStatus {
         )
     };
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+    // macOS has no MPRIS/SMTC and no tray, but native Now Playing and media
+    // keys are live once `setup_macos_media_controls` has installed them.
+    #[cfg(target_os = "macos")]
+    let (discord, media_controls_active, tray_available) = (
+        DiscordInfo {
+            supported: false,
+            configured: false,
+            enabled: false,
+            status: "disabled",
+        },
+        state.media.get().is_some(),
+        false,
+    );
+
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "android",
+        target_os = "macos"
+    )))]
     let (discord, media_controls_active, tray_available) = (
         DiscordInfo {
             supported: false,
