@@ -74,6 +74,7 @@ jobs:
 
       - name: Prepare macOS sidecars
         run: npm run prepare:sidecars
+        timeout-minutes: 5
 
       - name: Verify executable sidecars
         shell: bash

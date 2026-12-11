@@ -36,7 +36,8 @@
     "targets": [
       "deb",
       "appimage",
-      "nsis"
+      "nsis",
+      "dmg"
     ],
     "category": "Music",
     "shortDescription": "A premium desktop music player",

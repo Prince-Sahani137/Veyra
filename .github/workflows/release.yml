@@ -226,6 +226,7 @@ jobs:
 
       - name: Prepare Tauri sidecars
         run: npm run prepare:sidecars
+        timeout-minutes: 5
 
       - name: Verify runner architecture
         shell: bash
@@ -411,6 +412,7 @@ jobs:
 
       - name: Prepare Tauri sidecars
         run: npm run prepare:sidecars
+        timeout-minutes: 5
 
       - name: Verify runner architecture
         shell: bash
