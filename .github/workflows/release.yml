@@ -826,11 +826,16 @@ jobs:
 
   # ============================================================
   # APT: SIGN AND DEPLOY THE LATEST DEBIAN PACKAGE
+  #
+  # Tag-only: a manual `workflow_dispatch` run builds and uploads artifacts, it
+  # must never publish to the `github-pages` environment. Gating here also keeps
+  # a manual run from being rejected by that environment's ref policy, which
+  # only allows `main` and release tags.
   # ============================================================
   apt-repository:
     name: Publish signed APT repository
     needs: publish
-    if: ${{ needs.publish.result == 'success' }}
+    if: ${{ needs.publish.result == 'success' && github.ref_type == 'tag' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: read
