@@ -200,6 +200,16 @@ jobs:
           APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
           APP_NAME="$(basename "$APP")"
           ZIP_PATH="src-tauri/target/$RUST_TARGET/release/bundle/Veyra-macOS-${{ matrix.dist_name }}.zip"
+          # Derive the bundled executable name from the build's own Info.plist
+          # instead of assuming productName casing. Tauri writes the main binary
+          # under the Cargo binary name (here `veyra`), which is not the same as
+          # productName (`Veyra`) used for the .app directory.
+          MAIN_EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+          if [[ -z "$MAIN_EXECUTABLE" ]]; then
+            echo "::error::Info.plist does not declare CFBundleExecutable"
+            exit 1
+          fi
+          echo "Main executable: $MAIN_EXECUTABLE"
           # `awk` and `grep` consume the whole stream, so a large bundle cannot
           # SIGPIPE the listing under `set -o pipefail`. (macOS runners use
           # bash 3.2, which has no `mapfile`.)
@@ -212,7 +222,7 @@ jobs:
 
           for required in \
             "$APP_NAME/Contents/Info.plist" \
-            "$APP_NAME/Contents/MacOS/Veyra" \
+            "$APP_NAME/Contents/MacOS/$MAIN_EXECUTABLE" \
             "$APP_NAME/Contents/MacOS/veyra-yt-dlp" \
             "$APP_NAME/Contents/MacOS/deno"; do
             if ! unzip -Z1 "$ZIP_PATH" | grep -Fx "$required" > /dev/null; then

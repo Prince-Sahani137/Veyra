@@ -182,5 +182,6 @@ paths are the ones actually used.
 
 Record for each item: macOS version, Mac model/chip, build tested, and the exact
 observation. A failure should include the console output from
-`/Applications/Veyra.app/Contents/MacOS/Veyra` started from Terminal, if it
-launches that way.
+`/Applications/Veyra.app/Contents/MacOS/veyra` started from Terminal, if it
+launches that way. (The executable is lowercase `veyra` — the Cargo binary name.
+`Veyra.app` is the bundle name from `productName`.)
