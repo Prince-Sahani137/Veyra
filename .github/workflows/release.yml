@@ -312,7 +312,8 @@ jobs:
             echo "::error::No .app bundle found for ZIP creation."
             exit 1
           fi
-          ZIP_PATH="src-tauri/target/aarch64-apple-darwin/release/bundle/Veyra-macOS-Apple-Silicon.zip"
+          ZIP_PATH="$PWD/src-tauri/target/aarch64-apple-darwin/release/bundle/Veyra-macOS-Apple-Silicon.zip"
+          # zip runs inside the .app parent directory, so the output path must be absolute.
           (cd "$APP_DIR" && zip -r -y "$ZIP_PATH" "$(basename "$APP")")
           test -s "$ZIP_PATH"
           echo "Created ZIP: $ZIP_PATH"
@@ -498,7 +499,8 @@ jobs:
             echo "::error::No .app bundle found for ZIP creation."
             exit 1
           fi
-          ZIP_PATH="src-tauri/target/x86_64-apple-darwin/release/bundle/Veyra-macOS-Intel.zip"
+          ZIP_PATH="$PWD/src-tauri/target/x86_64-apple-darwin/release/bundle/Veyra-macOS-Intel.zip"
+          # zip runs inside the .app parent directory, so the output path must be absolute.
           (cd "$APP_DIR" && zip -r -y "$ZIP_PATH" "$(basename "$APP")")
           test -s "$ZIP_PATH"
           echo "Created ZIP: $ZIP_PATH"
@@ -650,7 +652,7 @@ jobs:
           retention-days: 30
 
   # ============================================================
-  # PUBLISH: COLLECT ALL FIVE INSTALLERS
+  # PUBLISH: COLLECT ALL SEVEN ARTIFACTS
   # ============================================================
   publish:
     name: Collect and publish release
@@ -689,7 +691,7 @@ jobs:
           [[ -n "$ZIP_ARM" ]] || { echo "::error::macOS Apple Silicon ZIP missing"; exit 1; }
           [[ -n "$ZIP_X64" ]] || { echo "::error::macOS Intel ZIP missing"; exit 1; }
 
-          echo "All five installers verified."
+          echo "All seven release artifacts verified."
 
       - name: Generate SHA-256 checksums
         shell: bash

@@ -151,9 +151,10 @@ jobs:
             echo "::error::No .app bundle found for ZIP creation."
             exit 1
           fi
+          BUNDLE_DIR="$PWD/src-tauri/target/$RUST_TARGET/release/bundle"
           ZIP_NAME="Veyra-macOS-${{ matrix.dist_name }}.zip"
-          ZIP_PATH="src-tauri/target/$RUST_TARGET/release/bundle/$ZIP_NAME"
-          # Create ZIP directly in the bundle directory where subsequent steps expect it
+          ZIP_PATH="$BUNDLE_DIR/$ZIP_NAME"
+          # zip runs inside the .app parent directory, so the output path must be absolute.
           (cd "$APP_DIR" && zip -r -y "$ZIP_PATH" "$(basename "$APP")")
           test -s "$ZIP_PATH"
           echo "Created ZIP: $ZIP_PATH"
@@ -170,13 +171,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BUNDLE_DIR="src-tauri/target/$RUST_TARGET/release/bundle"
-          cd "$BUNDLE_DIR"
-          # Generate per-architecture checksum file with unique name
-          CHECKSUM_FILE="SHA256SUMS-${{ matrix.dist_name }}.txt"
-          find . -maxdepth 2 -type f \( -name '*.dmg' -o -name '*.zip' \) -print0 |
-            sort -z |
-            xargs -0 sha256sum > "$CHECKSUM_FILE"
+          BUNDLE_DIR="$PWD/src-tauri/target/$RUST_TARGET/release/bundle"
+          # Generate per-architecture checksum file with unique name.
+          # shasum is the sha256sum equivalent that ships with macOS.
+          CHECKSUM_FILE="$BUNDLE_DIR/SHA256SUMS-${{ matrix.dist_name }}.txt"
+          (
+            cd "$BUNDLE_DIR"
+            shasum -a 256 \
+              "dmg/Veyra-macOS-${{ matrix.dist_name }}.dmg" \
+              "Veyra-macOS-${{ matrix.dist_name }}.zip"
+          ) > "$CHECKSUM_FILE"
           echo "Generated checksums ($CHECKSUM_FILE):"
           cat "$CHECKSUM_FILE"
 
