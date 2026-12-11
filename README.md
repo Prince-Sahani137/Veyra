@@ -145,6 +145,10 @@ See [docs/macos-installation.md](docs/macos-installation.md) for complete instru
 - Updating and uninstalling
 - Common problems
 
+The macOS build publishes only what CI can verify. The physical-hardware tests
+that are still outstanding are tracked in
+[docs/macos-testing-checklist.md](docs/macos-testing-checklist.md).
+
 ## Build from source
 
 ### Requirements
@@ -259,9 +263,15 @@ The tagged desktop release workflow produces:
 - Linux x86_64 DEB
 - Linux x86_64 AppImage
 - Windows x86_64 NSIS EXE
-- SHA256SUMS.txt checksums
+- macOS Apple Silicon DMG and ZIP
+- macOS Intel DMG and ZIP
+- One combined `SHA256SUMS.txt` covering all seven files
 
 The Android ARM64 debug APK is produced separately by the Android Actions workflow.
+
+`v0.1.2` was tagged before macOS packaging existed, so that release contains only
+the Linux, Windows and checksum assets. macOS packages ship from the next tagged
+release onward.
 
 ## Legal and provider notes
 

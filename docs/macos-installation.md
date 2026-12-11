@@ -2,6 +2,17 @@
 
 Veyra is an open-source, unsigned macOS application. This guide explains how to download, verify, install, and run Veyra on macOS 14.2 or later.
 
+## Verification status
+
+The packaging described here is built and structurally verified by CI on real
+Apple Silicon and Intel macOS runners: bundle layout, minimum system version,
+bundled yt-dlp and Deno, DMG/ZIP contents and checksums.
+
+Anything that needs a person in front of a Mac — Gatekeeper approval, DMG drag
+install, Control Center, media keys, Bluetooth, sleep/wake — is **not yet
+verified on hardware**. Those items are tracked in
+[macos-testing-checklist.md](macos-testing-checklist.md).
+
 ## Choose Your Architecture
 
 | Mac Model | Download |

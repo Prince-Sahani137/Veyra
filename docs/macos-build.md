@@ -6,26 +6,44 @@ Veyra's macOS native build targets both Apple Silicon and Intel:
 - Intel: `x86_64-apple-darwin`
 - Minimum macOS version: 14.2 (Sonoma)
 
-The app bundle declares macOS 14.2 as its minimum supported version. This matches the current CPAL 0.18 CoreAudio minimum documented by the project dependency.
+The app bundle declares macOS 14.2 as its minimum supported version in
+`src-tauri/tauri.conf.json` (`bundle.macOS.minimumSystemVersion`), and CI reads
+`LSMinimumSystemVersion` back out of the built `Info.plist` to confirm it.
 
-## Implemented Features
+## What is implemented
 
-The current macOS implementation includes:
+| Area | Status |
+|---|---|
+| Native `.app` bundle, both architectures | Implemented, built in CI |
+| DMG installers | Implemented, built in CI |
+| ZIP distributions | Implemented, built in CI |
+| Bundled yt-dlp (universal) + Deno (per architecture) | Implemented, executed inside the bundle in CI |
+| Now Playing / Control Center metadata and state | Implemented, compiled and unit-tested in CI; **not yet verified on hardware** |
+| Hardware media keys | Implemented, compiled and unit-tested in CI; **not yet verified on hardware** |
+| CoreAudio device switching, Bluetooth, sleep/wake | Existing shared engine; **not yet verified on hardware** |
+| Unsigned open-source distribution | Implemented |
 
-- **Native app bundle** (`.app`) for both architectures
-- **DMG installers** — `Veyra-macOS-Apple-Silicon.dmg` and `Veyra-macOS-Intel.dmg`
-- **ZIP distributions** — `Veyra-macOS-Apple-Silicon.zip` and `Veyra-macOS-Intel.zip`
-- **SHA-256 checksums** — Combined `SHA256SUMS.txt` for all platform artifacts
-- **Bundled sidecars** — Universal yt-dlp macOS executable and architecture-specific Deno runtime
-- **Now Playing & Control Center** — Native macOS media controls integration via Souvlaki
-- **Media key support** — Hardware media keys (Play/Pause, Next, Previous, Stop, Seek)
-- **Unsigned open-source distribution** — No Developer ID, no notarization required
-- **GitHub Actions CI** — Builds and tests on Apple Silicon (`macos-15`) and Intel (`macos-15-intel`) runners
-- **GitHub Release automation** — Publishes all seven distribution artifacts (Linux DEB/AppImage, Windows EXE, macOS DMG/ZIP ×2)
+"Built in CI" means the artifact is produced and structurally verified.
+"Not yet verified on hardware" means exactly that: see the
+[physical Mac checklist](macos-testing-checklist.md). No CI run can promote any
+of those rows to "verified".
 
-## Local Development Build
+## Distribution filenames
 
-On a Mac with Xcode Command Line Tools, Rust 1.90+, and Node.js 24+ installed:
+Every macOS release ships exactly four files, plus the combined checksum file:
+
+| Architecture | Disk image | Archive |
+|---|---|---|
+| Apple Silicon | `Veyra-macOS-Apple-Silicon.dmg` | `Veyra-macOS-Apple-Silicon.zip` |
+| Intel | `Veyra-macOS-Intel.dmg` | `Veyra-macOS-Intel.zip` |
+
+The single `SHA256SUMS.txt` covers all seven release assets across Linux,
+Windows and macOS. It is generated once, in the publish job, after every
+platform artifact has been collected.
+
+## Local build
+
+On a Mac with Xcode Command Line Tools, Rust 1.90+ and Node.js 24+:
 
 ```bash
 npm ci
@@ -33,78 +51,99 @@ npm run prepare:sidecars
 npm run tauri build -- --bundles app,dmg
 ```
 
-The build preparation downloads the universal official yt-dlp macOS executable and the Deno runtime matching the host architecture. Both are bundled as Tauri external binaries.
+`prepare:sidecars` downloads the universal official yt-dlp macOS build and the
+Deno runtime matching the host architecture, placing them in
+`src-tauri/binaries/` under Tauri's required names:
 
-### Development Build (Debug)
+- `veyra-yt-dlp-<target-triple>` (from `scripts/fetch-ytdlp.mjs`)
+- `deno-<target-triple>` (from `scripts/fetch-deno.mjs`, SHA-256 verified)
 
-```bash
-npm run tauri dev
+Both are declared as `bundle.externalBin` entries in `src-tauri/tauri.conf.json`,
+so Tauri copies them into `Veyra.app/Contents/MacOS/` next to the main binary.
+At runtime Veyra probes `current_exe().parent()/veyra-yt-dlp` first, and adds that
+directory to the `PATH` it gives yt-dlp so the bundled `deno` is discovered
+without a system-wide Deno install. The source-tree copies are only a
+`tauri dev` fallback; the installed app never depends on them.
+
+### Output paths
+
+```
+src-tauri/target/<target>/release/bundle/macos/Veyra.app
+src-tauri/target/<target>/release/bundle/dmg/Veyra-macOS-<Architecture>.dmg
+src-tauri/target/<target>/release/bundle/Veyra-macOS-<Architecture>.zip
 ```
 
-This runs the frontend against the native Rust backend with hot reload.
+`<target>` is `aarch64-apple-darwin` or `x86_64-apple-darwin`;
+`<Architecture>` is `Apple-Silicon` or `Intel`.
 
-### Release Build (Production)
+Tauri emits its own `Veyra_<version>_<arch>.dmg`; CI copies it to the
+architecture-specific distribution name above and ships only the renamed file.
+The ZIP is created from the `.app` parent directory so the archive contains a
+single top-level `Veyra.app`.
 
-```bash
-npm run prepare:sidecars
-npm run tauri build -- --bundles app,dmg
-```
+## CI/CD
 
-Produces:
-- `src-tauri/target/<arch>/release/bundle/macos/Veyra.app`
-- `src-tauri/target/<arch>/release/bundle/dmg/Veyra-macOS-<Architecture>.dmg`
-- `src-tauri/target/<arch>/release/bundle/Veyra-macOS-<Architecture>.zip`
+### Native build workflow (`.github/workflows/macos-build.yml`)
 
-Where `<arch>` is `aarch64-apple-darwin` or `x86_64-apple-darwin`, and `<Architecture>` is `Apple-Silicon` or `Intel`.
+Runs on push to `feat/macos-phase-1`, on PRs to `main`, and on manual dispatch.
+Both architectures build in parallel:
 
-## CI/CD Pipeline
+1. Verify the runner's Rust host triple matches the requested target
+2. Install npm dependencies and prepare both sidecars
+3. Verify the downloaded sidecars answer `--version`
+4. Frontend checks (lint, typecheck, test, build)
+5. Rust checks (fmt, clippy, test) for the target triple
+6. Build `.app` and DMG with `tauri build --bundles app,dmg`
+7. Verify the bundle and `LSMinimumSystemVersion`
+8. Run `veyra-yt-dlp --version` and `deno --version` **from inside the built app**
+9. Rename the DMG to its distribution name
+10. Create the ZIP and assert it contains the app, both sidecars, and `Info.plist`
+11. Generate per-architecture checksums (`SHA256SUMS-Apple-Silicon.txt`, `SHA256SUMS-Intel.txt`)
+12. Upload artifacts
 
-### Native Build Workflow (`.github/workflows/macos-build.yml`)
+Step 8 is the important one: a successful download says nothing about whether the
+installed app can execute its sidecars. The check proves the binaries are present
+inside `Contents/MacOS/`, carry the executable bit, and run on the architecture
+being built.
 
-Runs on push to `feat/macos-phase-1` and PRs to `main`. Builds both architectures in parallel:
+### Release workflow (`.github/workflows/release.yml`)
 
-1. Verifies runner architecture matches target
-2. Runs frontend checks (lint, typecheck, test, build)
-3. Runs Rust checks (fmt, clippy, test)
-4. Builds `.app` and DMG via `tauri build`
-4. Renames DMG to architecture-specific distribution name
-5. Creates ZIP in the bundle directory
-6. Verifies ZIP contents
-7. Generates per-architecture checksums
-8. Uploads artifacts
+Runs on `v*` tags and on manual dispatch. macOS adds to the existing pipeline:
 
-### Release Workflow (`.github/workflows/release.yml`)
-
-Runs on version tags (`v*`). Adds macOS jobs to existing Linux/Windows pipeline:
-
-- **macos-arm64** — Apple Silicon DMG + ZIP on `macos-15`
-- **macos-x64** — Intel DMG + ZIP on `macos-15-intel`
-- **publish** — Collects all 7 artifacts, generates combined `SHA256SUMS.txt`, publishes GitHub Release
-- **apt-repository** — Unchanged, publishes signed APT repo for Linux DEB
+| Job | Runner | Produces |
+|---|---|---|
+| `macos-arm64` | `macos-15` | Apple Silicon DMG + ZIP |
+| `macos-x64` | `macos-15-intel` | Intel DMG + ZIP |
+| `publish` | `ubuntu-latest` | Verifies all 7 assets, writes `SHA256SUMS.txt` |
+| `apt-repository` | `ubuntu-22.04` | Signed APT repository (**tags only**) |
 
 Artifact names:
+
 - Linux: `veyra-linux-x86_64` (DEB + AppImage)
 - Windows: `veyra-windows-x86_64` (NSIS EXE)
 - macOS Apple Silicon: `veyra-macos-apple-silicon` (DMG + ZIP)
 - macOS Intel: `veyra-macos-intel` (DMG + ZIP)
 
-## Unsigned Distribution
+A manual dispatch builds and uploads artifacts only; it does not create a GitHub
+Release and does not deploy the APT repository. The APT job is gated on
+`github.ref_type == 'tag'` for that reason.
+
+The `github-pages` environment is restricted to selected refs. It currently
+allows the `main` branch; a `v*` **tag** rule must also be configured, otherwise
+a tagged release will publish its GitHub Release but the APT job will be rejected
+at the environment gate.
+
+## Unsigned distribution
 
 Veyra is distributed as an **unsigned, open-source application**:
 
-- No paid Apple Developer account required
+- No paid Apple Developer account
 - No Developer ID certificate
 - No hardened runtime entitlements
 - No Apple notarization
-- Users approve via **System Settings → Privacy & Security → Open Anyway**
 
-This is intentional. See [macOS Installation Guide](macos-installation.md) for user-facing instructions.
-
-## CoreAudio & Media Controls
-
-- **CoreAudio** — Veyra's existing Rust audio engine (CPAL + Symphonia) handles output device discovery, Bluetooth, sleep/wake recovery
-- **Now Playing / Control Center** — Souvlaki integration publishes metadata, artwork, playback state
-- **Media Keys** — Hardware keys routed through Veyra's existing `PlayerController` trait (same as Linux MPRIS / Windows SMTC)
+Users approve the first launch via **System Settings → Privacy & Security →
+Open Anyway**. See the [installation guide](macos-installation.md).
 
 ## Requirements
 
@@ -113,16 +152,7 @@ This is intentional. See [macOS Installation Guide](macos-installation.md) for u
 - Node.js 24+
 - Xcode Command Line Tools (`xcode-select --install`)
 
-## Testing on Physical Mac
+## Related documents
 
-The following require physical Mac hardware and cannot be fully validated in CI:
-
-- Audio output quality and device switching
-- Bluetooth headphone connect/disconnect behavior
-- Sleep/wake audio recovery
-- Media key responsiveness
-- Control Center / Now Playing UI interaction
-- Gatekeeper "Open Anyway" flow
-- DMG mount and drag-install experience
-
-CI validates compilation, linking, bundle structure, and basic verification. Physical testing is required for audio and UX validation.
+- [macOS installation guide](macos-installation.md)
+- [Physical Mac test checklist](macos-testing-checklist.md)
