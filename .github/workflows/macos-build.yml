@@ -121,6 +121,39 @@ jobs:
           echo "Built app bundle: $APP"
           /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" | grep -Fx '14.2'
 
+      # Downloading the sidecars proves nothing about the installed app: the
+      # bundle must carry both executables beside the main binary, with the
+      # exec bit set, and they must actually run on this architecture.
+      - name: Verify bundled sidecars run inside the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/$RUST_TARGET/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          if [[ -z "$APP" ]]; then
+            echo "::error::No .app bundle found for sidecar verification."
+            exit 1
+          fi
+
+          YTDLP="$APP/Contents/MacOS/veyra-yt-dlp"
+          DENO="$APP/Contents/MacOS/deno"
+
+          for binary in "$YTDLP" "$DENO"; do
+            if [[ ! -f "$binary" ]]; then
+              echo "::error::Bundled sidecar missing from the app: $binary"
+              find "$APP/Contents/MacOS" -maxdepth 1 -print
+              exit 1
+            fi
+            if [[ ! -x "$binary" ]]; then
+              echo "::error::Bundled sidecar is not executable: $binary"
+              ls -l "$binary"
+              exit 1
+            fi
+          done
+
+          echo "Bundled yt-dlp: $("$YTDLP" --version)"
+          echo "Bundled Deno: $("$DENO" --version)"
+
       - name: Verify and rename DMG installer
         shell: bash
         run: |
@@ -163,9 +196,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          APP_DIR="src-tauri/target/$RUST_TARGET/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          APP_NAME="$(basename "$APP")"
           ZIP_PATH="src-tauri/target/$RUST_TARGET/release/bundle/Veyra-macOS-${{ matrix.dist_name }}.zip"
-          echo "ZIP contents:"
-          unzip -l "$ZIP_PATH" | head -30
+          ENTRIES="$(unzip -Z1 "$ZIP_PATH")"
+          printf '%s\n' "$ENTRIES" | head -20
+
+          for required in \
+            "$APP_NAME/Contents/Info.plist" \
+            "$APP_NAME/Contents/MacOS/Veyra" \
+            "$APP_NAME/Contents/MacOS/veyra-yt-dlp" \
+            "$APP_NAME/Contents/MacOS/deno"; do
+            if ! printf '%s\n' "$ENTRIES" | grep -Fxq "$required"; then
+              echo "::error::ZIP is missing $required"
+              exit 1
+            fi
+          done
+          echo "ZIP contains the app bundle and both bundled sidecars."
 
       - name: Generate architecture-specific checksums
         shell: bash
