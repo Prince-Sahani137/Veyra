@@ -12,49 +12,290 @@
 
 <p align="center">
   <strong>A music player built around your library, your listening habits, and real audio playback.</strong><br>
-  Local music and online sources in one carefully designed experience.
+  Local music and supported online sources in one carefully designed experience.
 </p>
 
 ---
 
-## About
+## Contents
 
-**Veyra** is a cross-platform music player built with **Tauri 2, React 19, TypeScript, and Rust**. It combines a native audio engine with a local music library, discovery tools, online music providers, and a responsive interface for desktop and Android.
+- [What is Veyra?](#what-is-veyra)
+- [How Veyra works](#how-veyra-works)
+- [Audio playback pipeline](#audio-playback-pipeline)
+- [Music providers](#music-providers)
+- [Library, history, and recommendations](#library-history-and-recommendations)
+- [Android media integration](#android-media-integration)
+- [Features](#features)
+- [Platform support and current status](#platform-support-and-current-status)
+- [Data, privacy, and credentials](#data-privacy-and-credentials)
+- [Install Veyra](#install-veyra)
+- [Build from source](#build-from-source)
+- [Quality checks](#quality-checks)
+- [Repository map](#repository-map)
+- [Release process](#release-process)
+- [Provider and licensing notes](#provider-and-licensing-notes)
 
-Playback and core application services live on the native side. The frontend presents and controls that state instead of trying to act as the audio engine itself.
+## What is Veyra?
 
-The visual design uses a quiet obsidian and charcoal foundation, warm-sand accents, and artwork-led layouts. The desktop and mobile interfaces adapt to their respective screen sizes.
+**Veyra** is a cross-platform music player built with **Tauri 2, React 19, TypeScript, and Rust**. It combines a native audio engine with a local music library, discovery tools, online music providers, listening statistics, and a responsive interface for desktop and Android.
 
-## Screens and experience
+The frontend is the presentation and interaction layer. Rust owns playback, provider integration, library persistence, and the commands that connect those systems. On Android, a small Kotlin integration layer connects the same player engine to Android's media session, notification, audio-focus, and foreground-service APIs.
 
-- **Home:** Listening-based shelves, quick access to your library, recommendations, recently played music, and the Mix Lab entry point.
-- **Search and Discover:** Find music across enabled providers, browse artists and albums, and explore recommendations.
-- **Your Library:** Browse folders, tracks, albums, artists, playlists, and liked songs.
-- **Now Playing:** Artwork, playback controls, queue, progress seeking, and lyrics.
-- **Stats:** Listening activity, play counts, top songs, and top artists.
-- **Settings:** Configure playback, appearance, library folders, providers, lyrics, and integrations.
+The visual direction is artwork-led: a quiet obsidian and charcoal foundation, warm-sand accents, and glass reserved for the surfaces that benefit from it.
+
+**Project status:** Veyra 0.1.2 has successful Linux and Windows desktop release builds. An ARM64 Android debug APK also builds through GitHub Actions. Android is still an experimental target and is not yet a signed production or Play Store release.
+
+## How Veyra works
+
+Veyra is split into a web-based interface, a native command layer, and platform services. The diagram below shows the main runtime relationships.
+
+```mermaid
+flowchart TB
+    subgraph UI["Presentation layer · React + TypeScript"]
+        Screens["Home · Search · Library · Player · Settings"]
+        Stores["Zustand stores and React Query"]
+        IPC["Typed IPC client"]
+        Screens <--> Stores
+        Stores <--> IPC
+    end
+
+    subgraph Native["Native application · Tauri + Rust"]
+        Commands["Tauri command handlers"]
+        State["Shared AppState"]
+        Engine["Audio engine"]
+        DB[("SQLite library database")]
+        Providers["Provider registry and adapters"]
+        Discovery["Lyrics · recommendations · listening history"]
+        Commands <--> State
+        State <--> Engine
+        State <--> DB
+        State <--> Providers
+        State <--> Discovery
+    end
+
+    IPC <-->|"invoke / typed result"| Commands
+    Engine -->|"player state and errors"| Stores
+
+    subgraph Platform["Operating-system integration"]
+        Audio["CPAL output backend"]
+        Desktop["MPRIS · Windows media controls · tray"]
+        Android["Android MediaSession · notification · JNI bridge"]
+    end
+
+    Engine --> Audio
+    State --> Desktop
+    State --> Android
+    Audio --> Device["System audio device"]
+```
+
+### The main pieces
+
+| Layer | Responsibility |
+|---|---|
+| React UI | Screens, navigation, artwork, transport controls, and user interaction. |
+| Zustand / React Query | Frontend player state and native data used by screens. |
+| Typed IPC | A typed command map between TypeScript and Tauri; UI code does not directly own the audio engine. |
+| Tauri commands | Validate requests and coordinate native services. |
+| AppState | Holds the process-wide database, player handle, credentials, and integrations. |
+| Rust audio engine | Owns queue traversal, decoder coordination, output recovery, and authoritative playback state. |
+| Provider adapters | Normalize provider search results and expose each provider's capabilities. |
+| SQLite | Persists the local catalogue, playlists, queue, settings, history, and listening statistics. |
+| Platform adapters | Connect the shared player to desktop media controls or Android's media session. |
+
+A normal player action follows this route:
+
+1. A user presses Play, Pause, Next, or Seek in the React interface.
+2. The frontend calls a typed command through the IPC client.
+3. A Rust command validates the request and reads the needed track or queue data.
+4. The player engine performs the operation and returns an authoritative player snapshot.
+5. Player events and command results update the visible UI. Platform integrations receive state changes through the native side.
+
+## Audio playback pipeline
+
+Veyra's audio design deliberately keeps file access, network reads, decoding, resampling, and DSP away from the real-time CPAL output callback.
+
+```mermaid
+flowchart LR
+    User["Play a track"]
+    Command["Player command"]
+    Queue["Queue and track reference"]
+    Source{"Track source"}
+
+    Local["Local file"]
+    Remote["Provider stream"]
+    HTTP["HTTP range source"]
+
+    Decoder["Symphonia decoder worker"]
+    Resample["Rubato resampling when required"]
+    DSP["DSP chain"]
+    Ring["Bounded ring buffer"]
+    CPAL["CPAL output callback"]
+    Device["Operating-system audio device"]
+
+    User --> Command --> Queue --> Source
+    Source -->|"local"| Local --> Decoder
+    Source -->|"remote"| Remote --> HTTP --> Decoder
+    Decoder --> Resample --> DSP --> Ring --> CPAL --> Device
+```
+
+### What happens between Play and sound?
+
+- **Track resolution:** A local reference is mapped to a library track. A provider reference is resolved into a playable source when playback starts.
+- **Source reading:** Local files and remote HTTP streams share an audio-source interface. Remote reads use bounded, seekable range requests rather than requiring the complete file to download first.
+- **Decoding:** Symphonia reads the media container and decodes supported audio formats on a worker thread.
+- **Resampling:** Rubato converts decoded samples when the source sample rate differs from the selected output rate.
+- **DSP:** The decoder-side DSP chain applies the configured equalizer, preamp, and supported ReplayGain normalization before samples enter the output buffer.
+- **Buffer hand-off:** Decoded audio frames are written into a bounded single-producer/single-consumer ring buffer.
+- **Output:** CPAL consumes frames and writes them to the active system audio device.
+
+The CPAL callback is kept free of network and file I/O. This separation is important: a slow provider response should not make the operating-system audio callback wait for an HTTP request.
+
+### Queue transitions and recovery
+
+The engine has a command/coordination worker and a separate decoder worker. It can prepare the next queue item before the current track ends, then hand over at the track boundary when gapless playback is enabled.
+
+```mermaid
+flowchart TD
+    Current["Current track playing"]
+    Plan["Plan next queue item"]
+    Prebuffer["Open and prebuffer standby decoder"]
+    Ready{"Standby ready at boundary?"}
+    Switch["Hand off to next track"]
+    Fallback["Open next track at boundary"]
+    Error["Report a playback error or recovery state"]
+
+    Current --> Plan --> Prebuffer --> Ready
+    Ready -->|"yes"| Switch --> Current
+    Ready -->|"no"| Fallback --> Current
+    Prebuffer -->|"open / decode fails"| Error
+```
+
+The engine also tracks the position that has actually been consumed by the output backend, rather than treating decoder progress as the audible position. When an output route is lost, the engine can attempt to reopen the output and current track at the last audible position.
+
+## Music providers
+
+Providers are adapters, not separate audio engines. They return normalized metadata and declare what capabilities they support. When a provider can supply audio, Veyra resolves its stream and sends it through the same source, decoder, DSP, and output pipeline used for local music.
+
+```mermaid
+flowchart TD
+    Search["Search or discover music"]
+    Registry["Enabled provider registry"]
+    Capabilities["Check provider capabilities"]
+    Results["Normalized tracks, albums, and artists"]
+    Select["User selects a track"]
+    Playable{"Can Veyra stream this provider?"}
+    Resolve["Resolve a fresh stream source"]
+    Engine["Shared Veyra audio pipeline"]
+    External["External Spotify session"]
+    Metadata["Metadata and supported playlist import"]
+
+    Search --> Registry --> Capabilities --> Results --> Select --> Playable
+    Playable -->|"yes"| Resolve --> Engine
+    Playable -->|"no · Spotify"| Metadata
+    Metadata --> External
+```
+
+| Provider | Search and metadata | Audio inside Veyra | Notes |
+|---|:---:|:---:|---|
+| **Local library** | Yes | Yes | Reads files from folders added to the desktop library. |
+| **Jamendo** | Yes | Yes | Catalogue streams include licence and attribution information. Configure a client ID in Settings. |
+| **YouTube Music** | Yes | Yes | Uses yt-dlp and provider-specific resolution. Enabled by default for new installs; can be disabled in Settings. |
+| **Spotify** | Yes | No | Metadata, supported playlist import, and remote control of an existing Spotify session. Veyra does not stream Spotify audio. |
+
+### Provider-specific behaviour
+
+- The provider registry stores enabled/disabled state and capability flags in the local database.
+- Provider results are normalized into provider-neutral track, album, and artist models.
+- Queue entries retain provider metadata rather than relying on a signed stream URL that may expire. A fresh stream can be resolved when the item is played.
+- YouTube Music search includes song, album, and artist results. Top results are cached to improve repeat access and playback preparation.
+- A provider can be disabled without removing the rest of the application.
+
+For YouTube Music, YouTube may block unauthenticated requests. Veyra supports configuring a browser-exported cookies file where required. Keep that file private and only configure it on a device you control.
+
+## Library, history, and recommendations
+
+The desktop library is stored locally. Scanning, playback reports, playlists, and listening history feed the same database, so the Home page, Stats, and recommendations can use a consistent local view of listening activity.
+
+```mermaid
+flowchart TD
+    Folders["Music folders"]
+    Scanner["Library scanner"]
+    Tags["Tags and embedded artwork"]
+    DB[("SQLite catalogue and artwork index")]
+    Actions["Likes · playlists · queue · search"]
+    Plays["Completed listening reports"]
+    History["Play history and listening totals"]
+    Stats["Stats and listening activity"]
+    Recommend["Local recommendation engine"]
+    Home["Home shelves and Mix Lab seeds"]
+
+    Folders --> Scanner --> Tags --> DB
+    Actions <--> DB
+    DB --> Plays
+    Plays --> History --> DB
+    DB --> Stats
+    DB --> Recommend --> Home
+```
+
+The database stores catalogue records, playlists, queue references, favourites, search history, listening history, settings, and statistics. Artwork is cached separately and referenced by the local catalogue.
+
+Recommendations can use local listening history, liked tracks, and favourite artists. Optional online similarity sources include ListenBrainz and Last.fm. These are recommendation inputs; they do not replace Veyra's own playback engine.
+
+## Android media integration
+
+On Android, Kotlin owns the operating-system-facing playback service. It does not decode or output music. The Rust engine remains the source of truth for the track, queue, position, and playback state.
+
+```mermaid
+sequenceDiagram
+    participant Person as User / Android controls
+    participant Session as MediaSession
+    participant Service as Kotlin PlaybackService
+    participant JNI as VeyraBridge / JNI
+    participant Rust as Rust player controller
+    participant Audio as Rust audio engine
+
+    Person->>Session: Play, pause, next, previous, or seek
+    Session->>Service: MediaSession callback
+    Service->>JNI: Send native command
+    JNI->>Rust: Convert to MediaCommand
+    Rust->>Audio: Update the shared player engine
+    Audio-->>Rust: New player state
+    Rust-->>JNI: Publish player snapshot
+    JNI-->>Service: onPlayerState
+    Service-->>Session: Update metadata and playback state
+    Service-->>Person: Refresh notification and lock-screen controls
+```
+
+The Android service provides:
+
+- A media notification and lock-screen controls.
+- MediaSession metadata and transport actions.
+- Audio-focus handling.
+- A partial wake lock while playback is active.
+- Pause behaviour when headphones or a Bluetooth route disconnects.
+- A recovery command when an audio route is invalidated and later becomes available again.
+
+The desktop uses the same native player state for its own integrations: Linux MPRIS, Windows System Media Transport Controls, and the desktop system tray.
 
 ## Features
 
 ### Playback
 
-- Native playback engine built with **CPAL**, **Symphonia**, **Rubato**, and a ring buffer.
+- Native Rust playback engine using **CPAL**, **Symphonia**, **Rubato**, and a bounded ring buffer.
 - Local playback for MP3, FLAC, WAV, AAC, ALAC, Ogg Vorbis, Opus, AIFF, and supported PCM formats.
-- Online playback through providers that Veyra supports.
+- Online playback through providers that expose stream capability.
 - Queue management, play next, shuffle, repeat, and sleep timer.
 - Seeking, track preloading, and gapless-transition support.
-- Output-device selection and recovery handling.
+- Output-device selection and recovery handling on supported desktop targets.
 - 10-band equalizer and ReplayGain support.
-- Playback position based on audio consumed by the output device rather than only decoder progress.
-
-The real-time audio callback is kept separate from decoding and network work. This helps prevent slow file or stream operations from blocking the output callback.
+- Audible playback position derived from frames consumed by the output device.
 
 ### Library and organisation
 
-- Scan and manage local music folders.
+- Scan and manage local music folders on desktop.
 - Read embedded tags and artwork, with a local artwork cache.
-- Search your local catalogue.
-- Create and manage playlists.
+- Search the local catalogue.
+- Create, edit, reorder, and manage playlists.
 - Like local and online tracks.
 - Recently played history and listening statistics.
 - Save and manage favourite artists.
@@ -62,7 +303,7 @@ The real-time audio callback is kept separate from decoding and network work. Th
 
 ### Discovery and personalisation
 
-- Home recommendations seeded from your listening history, liked tracks, and favourite artists.
+- Home recommendations seeded from listening history, liked tracks, and favourite artists.
 - Mix Lab and Discover shelves.
 - Quick access to frequently played and saved music.
 - Local recommendations that can work without an online recommendation account.
@@ -77,60 +318,93 @@ The real-time audio callback is kept separate from decoding and network work. Th
 - Listening activity graph, top artists, top songs, total plays, and listening time.
 - Online listening history is included where provider metadata is available.
 
-### Desktop and Android integrations
+### Integrations
 
-- Linux **MPRIS** media controls and Windows **System Media Transport Controls**.
+- Linux MPRIS media controls.
+- Windows System Media Transport Controls.
 - Desktop system tray integration.
 - Discord Rich Presence on supported desktop and Android builds.
-- Android playback service integration with native media-session, notification, and audio-focus handling.
+- Android media notification, lock-screen controls, MediaSession, audio focus, and foreground playback service.
 
-## Music providers
+## Platform support and current status
 
-Veyra keeps provider capabilities separate so it is clear where a track comes from and what actions are available.
+Veyra has a shared frontend and Rust application core, but platform capabilities are not identical. The table distinguishes current package availability from features that still need Android implementation or device validation.
 
-| Provider | Search / metadata | Audio playback in Veyra | Details |
-|---|:---:|:---:|---|
-| **Local library** | Yes | Yes | Plays files from folders you add. |
-| **Jamendo** | Yes | Yes | Catalogue tracks include their licence and attribution information. Configure your client ID in Settings. |
-| **YouTube Music** | Yes | Yes | Enabled by default. Uses yt-dlp; desktop builds bundle the required yt-dlp and Deno sidecars. |
-| **Spotify** | Yes | No | Metadata, supported playlist import, and remote control of an existing Spotify session. Veyra does not stream Spotify audio. |
+| Area | Linux desktop | Windows desktop | Android |
+|---|---|---|---|
+| Current package | DEB, AppImage | NSIS installer | ARM64 debug APK |
+| Local folder scanning | Supported | Supported | Native MediaStore / folder scanning is not implemented yet |
+| Rust audio engine | Yes | Yes | Android build target exists; validate on a real device |
+| System media controls | MPRIS | System Media Transport Controls | MediaSession and notification service |
+| Discord Rich Presence | Supported | Supported | Included in supported Android builds |
+| Production distribution | Desktop release packages | Desktop release installer | Debug APK only; production signing and store release remain |
 
-YouTube Music search includes song, album, and artist results. Top results are cached to improve repeat access and playback preparation. You can disable the provider in **Settings → Providers**.
+### Known limitations
 
-For YouTube Music, Veyra may need a browser-exported cookies.txt when YouTube blocks unauthenticated requests. Keep that file private and only configure it on a device you control.
+These are intentional status notes, not promises that unfinished features already work:
 
-## Platforms and downloads
+- **Android local library:** Android still needs a MediaStore scanner, Storage Access Framework folder access, and a file source that can read Android content URIs. The current Android folder picker is not available.
+- **Android production release:** The automated workflow builds an ARM64 debug APK. A production signing setup, release APK/AAB, launcher icon variants, and final 16 KB page-size validation remain to be completed.
+- **Android YouTube Music:** The embedded yt-dlp bridge builds, but full YouTube support still needs device verification. The Android-compatible yt-dlp EJS / JavaScript-runtime path is not bundled yet; native client fallback may work for some public tracks but should not be assumed to cover every result.
+- **Android downloads:** The existing process-based provider download path is not supported on Android yet, and ffmpeg is not bundled there.
+- **Android audio focus:** Transient interruptions currently pause playback and resume through output recovery; volume ducking is not implemented in the Rust engine.
+- **Android OAuth:** Spotify sign-in still uses a loopback redirect. A deep-link redirect is the more robust mobile flow.
+- **Android layout:** Phone navigation and the Now Playing sheet are implemented. Home and Library still need more phone-specific polish, and tablet layouts need dedicated validation.
+- **Automatic app updates:** An in-app updater is not implemented yet.
+- **Linux package repository:** Releases provide downloadable DEB and AppImage files, but there is no hosted APT repository. Use a local package path when installing a DEB.
+- **Windows installer signing:** The current NSIS installer is not code-signed.
 
-| Platform | Current build | Distribution status |
-|---|---|---|
-| **Linux x86_64** | DEB and AppImage | Desktop release packages are built by GitHub Actions. |
-| **Windows x86_64** | NSIS EXE installer | Desktop release installer is built by GitHub Actions. |
-| **Android ARM64** | Debug APK | Experimental target; APK is built by the Android workflow and is not currently part of the desktop release workflow. |
+The Android implementation notes and milestone plan contain additional engineering details: [ANDROID_PROGRESS.md](ANDROID_PROGRESS.md) and [PHASE_B_PLAN.md](PHASE_B_PLAN.md).
 
-Get desktop packages from [GitHub Releases](https://github.com/Prince-Sahani137/Veyra/releases).
+## Data, privacy, and credentials
 
-For the Android debug APK, open [GitHub Actions](https://github.com/Prince-Sahani137/Veyra/actions/workflows/android.yml), select a successful **Android debug APK** run, and download the **veyra-debug-apk** artifact.
+Veyra is designed around a local library rather than a required hosted account.
 
-### Install on Linux
+- **Library database:** The application stores its catalogue, playlists, queue, settings, and listening history in a local SQLite database in the app data directory.
+- **Artwork:** Artwork is cached locally and addressed by content hash.
+- **Credentials:** OAuth secrets use the operating-system credential store on desktop (Linux Secret Service and Windows Credential Manager) and Android Keystore through the Kotlin bridge. There is no plaintext or database fallback when the secure credential store is unavailable.
+- **Provider cookies:** YouTube Music cookies are user-supplied configuration. Treat the cookies file like a password and never commit it or share it.
+- **Cloud sync:** Veyra does not currently provide a Veyra account, hosted library, or cross-device cloud-sync service.
 
-Download the DEB from the Releases page, then install it:
+The local database and cache are application data, not a backup service. Back up the app data directory and your original music files separately.
 
-    sudo apt install ./veyra_*.deb
+## Install Veyra
 
-Or download the AppImage, make it executable, and run it:
+### Linux
 
-    chmod +x Veyra_*.AppImage
-    ./Veyra_*.AppImage
+Download a DEB or AppImage from [GitHub Releases](https://github.com/Prince-Sahani137/Veyra/releases).
 
-The DEB is a local package install. Veyra does not currently provide a hosted APT repository, so sudo apt install veyra is not available.
+Install a DEB:
 
-### Install on Windows
+```bash
+sudo apt install ./veyra_*.deb
+```
 
-Download and run the Veyra NSIS EXE installer from the latest GitHub Release.
+Or run an AppImage:
 
-### Install on Android
+```bash
+chmod +x Veyra_*.AppImage
+./Veyra_*.AppImage
+```
 
-Download the veyra-debug-apk artifact from a successful Android Actions run, extract the APK, and install it on an ARM64 Android device. Debug APKs are for testing and are not signed production Play Store releases.
+The DEB is a local package install. Veyra does not currently provide a hosted APT repository, so **sudo apt install veyra** is not available.
+
+### Windows
+
+Download and run the Veyra NSIS installer from [GitHub Releases](https://github.com/Prince-Sahani137/Veyra/releases).
+
+The current installer is not code-signed, so Windows may show its normal publisher verification warning.
+
+### Android
+
+The Android workflow currently creates a **debug APK**, not a Play Store release.
+
+1. Open the [Android debug APK workflow](https://github.com/Prince-Sahani137/Veyra/actions/workflows/android.yml).
+2. Select a successful run for the branch you want to test. The workflow can also be started manually with **Run workflow**.
+3. Download the **veyra-debug-apk** artifact and extract the APK.
+4. Install the APK on an ARM64 Android device. Android may ask you to allow installation from the app or browser used to open it.
+
+The workflow runs automatically for pushes to **main** and **android/** branches. For other feature branches, use **Run workflow** and select the branch.
 
 ## Build from source
 
@@ -141,116 +415,166 @@ Download the veyra-debug-apk artifact from a successful Android Actions run, ext
 - Git
 - Platform-specific Tauri build dependencies
 
+### Linux development environment
+
 On Debian or Ubuntu, install the native dependencies:
 
-    sudo apt update
-    sudo apt install -y build-essential curl wget file pkg-config cmake unzip libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+```bash
+sudo apt update
+sudo apt install -y \
+  build-essential curl wget file pkg-config cmake unzip \
+  libgtk-3-dev libwebkit2gtk-4.1-dev \
+  libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+```
 
-### Run the desktop development build
+Clone and install the project:
 
-    git clone https://github.com/Prince-Sahani137/Veyra.git
-    cd Veyra
-    npm ci
-    npm run tauri dev
+```bash
+git clone https://github.com/Prince-Sahani137/Veyra.git
+cd Veyra
+npm ci
+```
 
-The Tauri development/build hooks prepare the required desktop sidecars automatically. To run the frontend in a browser without native playback or filesystem access:
+Run the full Tauri desktop app:
 
-    npm run dev
+```bash
+npm run tauri dev
+```
+
+The Tauri development/build hooks prepare the required desktop sidecars. To run only the frontend in a browser without native playback or filesystem access:
+
+```bash
+npm run dev
+```
 
 ### Build desktop packages
 
 Linux:
 
-    npm run tauri build -- --bundles deb,appimage
+```bash
+npm run tauri build -- --bundles deb,appimage
+```
 
 Windows (from a Windows environment with the Rust MSVC toolchain and Visual Studio C++ build tools):
 
-    npm run tauri build -- --bundles nsis
+```powershell
+npm run tauri build -- --bundles nsis
+```
 
-The release workflow builds the Linux and Windows installers and publishes them when a matching version tag is pushed. See [docs/releasing.md](docs/releasing.md).
+The tagged desktop release workflow builds the Linux and Windows installers, checks that the version in package.json, tauri.conf.json, and Cargo.toml matches, and publishes a GitHub Release with SHA-256 checksums.
 
-### Android build
+### Android debug build
 
-The Android project uses Tauri's Android tooling, JDK 17, Android SDK/NDK, CMake, and Python 3.12 for the embedded yt-dlp integration. The current automated Android target builds an **ARM64 debug APK**.
+The Android project uses Tauri's Android tooling, JDK 17, Android SDK/NDK, CMake, and Python 3.12 for the embedded yt-dlp integration.
 
-After installing the Android toolchain and configuring the Android target:
+After installing and configuring the Android toolchain:
 
-    npm ci
-    npm run tauri android init -- --ci
-    node scripts/android-patch-project.mjs
-    npm run tauri android build -- --debug --apk --target aarch64 --ci
+```bash
+npm ci
+npm run tauri android init -- --ci
+node scripts/android-patch-project.mjs
+npm run tauri android build -- --debug --apk --target aarch64 --ci
+```
 
-The Android GitHub Actions workflow configures the build environment and produces the veyra-debug-apk artifact. Some Android integration dependencies are supplied to the workflow through the project's private build configuration.
+The [Android GitHub Actions workflow](https://github.com/Prince-Sahani137/Veyra/actions/workflows/android.yml) configures the build environment and produces the ARM64 debug APK. Some Android integration dependencies are supplied to the workflow through the project's private build configuration.
 
 ## Quality checks
 
 Run from the repository root:
 
-    npm ci
-    npm run lint
-    npm run typecheck
-    npm test
-    npm run build
-    npm run prepare:sidecars
+```bash
+npm ci
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run prepare:sidecars
+```
 
 For Rust checks:
 
-    cd src-tauri
-    cargo fmt --all -- --check
-    cargo clippy --all-targets --locked -- -D warnings
-    cargo test --locked
+```bash
+cd src-tauri
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
 
-The repository has GitHub Actions workflows for desktop CI, cross-platform preview builds, Android debug APKs, and tagged desktop releases. A successful CI run confirms the checks and build steps in that workflow; it does not replace playback testing on physical audio hardware.
+A successful CI run confirms the checks that the workflow executed. It does not replace playback testing on real audio hardware or Android device testing.
 
-## Project structure
+## Repository map
 
-    veyra/
-    ├── src/                         React + TypeScript frontend
-    │   ├── components/              Player, navigation, cards, library UI
-    │   ├── pages/                   Home, Search, Discover, Library, Stats, Settings
-    │   ├── hooks/                   Frontend data and player hooks
-    │   ├── services/                Typed bridge to native commands
-    │   ├── stores/                  Player, UI, and library state
-    │   └── styles/                  Theme tokens and responsive styling
-    ├── src-tauri/
-    │   ├── src/
-    │   │   ├── audio/               Decoder, output, DSP, queue, stream sources
-    │   │   ├── commands/            Tauri command handlers
-    │   │   ├── database/            SQLite storage and migrations
-    │   │   ├── providers/           Local, Jamendo, Spotify, YouTube Music
-    │   │   ├── scanner/             Local library scanner
-    │   │   ├── recommend/           Recommendation logic
-    │   │   └── media/               Desktop media integrations
-    │   ├── plugins/veyra-android/   Android playback and platform bridge
-    │   └── gen/android/             Generated Android project
-    ├── scripts/                     Sidecar and Android build helpers
-    ├── docs/                        Platform and release guides
-    └── .github/workflows/           CI, preview, Android, and release workflows
+```text
+veyra/
+├── src/                         React + TypeScript frontend
+│   ├── components/              Player, navigation, cards, library UI
+│   ├── pages/                   Home, Search, Discover, Library, Stats, Settings
+│   ├── hooks/                   Frontend data and player hooks
+│   ├── services/                Typed IPC bridge to native commands
+│   ├── stores/                  Player, UI, and library state
+│   └── styles/                  Theme tokens and responsive styling
+├── src-tauri/
+│   ├── src/
+│   │   ├── audio/               Engine, decoder, DSP, queue, source, CPAL backend
+│   │   ├── commands/            Tauri command handlers
+│   │   ├── credentials/         OS keyring and Android Keystore abstraction
+│   │   ├── database/            SQLite schema, migrations, queries, history
+│   │   ├── providers/           Jamendo, Spotify, YouTube Music, provider traits
+│   │   ├── recommend/           Local and online recommendation sources
+│   │   ├── scanner/             Desktop music-library scanning
+│   │   └── platform/            Platform-specific integrations
+│   ├── plugins/veyra-android/   Kotlin playback service and JNI bridge
+│   └── gen/android/             Generated Android project
+├── scripts/                     Sidecar and Android build helpers
+├── docs/                        Platform and release guides
+└── .github/workflows/           CI, preview, Android, and release workflows
+```
+
+### Useful implementation entry points
+
+| Area | Main files |
+|---|---|
+| Application setup and Tauri commands | src-tauri/src/lib.rs |
+| Shared process state | src-tauri/src/state.rs |
+| Audio engine and coordination | src-tauri/src/audio/engine.rs |
+| Audio sources and HTTP range reads | src-tauri/src/audio/source.rs |
+| Decoding and resampling | src-tauri/src/audio/decoder.rs |
+| DSP and ReplayGain | src-tauri/src/audio/dsp.rs |
+| CPAL output callback | src-tauri/src/audio/backend.rs |
+| Provider interfaces and capabilities | src-tauri/src/providers/types.rs |
+| Provider registry | src-tauri/src/providers/registry.rs |
+| Typed frontend IPC | src/services/ipc.ts |
+| Android media bridge | src-tauri/src/platform/android_media.rs |
+| Android foreground media service | src-tauri/plugins/veyra-android/android/ |
+
+## Release process
+
+The **Build and publish release** workflow runs for tags matching **v*** or can be started manually.
+
+A tagged release:
+
+1. Checks that the three application version fields match the tag.
+2. Runs frontend, Rust formatting, lint, and test checks.
+3. Builds Linux x86_64 DEB and AppImage packages with the required yt-dlp and Deno sidecars.
+4. Builds the Windows x86_64 NSIS installer with the required sidecars.
+5. Verifies that all desktop installers exist and generates SHA-256 checksums.
+6. Publishes the desktop packages to GitHub Releases.
+
+A manual release-workflow run creates artifacts but does not publish a GitHub Release. Android debug APKs are produced separately by the Android workflow and are not currently included in the desktop release workflow.
+
+See [docs/releasing.md](docs/releasing.md) for the release checklist and versioning requirements.
 
 ## Release 0.1.2
-
-### What changed
 
 - Restored the obsidian, charcoal, graphite, and warm-sand visual direction.
 - Reworked the desktop Home page around real library, history, and recommendation data.
 - Kept one clear **Open Mix Lab** action on Home.
 - Continued the responsive mobile interface and Android native integration.
 - Added YouTube Music Top 10 caching and kept YouTube Music enabled by default.
-- Improved remote-stream timeout handling and audio startup/recovery behavior.
-- Updated the cross-platform CI and build workflows.
+- Improved remote-stream timeout handling and audio startup/recovery behaviour.
+- Updated cross-platform CI and build workflows.
 
-### Release packages
-
-The tagged desktop release workflow produces:
-
-- Linux x86_64 DEB
-- Linux x86_64 AppImage
-- Windows x86_64 NSIS EXE
-- SHA256SUMS.txt checksums
-
-The Android ARM64 debug APK is produced separately by the Android Actions workflow.
-
-## Legal and provider notes
+## Provider and licensing notes
 
 - Veyra is not affiliated with YouTube, Google, Spotify, Jamendo, or Discord.
 - Spotify support is limited to metadata, supported playlist import, and remote control. Veyra does not decode, stream, or bypass DRM for Spotify audio.
@@ -260,7 +584,7 @@ The Android ARM64 debug APK is produced separately by the Android Actions workfl
 
 ## Licence
 
-Veyra is licensed under **MIT OR Apache-2.0**. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
+Veyra is licensed under **MIT OR Apache-2.0**. See **LICENSE-MIT** and **LICENSE-APACHE**.
 
 ---
 
