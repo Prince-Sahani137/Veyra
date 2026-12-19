@@ -66,19 +66,18 @@ Veyra will now launch normally. This only needs to be done once per version.
 
 ## Verify Checksums
 
-Every release includes a `SHA256SUMS.txt` file. Verify your download:
-
-```bash
-# Download SHA256SUMS.txt from the same release
-# Then run (macOS native command):
-shasum -a 256 -c SHA256SUMS.txt
-```
-
-Or verify a single file:
+Every release includes a `SHA256SUMS.txt` file that lists every desktop release
+asset (Linux, Windows and macOS). Compare your download against its matching line:
 
 ```bash
 shasum -a 256 Veyra-macOS-Apple-Silicon.dmg
-# Compare output with the value in SHA256SUMS.txt
+# Compare the output with the value in SHA256SUMS.txt
+```
+
+If you downloaded every release asset into the same folder, verify them all at once:
+
+```bash
+shasum -a 256 -c SHA256SUMS.txt
 ```
 
 **Note:** Use `shasum -a 256` on macOS (the native equivalent of `sha256sum`).
@@ -93,6 +92,7 @@ shasum -a 256 Veyra-macOS-Apple-Silicon.dmg
 - **Apple Silicon** or **Intel** Mac
 - No Apple Developer account required
 - No admin privileges required (only for first-launch approval)
+- Optional: `ffmpeg` (`brew install ffmpeg`) for YouTube Music track downloads; streaming and search work without it
 
 ---
 
@@ -101,7 +101,7 @@ shasum -a 256 Veyra-macOS-Apple-Silicon.dmg
 1. Download the new version's DMG or ZIP.
 2. Verify the checksum.
 3. Install over the existing version (DMG: drag to Applications → **Replace**; ZIP: move to Applications → **Replace**).
-4. Launch — no Gatekeeper approval needed for updates to the same version pattern.
+4. Launch — if Gatekeeper blocks the new build, approve it again under System Settings → Privacy & Security.
 
 ---
 
@@ -115,10 +115,10 @@ shasum -a 256 Veyra-macOS-Apple-Silicon.dmg
 **Optional: Remove data files**
 
 ```bash
-# Library and cache (safe to delete)
-rm -rf ~/Library/Application\ Support/Veyra
+# Library, downloaded music and cache (safe to delete)
+rm -rf ~/Library/Application\ Support/io.github.prince-sahani.veyra
 rm -rf ~/Library/Caches/io.github.prince-sahani.veyra
-rm -rf ~/Library/Preferences/io.github.prince-sahani.veyra.plist
+rm -f ~/Library/Preferences/io.github.prince-sahani.veyra.plist
 ```
 
 ---
@@ -133,16 +133,17 @@ rm -rf ~/Library/Preferences/io.github.prince-sahani.veyra.plist
 | Media keys don't work | Ensure Veyra is the active music player. Close other music apps (Music, Spotify, etc.). |
 | No audio output | Open Veyra **Settings → Audio** and select your output device. |
 | YouTube Music fails with "Sign in to confirm" | This is a YouTube bot check on datacenter IPs. Use a personal IP or add cookies (see in-app help). |
+| YouTube Music downloads fail asking for ffmpeg | Install ffmpeg with `brew install ffmpeg` and retry. Streaming and search do not need it. |
 
 ---
 
 ## Privacy & Security Notes
 
-- Veyra stores its library database and settings in `~/Library/Application Support/Veyra/`
+- Veyra stores its library database and settings in `~/Library/Application Support/io.github.prince-sahani.veyra/`
 - No telemetry, analytics, or network requests except for:
   - Playing music from your chosen sources (YouTube, local files, etc.)
-  - Checking for updates (only when you click "Check for Updates")
   - Fetching artwork/metadata for the currently playing track
+- Veyra does not check for updates automatically; new versions are installed manually from GitHub Releases.
 - No data leaves your Mac without your action.
 
 ---
@@ -154,10 +155,10 @@ If you prefer to build Veyra yourself:
 ```bash
 git clone https://github.com/Prince-Sahani137/Veyra.git
 cd Veyra
-git switch feat/macos-phase-1   # or main once merged
 npm ci
 npm run prepare:sidecars
-npm run tauri build
+TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+npm run tauri build -- --target "$TARGET" --bundles app,dmg
 ```
 
 The built `.app` will be in `src-tauri/target/<arch>/release/bundle/macos/`.

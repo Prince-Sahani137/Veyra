@@ -1,6 +1,6 @@
 [package]
 name = "veyra"
-version = "0.1.2"
+version = "0.1.3"
 description = "A premium desktop music player"
 authors = ["Prince Sahani"]
 edition = "2021"
@@ -62,7 +62,7 @@ base64 = "0.22"
 
 # Secure credential storage. There is deliberately no plaintext fallback.
 [target.'cfg(unix)'.dependencies]
-# Process-group termination for timed-out yt-dlp children on Linux and Android.
+# Process-group termination for timed-out yt-dlp children on desktop Unix and Android.
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -80,11 +80,13 @@ keyring = { version = "3.6", default-features = false, features = ["apple-native
 # Native macOS Now Playing and Control Center. Do not enable the Linux zbus backend here.
 souvlaki = { version = "0.9", default-features = false }
 
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+# Opens the Spotify sign-in page in the default browser.
+open = "5"
+
 # MPRIS on Linux (pure-Rust D-Bus) and System Media Transport Controls on Windows.
 # This also receives hardware media keys through the desktop / Windows.
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
-# Opens the Spotify sign-in page in the default browser.
-open = "5"
 souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
 
 # Android: structured logs go to logcat because the platform has no usable stderr.

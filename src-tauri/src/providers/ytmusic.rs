@@ -1400,16 +1400,25 @@ fn valid_video_id(id: &str) -> bool {
 
 /// Prepends the sidecar's directory to `PATH` so yt-dlp and the tools it
 /// launches (such as ffmpeg) resolve programs shipped beside the app before
-/// system-wide installs.
+/// system-wide installs. macOS apps launched from Finder inherit a minimal
+/// launchd `PATH`, so add the usual Homebrew and MacPorts locations there too.
 fn with_sidecar_path(command: &mut Command, binary: &Path) {
+    let mut paths = Vec::new();
     if let Some(binary_dir) = binary.parent() {
-        let mut paths = vec![binary_dir.to_path_buf()];
-        if let Some(existing_path) = std::env::var_os("PATH") {
-            paths.extend(std::env::split_paths(&existing_path));
+        paths.push(binary_dir.to_path_buf());
+    }
+    if let Some(existing_path) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&existing_path));
+    }
+    #[cfg(target_os = "macos")]
+    for directory in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] {
+        let directory = PathBuf::from(directory);
+        if directory.is_dir() && !paths.contains(&directory) {
+            paths.push(directory);
         }
-        if let Ok(updated_path) = std::env::join_paths(paths) {
-            command.env("PATH", updated_path);
-        }
+    }
+    if let Ok(updated_path) = std::env::join_paths(paths) {
+        command.env("PATH", updated_path);
     }
 }
 
@@ -1422,9 +1431,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// front and fail with an actionable message instead of a cryptic yt-dlp error.
 #[cfg(all(not(target_os = "android"), not(test)))]
 const FFMPEG_HINT: &str = "Downloading YouTube Music tracks needs ffmpeg on your PATH. \
-    Install it (for example `sudo apt install ffmpeg` on Debian/Ubuntu or \
-    `winget install Gyan.FFmpeg` on Windows), then try again. Streaming and \
-    search do not need ffmpeg.";
+    Install it (for example `sudo apt install ffmpeg` on Debian/Ubuntu, \
+    `brew install ffmpeg` on macOS, or `winget install Gyan.FFmpeg` on Windows), \
+    then try again. Streaming and search do not need ffmpeg.";
 
 #[cfg(not(target_os = "android"))]
 fn ensure_ffmpeg(binary: &Path) -> Result<(), AppError> {

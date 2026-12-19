@@ -48,8 +48,12 @@ On a Mac with Xcode Command Line Tools, Rust 1.90+ and Node.js 24+:
 ```bash
 npm ci
 npm run prepare:sidecars
-npm run tauri build -- --bundles app,dmg
+TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+npm run tauri build -- --target "$TARGET" --bundles app,dmg
 ```
+
+YouTube Music track downloads also need `ffmpeg` (`brew install ffmpeg`);
+streaming and search work without it.
 
 `prepare:sidecars` downloads the universal official yt-dlp macOS build and the
 Deno runtime matching the host architecture, placing them in
@@ -85,8 +89,8 @@ single top-level `Veyra.app`.
 
 ### Native build workflow (`.github/workflows/macos-build.yml`)
 
-Runs on push to `feat/macos-phase-1`, on PRs to `main`, and on manual dispatch.
-Both architectures build in parallel:
+Runs on pushes to `main`, on PRs to `main`, and on manual dispatch. Both
+architectures build in parallel:
 
 1. Verify the runner's Rust host triple matches the requested target
 2. Install npm dependencies and prepare both sidecars

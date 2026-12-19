@@ -1,10 +1,10 @@
 //! Secure credential storage.
 //!
 //! Secrets (OAuth tokens) live only in the operating system's credential store:
-//! the Secret Service on Linux and Credential Manager on Windows. There is no
-//! plaintext or database fallback; if the store is unavailable, callers get an
-//! `Unsupported` error and the provider stays disconnected. Android uses the
-//! Keystore through the Kotlin plugin (`KeystoreStore`).
+//! the Secret Service on Linux, Credential Manager on Windows, Apple Keychain on
+//! macOS and Keystore on Android (`KeystoreStore` via the Kotlin plugin). There
+//! is no plaintext or database fallback; if the store is unavailable, callers
+//! get an `Unsupported` error and the provider stays disconnected.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

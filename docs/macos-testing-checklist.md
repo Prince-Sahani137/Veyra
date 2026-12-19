@@ -4,13 +4,13 @@ Every item below **requires a real Mac**. None of them have been executed yet.
 The status column is intentionally empty so that a passing CI run can never be
 mistaken for a passing device test.
 
-Last updated: 2026-12-11 · Build under test: `0.1.2` + `feat/macos-phase-1`
+Last updated: 2026-12-19 · Build under test: `0.1.3` + `main`
 
 ## What CI already covers (do not re-test)
 
 These are proven by `.github/workflows/macos-build.yml` on both architectures:
 
-- Compilation, `cargo fmt`, `cargo clippy -D warnings`, 295 Rust tests, 140 frontend tests
+- Compilation, `cargo fmt`, `cargo clippy -D warnings`, the full Rust and frontend test suites
 - `.app` bundle structure and `LSMinimumSystemVersion` = 14.2
 - Both sidecars present in `Contents/MacOS/`, executable, and answering `--version`
 - ZIP contains `Veyra.app` with both sidecars; DMG produced and renamed
@@ -52,7 +52,7 @@ That is the whole list. Everything else is unverified.
 
 1. Download the correct DMG for the machine's architecture
    (`Apple Silicon` for M-series, `Intel` for pre-2020).
-2. `shasum -a 256 -c SHA256SUMS.txt` in the download folder — every line must say `OK`.
+2. Verify the DMG with `shasum -a 256 Veyra-macOS-<Architecture>.dmg` and compare it with the matching line in `SHA256SUMS.txt` (or download every release asset and run `shasum -a 256 -c SHA256SUMS.txt`).
 3. Open the DMG. The window should show `Veyra.app` and an `Applications` shortcut.
 4. Drag `Veyra.app` onto `Applications`.
 5. Eject the volume.
@@ -169,7 +169,7 @@ Gatekeeper approval, no data loss.
 ## 16. Uninstalling
 
 1. Quit, drag `Veyra.app` to Trash, empty it.
-2. Optionally remove `~/Library/Application Support/Veyra`,
+2. Optionally remove `~/Library/Application Support/io.github.prince-sahani.veyra`,
    `~/Library/Caches/io.github.prince-sahani.veyra` and
    `~/Library/Preferences/io.github.prince-sahani.veyra.plist`.
 

@@ -6,7 +6,7 @@
   <a href="https://tauri.app"><img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-171717?logo=tauri&logoColor=white"></a>
   <a href="https://react.dev"><img alt="React 19" src="https://img.shields.io/badge/React-19-171717?logo=react&logoColor=white"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 1.90+" src="https://img.shields.io/badge/Rust-1.90%2B-171717?logo=rust&logoColor=white"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.2-c8b99f">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.3-c8b99f">
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-171717">
 </p>
 
@@ -244,17 +244,23 @@ The repository has GitHub Actions workflows for desktop CI, cross-platform previ
     ├── docs/                        Platform and release guides
     └── .github/workflows/           CI, preview, Android, and release workflows
 
-## Release 0.1.2
+## Release 0.1.3
 
 ### What changed
 
-- Restored the obsidian, charcoal, graphite, and warm-sand visual direction.
-- Reworked the desktop Home page around real library, history, and recommendation data.
-- Kept one clear **Open Mix Lab** action on Home.
-- Continued the responsive mobile interface and Android native integration.
-- Added YouTube Music Top 10 caching and kept YouTube Music enabled by default.
-- Improved remote-stream timeout handling and audio startup/recovery behavior.
-- Updated the cross-platform CI and build workflows.
+- Added native macOS support for Apple Silicon and Intel (macOS 14.2+): `.app`
+  bundle, DMG and ZIP packages, Now Playing / Control Center integration,
+  hardware media keys, and Apple Keychain credential storage.
+- Fixed external links and YouTube Music downloads on macOS, including
+  discovery of Homebrew/MacPorts `ffmpeg` from Finder-launched apps.
+- Hardened desktop YouTube Music downloads with pinned, SHA-256 verified
+  yt-dlp releases, process-group cleanup on timeouts, and ffmpeg preflight hints.
+- Moved credential-store calls off the main thread for import readiness and
+  Spotify disconnect.
+- Improved Android playback recovery after audio interruptions and preferred
+  native streams.
+- Added signed APT repository publishing when signing secrets are configured.
+- Updated CI, macOS native builds, and tagged release packaging.
 
 ### Release packages
 
@@ -270,8 +276,7 @@ The tagged desktop release workflow produces:
 The Android ARM64 debug APK is produced separately by the Android Actions workflow.
 
 `v0.1.2` was tagged before macOS packaging existed, so that release contains only
-the Linux, Windows and checksum assets. macOS packages ship from the next tagged
-release onward.
+the Linux, Windows and checksum assets. macOS packages ship starting with 0.1.3.
 
 ## Legal and provider notes
 

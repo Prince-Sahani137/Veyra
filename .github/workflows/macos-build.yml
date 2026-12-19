@@ -3,7 +3,7 @@ name: macOS native build
 on:
   push:
     branches:
-      - feat/macos-phase-1
+      - main
   pull_request:
     branches:
       - main
