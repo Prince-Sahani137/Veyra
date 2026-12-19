@@ -11,6 +11,9 @@ const targets = {
   "x86_64-unknown-linux-gnu": { asset: "yt-dlp_linux", suffix: "" },
   "aarch64-unknown-linux-gnu": { asset: "yt-dlp_linux_aarch64", suffix: "" },
   "x86_64-pc-windows-msvc": { asset: "yt-dlp.exe", suffix: ".exe" },
+  // Official standalone macOS build is universal (Intel + Apple Silicon).
+  "x86_64-apple-darwin": { asset: "yt-dlp_macos", suffix: "" },
+  "aarch64-apple-darwin": { asset: "yt-dlp_macos", suffix: "" },
 };
 const target = targets[triple];
 if (!target) throw new Error(`No standalone yt-dlp build known for ${triple}`);

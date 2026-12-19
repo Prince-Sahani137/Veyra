@@ -1,0 +1,262 @@
+name: macOS native build
+
+on:
+  push:
+    branches:
+      - feat/macos-phase-1
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build macOS app (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            arch: apple-silicon
+            dist_name: Apple-Silicon
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: intel
+            dist_name: Intel
+    runs-on: ${{ matrix.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.2"
+      RUST_TARGET: ${{ matrix.target }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Verify runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "Rust host: $HOST_TARGET"
+          echo "Expected:  $RUST_TARGET"
+          [[ "$HOST_TARGET" == "$RUST_TARGET" ]] || {
+            echo "::error::The selected macOS runner does not match the requested native target."
+            exit 1
+          }
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Prepare macOS sidecars
+        run: npm run prepare:sidecars
+        timeout-minutes: 5
+
+      - name: Verify executable sidecars
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x "src-tauri/binaries/veyra-yt-dlp-$RUST_TARGET"
+          test -x "src-tauri/binaries/deno-$RUST_TARGET"
+          "src-tauri/binaries/veyra-yt-dlp-$RUST_TARGET" --version
+          "src-tauri/binaries/deno-$RUST_TARGET" --version
+
+      - name: Frontend checks
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Rust formatting
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: Rust lint
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" --all-targets --locked -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --target "$RUST_TARGET" --locked
+
+      - name: Build native macOS app bundle and DMG
+        run: npm run tauri build -- --target "$RUST_TARGET" --bundles app,dmg
+
+      - name: Verify app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/$RUST_TARGET/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          if [[ -z "$APP" ]]; then
+            echo "::error::Tauri did not produce a macOS .app bundle."
+            find "src-tauri/target/$RUST_TARGET/release/bundle" -maxdepth 3 -print || true
+            exit 1
+          fi
+          test -d "$APP/Contents/MacOS"
+          test -d "$APP/Contents/Resources"
+          echo "Built app bundle: $APP"
+          /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist" | grep -Fx '14.2'
+
+      # Downloading the sidecars proves nothing about the installed app: the
+      # bundle must carry both executables beside the main binary, with the
+      # exec bit set, and they must actually run on this architecture.
+      - name: Verify bundled sidecars run inside the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/$RUST_TARGET/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          if [[ -z "$APP" ]]; then
+            echo "::error::No .app bundle found for sidecar verification."
+            exit 1
+          fi
+
+          YTDLP="$APP/Contents/MacOS/veyra-yt-dlp"
+          DENO="$APP/Contents/MacOS/deno"
+
+          for binary in "$YTDLP" "$DENO"; do
+            if [[ ! -f "$binary" ]]; then
+              echo "::error::Bundled sidecar missing from the app: $binary"
+              find "$APP/Contents/MacOS" -maxdepth 1 -print
+              exit 1
+            fi
+            if [[ ! -x "$binary" ]]; then
+              echo "::error::Bundled sidecar is not executable: $binary"
+              ls -l "$binary"
+              exit 1
+            fi
+          done
+
+          echo "Bundled yt-dlp: $("$YTDLP" --version)"
+          echo "Bundled Deno: $("$DENO" --version)"
+
+      - name: Verify and rename DMG installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG_DIR="src-tauri/target/$RUST_TARGET/release/bundle/dmg"
+          DMG="$(find "$DMG_DIR" -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+          if [[ -z "$DMG" ]]; then
+            echo "::error::Tauri did not produce a macOS DMG installer."
+            find "src-tauri/target/$RUST_TARGET/release/bundle" -maxdepth 3 -print || true
+            exit 1
+          fi
+          test -s "$DMG"
+          echo "Built DMG installer: $DMG"
+
+          # Rename to architecture-specific distribution name
+          FINAL_DMG="src-tauri/target/$RUST_TARGET/release/bundle/dmg/Veyra-macOS-${{ matrix.dist_name }}.dmg"
+          cp "$DMG" "$FINAL_DMG"
+          test -s "$FINAL_DMG"
+          echo "Distribution DMG: $FINAL_DMG"
+
+      - name: Create ZIP distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/$RUST_TARGET/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          if [[ -z "$APP" ]]; then
+            echo "::error::No .app bundle found for ZIP creation."
+            exit 1
+          fi
+          BUNDLE_DIR="$PWD/src-tauri/target/$RUST_TARGET/release/bundle"
+          ZIP_NAME="Veyra-macOS-${{ matrix.dist_name }}.zip"
+          ZIP_PATH="$BUNDLE_DIR/$ZIP_NAME"
+          # zip runs inside the .app parent directory, so the output path must be absolute.
+          (cd "$APP_DIR" && zip -r -y "$ZIP_PATH" "$(basename "$APP")")
+          test -s "$ZIP_PATH"
+          echo "Created ZIP: $ZIP_PATH"
+
+      - name: Verify ZIP contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="src-tauri/target/$RUST_TARGET/release/bundle/macos"
+          APP="$(find "$APP_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          APP_NAME="$(basename "$APP")"
+          ZIP_PATH="src-tauri/target/$RUST_TARGET/release/bundle/Veyra-macOS-${{ matrix.dist_name }}.zip"
+          # Derive the bundled executable name from the build's own Info.plist
+          # instead of assuming productName casing. Tauri writes the main binary
+          # under the Cargo binary name (here `veyra`), which is not the same as
+          # productName (`Veyra`) used for the .app directory.
+          MAIN_EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+          if [[ -z "$MAIN_EXECUTABLE" ]]; then
+            echo "::error::Info.plist does not declare CFBundleExecutable"
+            exit 1
+          fi
+          echo "Main executable: $MAIN_EXECUTABLE"
+          # `awk` and `grep` consume the whole stream, so a large bundle cannot
+          # SIGPIPE the listing under `set -o pipefail`. (macOS runners use
+          # bash 3.2, which has no `mapfile`.)
+          ENTRY_COUNT="$(unzip -Z1 "$ZIP_PATH" | wc -l | tr -d ' ')"
+          if [[ "$ENTRY_COUNT" -eq 0 ]]; then
+            echo "::error::ZIP has no entries: $ZIP_PATH"
+            exit 1
+          fi
+          unzip -Z1 "$ZIP_PATH" | awk 'NR<=20'
+
+          for required in \
+            "$APP_NAME/Contents/Info.plist" \
+            "$APP_NAME/Contents/MacOS/$MAIN_EXECUTABLE" \
+            "$APP_NAME/Contents/MacOS/veyra-yt-dlp" \
+            "$APP_NAME/Contents/MacOS/deno"; do
+            if ! unzip -Z1 "$ZIP_PATH" | grep -Fx "$required" > /dev/null; then
+              echo "::error::ZIP is missing $required"
+              exit 1
+            fi
+          done
+          echo "ZIP contains the app bundle and both bundled sidecars."
+
+      - name: Generate architecture-specific checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="$PWD/src-tauri/target/$RUST_TARGET/release/bundle"
+          # Generate per-architecture checksum file with unique name.
+          # shasum is the sha256sum equivalent that ships with macOS.
+          CHECKSUM_FILE="$BUNDLE_DIR/SHA256SUMS-${{ matrix.dist_name }}.txt"
+          (
+            cd "$BUNDLE_DIR"
+            shasum -a 256 \
+              "dmg/Veyra-macOS-${{ matrix.dist_name }}.dmg" \
+              "Veyra-macOS-${{ matrix.dist_name }}.zip"
+          ) > "$CHECKSUM_FILE"
+          echo "Generated checksums ($CHECKSUM_FILE):"
+          cat "$CHECKSUM_FILE"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-macos-${{ matrix.arch }}
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/Veyra-macOS-${{ matrix.dist_name }}.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/Veyra-macOS-${{ matrix.dist_name }}.zip
+            src-tauri/target/${{ matrix.target }}/release/bundle/SHA256SUMS-${{ matrix.dist_name }}.txt
+          if-no-files-found: error
+          retention-days: 14

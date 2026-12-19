@@ -10,11 +10,16 @@ pub mod session_payload;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod integration;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod tray;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub use integration::MediaIntegration;
+
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{artwork_url_for_now_playing, MacOSMediaIntegration};
 
 use tauri::{AppHandle, Manager};
 

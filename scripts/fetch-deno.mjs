@@ -34,6 +34,16 @@ const targets = {
     executable: "deno.exe",
     suffix: ".exe",
   },
+  "aarch64-apple-darwin": {
+    archive: "deno-aarch64-apple-darwin.zip",
+    executable: "deno",
+    suffix: "",
+  },
+  "x86_64-apple-darwin": {
+    archive: "deno-x86_64-apple-darwin.zip",
+    executable: "deno",
+    suffix: "",
+  },
 };
 
 const target = targets[triple];

@@ -7,7 +7,7 @@
   <a href="https://react.dev"><img alt="React 19" src="https://img.shields.io/badge/React-19-171717?logo=react&logoColor=white"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 1.90+" src="https://img.shields.io/badge/Rust-1.90%2B-171717?logo=rust&logoColor=white"></a>
   <img alt="Version" src="https://img.shields.io/badge/version-0.1.2-c8b99f">
-  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20Android-171717">
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-171717">
 </p>
 
 <p align="center">
@@ -105,6 +105,8 @@ For YouTube Music, Veyra may need a browser-exported cookies.txt when YouTube bl
 |---|---|---|
 | **Linux x86_64** | DEB and AppImage | Desktop release packages are built by GitHub Actions. |
 | **Windows x86_64** | NSIS EXE installer | Desktop release installer is built by GitHub Actions. |
+| **macOS Apple Silicon** | DMG and ZIP | Desktop release packages are built by GitHub Actions. |
+| **macOS Intel** | DMG and ZIP | Desktop release packages are built by GitHub Actions. |
 | **Android ARM64** | Debug APK | Experimental target; APK is built by the Android workflow and is not currently part of the desktop release workflow. |
 
 Get desktop packages from [GitHub Releases](https://github.com/Prince-Sahani137/Veyra/releases).
@@ -131,6 +133,21 @@ Download and run the Veyra NSIS EXE installer from the latest GitHub Release.
 ### Install on Android
 
 Download the veyra-debug-apk artifact from a successful Android Actions run, extract the APK, and install it on an ARM64 Android device. Debug APKs are for testing and are not signed production Play Store releases.
+
+### Install on macOS
+
+See [docs/macos-installation.md](docs/macos-installation.md) for complete instructions including:
+
+- Choosing Apple Silicon vs Intel
+- DMG and ZIP installation
+- Gatekeeper "Open Anyway" approval
+- SHA-256 checksum verification
+- Updating and uninstalling
+- Common problems
+
+The macOS build publishes only what CI can verify. The physical-hardware tests
+that are still outstanding are tracked in
+[docs/macos-testing-checklist.md](docs/macos-testing-checklist.md).
 
 ## Build from source
 
@@ -246,9 +263,15 @@ The tagged desktop release workflow produces:
 - Linux x86_64 DEB
 - Linux x86_64 AppImage
 - Windows x86_64 NSIS EXE
-- SHA256SUMS.txt checksums
+- macOS Apple Silicon DMG and ZIP
+- macOS Intel DMG and ZIP
+- One combined `SHA256SUMS.txt` covering all seven files
 
 The Android ARM64 debug APK is produced separately by the Android Actions workflow.
+
+`v0.1.2` was tagged before macOS packaging existed, so that release contains only
+the Linux, Windows and checksum assets. macOS packages ship from the next tagged
+release onward.
 
 ## Legal and provider notes
 

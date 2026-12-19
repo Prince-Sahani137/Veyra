@@ -36,7 +36,8 @@
     "targets": [
       "deb",
       "appimage",
-      "nsis"
+      "nsis",
+      "dmg"
     ],
     "category": "Music",
     "shortDescription": "A premium desktop music player",
@@ -64,6 +65,15 @@
       },
       "nsis": {
         "installMode": "currentUser"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "14.2",
+      "dmg": {
+        "applicationFolderPosition": {
+          "x": 405,
+          "y": 190
+        }
       }
     },
     "externalBin": [
