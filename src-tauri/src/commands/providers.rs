@@ -419,10 +419,15 @@ pub async fn spotify_auth_start(app: AppHandle) -> Result<String, AppError> {
 }
 
 /// Removes the stored Spotify refresh token. Works even if the client ID was
-/// cleared from settings in the meantime.
+/// cleared from settings in the meantime. Keyring calls block on the OS
+/// credential store, so they run on a worker rather than the main thread.
 #[tauri::command]
-pub fn spotify_disconnect(state: State<'_, AppState>) -> Result<(), AppError> {
-    state.credentials.delete(spotify::TOKEN_KEY)
+pub async fn spotify_disconnect(app: AppHandle) -> Result<(), AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.credentials.delete(spotify::TOKEN_KEY)
+    })
+    .await
 }
 
 /// Mirrors the user's active Spotify Connect session. `None` means no device.

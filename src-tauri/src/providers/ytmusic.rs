@@ -747,6 +747,8 @@ impl YtMusicProvider {
         if !valid_video_id(video_id) {
             return Err(AppError::invalid_input("Invalid YouTube video id"));
         }
+        #[cfg(not(target_os = "android"))]
+        ensure_ffmpeg(&self.binary)?;
         std::fs::create_dir_all(directory)?;
         let dir = directory.to_string_lossy().to_string();
         let watch = format!("https://www.youtube.com/watch?v={video_id}");
@@ -1396,6 +1398,68 @@ fn valid_video_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+/// Prepends the sidecar's directory to `PATH` so yt-dlp and the tools it
+/// launches (such as ffmpeg) resolve programs shipped beside the app before
+/// system-wide installs.
+fn with_sidecar_path(command: &mut Command, binary: &Path) {
+    if let Some(binary_dir) = binary.parent() {
+        let mut paths = vec![binary_dir.to_path_buf()];
+        if let Some(existing_path) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&existing_path));
+        }
+        if let Ok(updated_path) = std::env::join_paths(paths) {
+            command.env("PATH", updated_path);
+        }
+    }
+}
+
+/// Hidden-console flag for helper processes Windows would otherwise flash.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Desktop downloads run yt-dlp's ffmpeg post-processors (m4a conversion,
+/// metadata and thumbnail embedding). ffmpeg is not bundled, so check for it up
+/// front and fail with an actionable message instead of a cryptic yt-dlp error.
+#[cfg(all(not(target_os = "android"), not(test)))]
+const FFMPEG_HINT: &str = "Downloading YouTube Music tracks needs ffmpeg on your PATH. \
+    Install it (for example `sudo apt install ffmpeg` on Debian/Ubuntu or \
+    `winget install Gyan.FFmpeg` on Windows), then try again. Streaming and \
+    search do not need ffmpeg.";
+
+#[cfg(not(target_os = "android"))]
+fn ensure_ffmpeg(binary: &Path) -> Result<(), AppError> {
+    #[cfg(test)]
+    {
+        let _ = binary;
+        Ok(())
+    }
+    #[cfg(not(test))]
+    {
+        if ffmpeg_available(binary) {
+            Ok(())
+        } else {
+            Err(AppError::unsupported(FFMPEG_HINT))
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn ffmpeg_available(binary: &Path) -> bool {
+    let mut command = Command::new("ffmpeg");
+    command
+        .arg("-version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    with_sidecar_path(&mut command, binary);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.status().is_ok_and(|status| status.success())
+}
+
 /// Spawns yt-dlp, retrying briefly when the kernel reports the binary as busy.
 ///
 /// `ETXTBSY` means the file is still open for writing elsewhere -- for example
@@ -1410,25 +1474,22 @@ fn spawn(binary: &Path, args: &[&str]) -> Result<std::process::Child, AppError> 
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        with_sidecar_path(&mut command, binary);
 
-        // The Tauri bundle places external sidecars beside the application. Add
-        // that directory to yt-dlp's PATH so it can discover Veyra's bundled
-        // `deno` runtime without requiring a system-wide Deno installation.
-        if let Some(binary_dir) = binary.parent() {
-            let mut paths = vec![binary_dir.to_path_buf()];
-            if let Some(existing_path) = std::env::var_os("PATH") {
-                paths.extend(std::env::split_paths(&existing_path));
-            }
-            if let Ok(updated_path) = std::env::join_paths(paths) {
-                command.env("PATH", updated_path);
-            }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // Own process group so a timeout can kill yt-dlp's children too.
+            command.process_group(0);
         }
 
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW: without it every yt-dlp call flashes a console window.
-            command.creation_flags(0x0800_0000);
+            // CREATE_NO_WINDOW: without it every yt-dlp call flashes a console
+            // window. CREATE_NEW_PROCESS_GROUP keeps console Ctrl+C away from
+            // background downloads; timeouts terminate the tree with taskkill.
+            command.creation_flags(CREATE_NO_WINDOW | 0x0000_0200);
         }
         match command.spawn() {
             Ok(child) => return Ok(child),
@@ -1447,6 +1508,36 @@ fn spawn(binary: &Path, args: &[&str]) -> Result<std::process::Child, AppError> 
     }
 }
 
+/// Kills a child and any processes it spawned.
+///
+/// On Unix `spawn` puts the child in its own process group, so signalling the
+/// negative pid hits the whole tree. On Windows `taskkill /T` walks the child
+/// tree. Both fall back to `Child::kill` if the tree call fails.
+#[cfg(not(target_os = "android"))]
+fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id()) {
+        // SAFETY: kill(2) only sends a signal; the negative pid targets the
+        // process group created for this child.
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let pid = child.id().to_string();
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid, "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    let _ = child.kill();
+}
+
 /// Android cannot spawn a process for yt-dlp; the embedded interpreter runs it.
 #[cfg(target_os = "android")]
 fn run(_binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppError> {
@@ -1456,37 +1547,58 @@ fn run(_binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppEr
 #[cfg(not(target_os = "android"))]
 fn run(binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppError> {
     let mut child = spawn(binary, args)?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| AppError::internal("yt-dlp did not expose stdout"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| AppError::internal("yt-dlp did not expose stderr"))?;
+
+    // Drain both pipes while the process runs. Polling `try_wait` without
+    // reading them deadlocks as soon as yt-dlp fills the OS pipe buffer.
+    let stdout_reader = thread::spawn(move || {
+        let mut stdout = stdout;
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+
     let deadline = Instant::now() + timeout;
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
             Ok(None) => {
-                let _ = child.kill();
-                let stderr = child
-                    .stderr
-                    .take()
-                    .and_then(|mut pipe| {
-                        let mut text = String::new();
-                        pipe.read_to_string(&mut text).ok().map(|_| text)
-                    })
-                    .unwrap_or_default();
+                kill_process_tree(&mut child);
                 let _ = child.wait();
+                let _ = stdout_reader.join();
+                let stderr = stderr_reader.join().unwrap_or_default();
                 tracing::debug!(stderr = %stderr, "yt-dlp timed out");
                 return Err(AppError::network("yt-dlp did not respond in time."));
             }
             Err(error) => {
+                kill_process_tree(&mut child);
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
                 return Err(AppError::internal(format!(
                     "yt-dlp could not be polled: {error}"
-                )))
+                )));
             }
         }
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| AppError::internal(format!("yt-dlp output failed: {error}")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    };
+
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
         let line = stderr
             .lines()
             .rev()
@@ -1494,7 +1606,7 @@ fn run(binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppErr
             .unwrap_or("no detail");
         return Err(AppError::network(format!("yt-dlp failed: {line}")));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
 /// Runs yt-dlp while streaming stdout lines to a callback.
@@ -1568,8 +1680,10 @@ fn run_streaming_process(
                 lines.push(line);
             }
             Err(RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
-                let _ = child.kill();
+                kill_process_tree(&mut child);
                 let _ = child.wait();
+                let _ = reader.join();
+                let _ = errors.join();
                 return Err(AppError::network(
                     "yt-dlp did not finish downloading in time.",
                 ));
@@ -1941,6 +2055,70 @@ echo "$dir/Test [dQw4w9WgXcQ].m4a"
             Some("Test [dQw4w9WgXcQ].m4a")
         );
         assert_eq!(percents, vec![42]);
+    }
+
+    #[test]
+    fn run_drains_large_output_without_deadlocking() {
+        let (_directory, binary) = script(
+            "#!/bin/sh\n\
+             i=0\n\
+             while [ $i -lt 20000 ]; do\n\
+               echo '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'\n\
+               i=$((i + 1))\n\
+             done\n",
+        );
+        let output = run(&binary, &[], Duration::from_secs(10)).expect("large output");
+        assert_eq!(output.lines().count(), 20_000);
+    }
+
+    #[test]
+    fn timeout_kills_yt_dlp_and_its_children() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let child_pid_file = directory.path().join("child.pid");
+        let binary = directory.path().join("yt-dlp");
+        std::fs::write(
+            &binary,
+            format!(
+                "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
+                child_pid_file.display()
+            ),
+        )
+        .expect("write script");
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
+            .expect("make executable");
+
+        let error = run(&binary, &[], Duration::from_millis(300)).expect_err("timeout");
+        assert_eq!(error.code(), "NETWORK");
+
+        let pid: i32 = std::fs::read_to_string(&child_pid_file)
+            .expect("child pid written")
+            .trim()
+            .parse()
+            .expect("numeric pid");
+        let alive = || unsafe { libc::kill(pid, 0) == 0 };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while alive() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!alive(), "child process {pid} survived the timeout");
+    }
+
+    #[test]
+    fn ffmpeg_is_found_beside_the_sidecar_only_when_it_works() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let binary = directory.path().join("yt-dlp");
+        std::fs::write(&binary, "#!/bin/sh\nexit 0\n").expect("write yt-dlp");
+        let ffmpeg = directory.path().join("ffmpeg");
+        std::fs::write(&ffmpeg, "#!/bin/sh\nexit 1\n").expect("write ffmpeg");
+        std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755))
+            .expect("make executable");
+
+        assert!(!ffmpeg_available(&binary));
+
+        // The sidecar directory is searched before PATH, so this shadows any
+        // system ffmpeg and proves discovery follows the sibling directory.
+        std::fs::write(&ffmpeg, "#!/bin/sh\nexit 0\n").expect("rewrite ffmpeg");
+        assert!(ffmpeg_available(&binary));
     }
 
     #[test]

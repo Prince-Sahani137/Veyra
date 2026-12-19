@@ -14,7 +14,7 @@ sudo apt install -y \
   libayatana-appindicator3-dev librsvg2-dev libasound2-dev
 ```
 
-Install Node.js 22.22.2 or newer and Rust 1.90 or newer. The Tauri build hooks automatically download the matching standalone yt-dlp binary and pinned Deno runtime. The Deno archive is verified against its published SHA-256 checksum. Both executables are bundled into the DEB/AppImage; users do not need Node.js, Deno, or yt-dlp installed. Then, from the repository root:
+Install Node.js 22.22.2 or newer and Rust 1.90 or newer. The Tauri build hooks automatically download the pinned standalone yt-dlp binary and pinned Deno runtime; both are verified against their published SHA-256 checksums. Both executables are bundled into the DEB/AppImage; users do not need Node.js, Deno, or yt-dlp installed. YouTube Music track downloads additionally need `ffmpeg` (with `ffprobe`) on `PATH` at runtime, for example `sudo apt install ffmpeg`; search and streaming work without it. Then, from the repository root:
 
 ```bash
 npm ci

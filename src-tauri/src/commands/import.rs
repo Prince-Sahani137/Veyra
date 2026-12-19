@@ -43,22 +43,22 @@ fn ytmusic_enabled(database: &std::sync::Arc<crate::database::Database>) -> bool
         .is_some_and(|entry| entry.enabled)
 }
 
-/// Whether the stored Spotify token can reach playlist import.
-#[tauri::command]
-pub fn import_readiness(state: State<'_, AppState>) -> ImportReadiness {
-    let provider = match spotify_provider(&state) {
+fn disconnected_readiness() -> ImportReadiness {
+    ImportReadiness {
+        connected: false,
+        can_import: false,
+        scopes: Vec::new(),
+        missing_scopes: spotify::IMPORT_SCOPES
+            .iter()
+            .map(|scope| (*scope).to_owned())
+            .collect(),
+    }
+}
+
+fn readiness_for(state: &AppState) -> ImportReadiness {
+    let provider = match spotify_provider(state) {
         Ok(provider) => provider,
-        Err(_) => {
-            return ImportReadiness {
-                connected: false,
-                can_import: false,
-                scopes: Vec::new(),
-                missing_scopes: spotify::IMPORT_SCOPES
-                    .iter()
-                    .map(|scope| (*scope).to_owned())
-                    .collect(),
-            }
-        }
+        Err(_) => return disconnected_readiness(),
     };
     let connected = provider.is_connected();
     let scopes = provider.scopes();
@@ -69,6 +69,15 @@ pub fn import_readiness(state: State<'_, AppState>) -> ImportReadiness {
         scopes,
         missing_scopes,
     }
+}
+
+/// Whether the stored Spotify token can reach playlist import. Loading the
+/// token touches the OS keyring, so it runs on a worker thread.
+#[tauri::command]
+pub async fn import_readiness(app: AppHandle) -> ImportReadiness {
+    blocking(move || Ok::<_, AppError>(readiness_for(&app.state::<AppState>())))
+        .await
+        .unwrap_or_else(|_| disconnected_readiness())
 }
 
 /// Read every playlist and the liked songs. Nothing is written to the library.

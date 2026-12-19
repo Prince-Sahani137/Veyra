@@ -92,7 +92,7 @@ Veyra keeps provider capabilities separate so it is clear where a track comes fr
 |---|:---:|:---:|---|
 | **Local library** | Yes | Yes | Plays files from folders you add. |
 | **Jamendo** | Yes | Yes | Catalogue tracks include their licence and attribution information. Configure your client ID in Settings. |
-| **YouTube Music** | Yes | Yes | Enabled by default. Uses yt-dlp; desktop builds bundle the required yt-dlp and Deno sidecars. |
+| **YouTube Music** | Yes | Yes | Enabled by default. Uses yt-dlp; desktop builds bundle the required yt-dlp and Deno sidecars. Track downloads also require `ffmpeg` on `PATH`. |
 | **Spotify** | Yes | No | Metadata, supported playlist import, and remote control of an existing Spotify session. Veyra does not stream Spotify audio. |
 
 YouTube Music search includes song, album, and artist results. Top results are cached to improve repeat access and playback preparation. You can disable the provider in **Settings → Providers**.

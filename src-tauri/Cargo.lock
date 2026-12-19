@@ -5651,6 +5651,7 @@ dependencies = [
  "image",
  "jni 0.21.1",
  "keyring",
+ "libc",
  "libloading",
  "lofty",
  "open",
