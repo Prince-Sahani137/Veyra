@@ -929,26 +929,32 @@ impl YtMusicProvider {
         video_id: &str,
         opus_first: bool,
     ) -> Result<String, AppError> {
-        // Android: the embedded yt-dlp first (same behaviour as desktop), then the
-        // native InnerTube resolver when yt-dlp is missing or every client fails.
+        // Android: the native InnerTube resolver answers in one request, while
+        // the embedded yt-dlp needs a serialized Python run (several seconds,
+        // and up to the client-chain budget when YouTube refuses a client).
+        // Try the fast native path first and keep yt-dlp as the fallback.
         #[cfg(target_os = "android")]
-        return self
-            .resolve_stream_url_ytdlp(video_id, opus_first)
-            .or_else(|ytdlp_error| {
-                tracing::debug!(%ytdlp_error, "yt-dlp failed; trying the native resolver");
-                let preference = if opus_first {
-                    super::android_stream::Preference::OpusFirst
-                } else {
-                    super::android_stream::Preference::AacFirst
-                };
-                super::android_stream::resolve_with(video_id, preference).map_err(|native_error| {
-                    if matches!(ytdlp_error, AppError::Unsupported(_)) {
-                        native_error
-                    } else {
-                        ytdlp_error
-                    }
-                })
-            });
+        {
+            let preference = if opus_first {
+                super::android_stream::Preference::OpusFirst
+            } else {
+                super::android_stream::Preference::AacFirst
+            };
+            return match super::android_stream::resolve_with(video_id, preference) {
+                Ok(url) => Ok(url),
+                Err(native_error) => {
+                    tracing::debug!(%native_error, "native resolver failed; trying yt-dlp");
+                    self.resolve_stream_url_ytdlp(video_id, opus_first)
+                        .map_err(|ytdlp_error| {
+                            if matches!(ytdlp_error, AppError::Unsupported(_)) {
+                                native_error
+                            } else {
+                                ytdlp_error
+                            }
+                        })
+                }
+            };
+        }
         #[cfg(not(target_os = "android"))]
         self.resolve_stream_url_ytdlp(video_id, opus_first)
     }

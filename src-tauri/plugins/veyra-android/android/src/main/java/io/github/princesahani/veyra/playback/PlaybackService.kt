@@ -188,9 +188,16 @@ class PlaybackService : Service() {
                 return
             }
             enterForeground()
+        } else if (resumeOnFocusGain) {
+            // Paused only because a call, assistant or alarm took focus. Stay a
+            // foreground service with the audio focus request held so a long
+            // interruption cannot freeze or kill the process; focus gain then
+            // resumes through scheduleFocusResume().
+            releaseWakeLock()
+            enterForeground()
         } else {
             releaseWakeLock()
-            if (!resumeOnFocusGain) abandonFocus()
+            abandonFocus()
             leaveForeground()
         }
     }

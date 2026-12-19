@@ -472,6 +472,17 @@ impl AudioBackend for CpalBackend {
         let format = supported.sample_format();
         let error_callback = |events: mpsc::Sender<BackendEvent>| {
             move |error: cpal::Error| {
+                // An underrun, a refused real-time promotion or an already
+                // rerouted default stream is not a lost output. Rebuilding the
+                // stream for these would drop audio and reset the player.
+                if matches!(
+                    error.kind(),
+                    cpal::ErrorKind::Xrun
+                        | cpal::ErrorKind::RealtimeDenied
+                        | cpal::ErrorKind::DeviceChanged
+                ) {
+                    return;
+                }
                 let _ = events.send(BackendEvent::Disconnected(error.to_string()));
             }
         };
@@ -728,6 +739,7 @@ pub struct SyntheticBackend {
     reclaim_consumer: Arc<AtomicBool>,
     available_devices: Vec<AudioDeviceInfo>,
     active_device: Option<AudioDeviceInfo>,
+    startup_delay: Duration,
 }
 
 #[cfg(any(test, feature = "test-utils"))]
@@ -746,7 +758,14 @@ impl SyntheticBackend {
                 is_default: true,
             }],
             active_device: None,
+            startup_delay: Duration::ZERO,
         }
+    }
+
+    /// Delay the synthetic callback to reproduce OS scheduling jitter in tests.
+    pub fn with_startup_delay(mut self, delay: Duration) -> Self {
+        self.startup_delay = delay;
+        self
     }
 
     pub fn with_devices(devices: Vec<AudioDeviceInfo>) -> Self {
@@ -823,7 +842,11 @@ impl AudioBackend for SyntheticBackend {
         self.events = Some(events);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
+        let startup_delay = self.startup_delay;
         self.worker = Some(std::thread::spawn(move || {
+            if !startup_delay.is_zero() {
+                std::thread::sleep(startup_delay);
+            }
             let mut state = CallbackState {
                 generation: 0,
                 track_generation: 0,
