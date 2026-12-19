@@ -1443,7 +1443,9 @@ fn ensure_ffmpeg(binary: &Path) -> Result<(), AppError> {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+// The test target skips `ensure_ffmpeg`'s probe. It is still exercised by the
+// Unix test module; on Windows test builds the function is intentionally unused.
+#[cfg(all(not(target_os = "android"), any(not(test), unix)))]
 fn ffmpeg_available(binary: &Path) -> bool {
     let mut command = Command::new("ffmpeg");
     command
