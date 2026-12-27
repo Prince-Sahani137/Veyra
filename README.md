@@ -79,9 +79,9 @@ The real-time audio callback is kept separate from decoding and network work. Th
 
 ### Desktop and Android integrations
 
-- Linux **MPRIS** media controls and Windows **System Media Transport Controls**.
-- Desktop system tray integration.
-- Discord Rich Presence on supported desktop and Android builds.
+- Linux **MPRIS** media controls, Windows **System Media Transport Controls**, and macOS **Now Playing / Control Center**.
+- Desktop system tray integration on Linux and Windows, plus a macOS menu bar icon with close-to-tray.
+- Discord Rich Presence on supported desktop builds (Linux, Windows and macOS) and Android builds.
 - Android playback service integration with native media-session, notification, and audio-focus handling.
 
 ## Music providers

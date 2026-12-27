@@ -20,6 +20,8 @@ The app bundle declares macOS 14.2 as its minimum supported version in
 | Bundled yt-dlp (universal) + Deno (per architecture) | Implemented, executed inside the bundle in CI |
 | Now Playing / Control Center metadata and state | Implemented, compiled and unit-tested in CI; **not yet verified on hardware** |
 | Hardware media keys | Implemented, compiled and unit-tested in CI; **not yet verified on hardware** |
+| Discord Rich Presence over the local IPC socket (`TMPDIR/discord-ipc-*`) | Implemented, compiled and unit-tested in CI; **not yet verified on hardware** |
+| Menu bar icon, close-to-tray and Dock reopen | Implemented, compiled in CI; **not yet verified on hardware** |
 | CoreAudio device switching, Bluetooth, sleep/wake | Existing shared engine; **not yet verified on hardware** |
 | Unsigned open-source distribution | Implemented |
 

@@ -32,10 +32,17 @@ pub(crate) fn playback_track(track: LibraryTrack) -> PlaybackTrack {
     )
 }
 
-fn tracks(state: &AppState, track_ids: Vec<String>) -> Result<Vec<PlaybackTrack>, AppError> {
+fn tracks(state: &AppState, track_ids: &[String]) -> Result<Vec<PlaybackTrack>, AppError> {
+    let by_id = state.database.tracks_by_ids(track_ids)?;
     track_ids
-        .into_iter()
-        .map(|id| state.database.track(&id).map(playback_track))
+        .iter()
+        .map(|id| {
+            by_id
+                .get(id)
+                .cloned()
+                .map(playback_track)
+                .ok_or_else(|| AppError::not_found("Track not found"))
+        })
         .collect()
 }
 
@@ -50,17 +57,6 @@ where
         .map_err(|error| AppError::internal(format!("Playback worker failed: {error}")))?
 }
 
-fn queue_ref(entry: &crate::models::library::QueueEntry) -> Result<PlayRef, AppError> {
-    match &entry.provider_track {
-        Some(track) => Ok(PlayRef::Provider {
-            track: Box::new(track.clone()),
-        }),
-        None => Ok(PlayRef::Local {
-            track_id: entry.track_id.clone(),
-        }),
-    }
-}
-
 /// Resolves a mixed context into engine tracks, skipping entries whose stream
 /// cannot be prepared. If the requested row itself fails, its error wins so
 /// the UI can explain why nothing started.
@@ -69,13 +65,27 @@ fn resolve_play_refs(
     references: &[PlayRef],
     requested: usize,
 ) -> Result<(Vec<PlaybackTrack>, Vec<PlayRef>, usize), AppError> {
+    let local_ids: Vec<String> = references
+        .iter()
+        .filter_map(|reference| match reference {
+            PlayRef::Local { track_id } => Some(track_id.clone()),
+            PlayRef::Provider { .. } => None,
+        })
+        .collect();
+    let local_tracks = state.database.tracks_by_ids(&local_ids)?;
     let mut tracks = Vec::new();
     let mut playable = Vec::new();
     let mut positions = Vec::new();
     for (position, reference) in references.iter().enumerate() {
         let resolved = match reference {
-            PlayRef::Local { track_id } => state.database.track(track_id).map(playback_track),
-            PlayRef::Provider { track } => resolve_provider_playback(state, track),
+            PlayRef::Local { track_id } => local_tracks
+                .get(track_id)
+                .cloned()
+                .map(playback_track)
+                .ok_or_else(|| AppError::not_found("Track not found")),
+            PlayRef::Provider { track } => {
+                resolve_provider_playback(state, track, position == requested)
+            }
         };
         match resolved {
             Ok(track) => {
@@ -95,6 +105,15 @@ fn resolve_play_refs(
     Ok((tracks, playable, choose_start(&positions, requested)))
 }
 
+/// The saved queue's `track_id` for a reference. Local rows use the library
+/// id; remote rows use the same `provider:id` label the queue UI shows.
+fn play_ref_id(reference: &PlayRef) -> String {
+    match reference {
+        PlayRef::Local { track_id } => track_id.clone(),
+        PlayRef::Provider { track } => format!("{}:{}", track.provider.as_str(), track.id),
+    }
+}
+
 #[tauri::command]
 pub async fn player_play_track(
     app: AppHandle,
@@ -102,12 +121,13 @@ pub async fn player_play_track(
 ) -> Result<PlayerSnapshot, AppError> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let queue = state.database.queue()?;
+        // Refs-only read: this path only searches for the clicked row and then
+        // resolves the queue anyway, so joining every track row is wasted work.
+        let references = state.database.queue_refs()?;
         let engine = state.player.engine()?;
-        if let Some(index) = queue
-            .entries
+        if let Some(index) = references
             .iter()
-            .position(|entry| entry.track_id == track_id)
+            .position(|reference| play_ref_id(reference) == track_id)
         {
             if engine
                 .snapshot()?
@@ -117,15 +137,10 @@ pub async fn player_play_track(
             {
                 return engine.resume();
             }
-            let references = queue
-                .entries
-                .iter()
-                .map(queue_ref)
-                .collect::<Result<Vec<_>, _>>()?;
             let (tracks, _, start) = resolve_play_refs(&state, &references, index)?;
             return engine.play(tracks, start);
         }
-        let tracks = tracks(&state, vec![track_id.clone()])?;
+        let tracks = tracks(&state, std::slice::from_ref(&track_id))?;
         engine.play(tracks, 0)
     })
     .await
@@ -135,15 +150,10 @@ pub async fn player_play_track(
 pub async fn player_play_queue(app: AppHandle, index: usize) -> Result<PlayerSnapshot, AppError> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let queue = state.database.queue()?;
-        if index >= queue.entries.len() {
+        let references = state.database.queue_refs()?;
+        if index >= references.len() {
             return Err(AppError::invalid_input("Queue position is out of range"));
         }
-        let references = queue
-            .entries
-            .iter()
-            .map(queue_ref)
-            .collect::<Result<Vec<_>, _>>()?;
         let (tracks, _, start) = resolve_play_refs(&state, &references, index)?;
         state.player.engine()?.play(tracks, start)
     })
@@ -164,8 +174,8 @@ pub async fn player_play_context(
             ));
         }
         let start = index.unwrap_or(0).min(track_ids.len() - 1);
-        let tracks = tracks(&state, track_ids.clone())?;
-        state.database.replace_queue(&track_ids, Some(start))?;
+        let tracks = tracks(&state, &track_ids)?;
+        state.database.replace_queue_only(&track_ids, Some(start))?;
         state.player.engine()?.play(tracks, start)
     })
     .await
@@ -216,11 +226,14 @@ fn provider_track_summary(track: &ProviderTrack) -> crate::models::player::Track
     }
 }
 
-/// Turn a provider search row into an engine track. The URL is resolved now,
-/// and `resolve` refreshes it if the CDN later answers 403/410.
+/// Turn a provider search row into an engine track. `eager` resolves the
+/// requested row's stream URL before playback starts so its error can be
+/// reported immediately; other context rows stay lazy and only hit the
+/// provider API when they actually open.
 pub(crate) fn resolve_provider_playback(
     state: &AppState,
     track: &ProviderTrack,
+    eager: bool,
 ) -> Result<PlaybackTrack, AppError> {
     #[cfg(feature = "ytmusic")]
     if track.provider == ProviderId::YtMusic {
@@ -232,9 +245,8 @@ pub(crate) fn resolve_provider_playback(
         }
     }
 
-    #[allow(unused_mut)]
-    let mut initial_resolve: Option<ResolveStream> = None;
-    let (url, resolve): (String, Option<ResolveStream>) = match track.provider {
+    let summary = provider_track_summary(track);
+    match track.provider {
         ProviderId::Jamendo => {
             if track.license.is_none() {
                 return Err(AppError::unsupported(
@@ -248,50 +260,81 @@ pub(crate) fn resolve_provider_playback(
                 .ok_or_else(|| {
                     AppError::unauthorized("Add your Jamendo client ID in Settings first.")
                 })?;
-            let provider = std::sync::Arc::new(JamendoProvider::new(&client_id)?);
-            let url = match track.stream_url.clone() {
-                Some(url) => url,
-                None => provider.stream_url(&track.id)?,
-            };
-            crate::audio::source::validate_stream_url(&url)?;
-
-            let track_id = track.id.clone();
-            let resolve_provider = provider.clone();
-            (
-                url,
-                Some(std::sync::Arc::new(move || {
-                    resolve_provider.stream_url(&track_id)
-                })),
-            )
+            let provider = JamendoProvider::new(&client_id)?;
+            if let Some(url) = &track.stream_url {
+                crate::audio::source::validate_stream_url(url)?;
+            }
+            let playback = jamendo_playback(summary, track, std::sync::Arc::new(provider), eager)?;
+            Ok(with_ytmusic_fallback(playback, track))
         }
         ProviderId::YtMusic => {
             #[cfg(feature = "ytmusic")]
             {
                 let (url, resolve, initial) = youtube_stream_lazy(track)?;
-                initial_resolve = Some(initial);
-                (url, Some(resolve))
+                let playback = PlaybackTrack::remote(summary, url, Some(resolve))
+                    .with_initial_resolve(initial);
+                Ok(with_ytmusic_fallback(playback, track))
             }
             #[cfg(not(feature = "ytmusic"))]
             {
-                return Err(AppError::unsupported(
+                Err(AppError::unsupported(
                     "This build does not include the YouTube Music provider.",
-                ));
+                ))
             }
         }
-        ProviderId::Spotify => {
-            return Err(AppError::unsupported(
-                "Spotify audio cannot play in Veyra; use remote control instead.",
-            ));
-        }
-    };
-
-    let summary = provider_track_summary(track);
-
-    #[allow(unused_mut)]
-    let mut playback = PlaybackTrack::remote(summary, url, resolve);
-    if let Some(initial) = initial_resolve {
-        playback = playback.with_initial_resolve(initial);
+        ProviderId::Spotify => Err(AppError::unsupported(
+            "Spotify audio cannot play in Veyra; use remote control instead.",
+        )),
     }
+}
+
+/// Builds a Jamendo engine track. A queue of Jamendo rows used to resolve one
+/// stream URL per row over HTTP before the first sound. Resolve only the
+/// requested row eagerly; every other row looks its URL up when the engine
+/// opens it, and reuses that URL across seeks until the CDN rejects it.
+fn jamendo_playback(
+    summary: crate::models::player::TrackSummary,
+    track: &ProviderTrack,
+    provider: std::sync::Arc<JamendoProvider>,
+    eager: bool,
+) -> Result<PlaybackTrack, AppError> {
+    let cached = std::sync::Arc::new(std::sync::Mutex::new(track.stream_url.clone()));
+    let resolve_provider = provider;
+    let resolve_id = track.id.clone();
+    let resolve_cache = std::sync::Arc::clone(&cached);
+    let resolve: ResolveStream = std::sync::Arc::new(move || {
+        let url = resolve_provider.stream_url(&resolve_id)?;
+        crate::audio::source::validate_stream_url(&url)?;
+        *resolve_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(url.clone());
+        Ok(url)
+    });
+    let initial: ResolveStream = {
+        let cached = std::sync::Arc::clone(&cached);
+        let resolve = std::sync::Arc::clone(&resolve);
+        std::sync::Arc::new(move || {
+            if let Some(url) = cached
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
+            {
+                return Ok(url);
+            }
+            resolve()
+        })
+    };
+    let url = if eager || track.stream_url.is_some() {
+        initial()?
+    } else {
+        String::new()
+    };
+    Ok(PlaybackTrack::remote(summary, url, Some(resolve)).with_initial_resolve(initial))
+}
+
+/// Adds the AAC-rejection fallback for YouTube rows; other providers keep the
+/// engine track unchanged.
+fn with_ytmusic_fallback(mut playback: PlaybackTrack, track: &ProviderTrack) -> PlaybackTrack {
     #[cfg(feature = "ytmusic")]
     if track.provider == ProviderId::YtMusic {
         // The first stream can be AAC that Symphonia rejects ("aac too
@@ -304,7 +347,8 @@ pub(crate) fn resolve_provider_playback(
             }));
         }
     }
-    Ok(playback)
+    let _ = &mut playback;
+    playback
 }
 
 /// Play a single provider track. Kept for the explicit “Play now” action; row
@@ -316,7 +360,7 @@ pub async fn player_play_provider_track(
 ) -> Result<PlayerSnapshot, AppError> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let playback = resolve_provider_playback(&state, &track)?;
+        let playback = resolve_provider_playback(&state, &track, true)?;
         state.player.engine()?.play(vec![playback], 0)
     })
     .await
@@ -347,7 +391,9 @@ pub async fn player_play_refs(
         }
         let requested = index.unwrap_or(0).min(refs.len() - 1);
         let (tracks, playable, start) = resolve_play_refs(&state, &refs, requested)?;
-        state.database.replace_queue_refs(&playable, Some(start))?;
+        state
+            .database
+            .replace_queue_refs_only(&playable, Some(start))?;
         let snapshot = state.player.engine()?.play(tracks, start)?;
         warm_next_provider(&playable, start);
         Ok(snapshot)
@@ -621,5 +667,79 @@ mod tests {
         }))
         .expect("provider ref");
         assert!(matches!(provider, PlayRef::Provider { track } if track.id == "1"));
+    }
+
+    fn jamendo_track() -> ProviderTrack {
+        ProviderTrack {
+            provider: ProviderId::Jamendo,
+            id: "1001".to_owned(),
+            title: "Amber Hours".to_owned(),
+            artist: "Field Notes".to_owned(),
+            album: None,
+            duration_ms: 201_000,
+            artwork_url: None,
+            stream_url: None,
+            external_url: None,
+            license: Some(crate::providers::types::LicenseInfo {
+                name: "CC".to_owned(),
+                url: "https://creativecommons.org/licenses/by/4.0/".to_owned(),
+                attribution: "Field Notes".to_owned(),
+                commercial_use_allowed: true,
+            }),
+        }
+    }
+
+    const JAMENDO_STREAM_BODY: &str = r#"{"headers":{"status":"success","code":0},"results":[
+      {"id":"1001","name":"Amber Hours","duration":201,"artist_name":"Field Notes",
+       "license_ccurl":"https://creativecommons.org/licenses/by/4.0/",
+       "audio":"https://prod-1.storage.jamendo.com/?trackid=1001&format=mp32"}]}"#;
+
+    fn jamendo_playback_for_test(
+        base: &str,
+        track: &ProviderTrack,
+        eager: bool,
+    ) -> Result<PlaybackTrack, AppError> {
+        let provider = JamendoProvider::with_base("abc12345", base).expect("provider");
+        let summary = provider_track_summary(track);
+        jamendo_playback(summary, track, std::sync::Arc::new(provider), eager)
+    }
+
+    #[test]
+    fn non_requested_jamendo_rows_stay_lazy_until_opened() {
+        use crate::audio::engine::TrackSource;
+        let server = crate::providers::testutil::MockServer::start(vec![(
+            200,
+            JAMENDO_STREAM_BODY.to_owned(),
+        )]);
+        let base = format!("{}/v3.0", server.base);
+        let track = jamendo_track();
+        let playback = jamendo_playback_for_test(&base, &track, false).expect("lazy track");
+        let TrackSource::Remote(remote) = &playback.source else {
+            panic!("Jamendo playback must be remote");
+        };
+        assert!(remote.url.is_empty(), "no URL fetch for unrequested rows");
+        let initial = remote.initial_resolve.as_ref().expect("initial resolver");
+        let url = initial().expect("first open resolves the URL");
+        assert!(url.starts_with("https://prod-1.storage.jamendo.com/"));
+        // A second seek reuses the resolved URL without another API request.
+        assert_eq!(initial().expect("cached resolver"), url);
+    }
+
+    #[test]
+    fn requested_jamendo_rows_resolve_before_play_returns() {
+        use crate::audio::engine::TrackSource;
+        let server = crate::providers::testutil::MockServer::start(vec![(
+            200,
+            JAMENDO_STREAM_BODY.to_owned(),
+        )]);
+        let base = format!("{}/v3.0", server.base);
+        let track = jamendo_track();
+        let playback = jamendo_playback_for_test(&base, &track, true).expect("eager track");
+        let TrackSource::Remote(remote) = &playback.source else {
+            panic!("Jamendo playback must be remote");
+        };
+        assert!(remote
+            .url
+            .starts_with("https://prod-1.storage.jamendo.com/"));
     }
 }

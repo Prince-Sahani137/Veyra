@@ -30,7 +30,7 @@ export function GlassPanel({
   return (
     <div
       className={cn(
-        "rounded-[22px]",
+        "rounded-[16px]",
         LEVELS[level],
         bordered && "border border-line shadow-none",
         className,

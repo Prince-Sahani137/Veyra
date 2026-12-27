@@ -43,7 +43,7 @@ export function DiscoverPage() {
   const status = useRecommendStatus();
   const tracks = catalogue.data;
   const played = history.data ?? EMPTY_HISTORY;
-  const pool = useDiscoveryPool(tracks);
+  const pool = useDiscoveryPool(tracks, played, !catalogue.isPending);
 
   const lead = useMemo(
     () => (pool.fresh.length >= 4 ? pool.fresh.slice(0, 30) : null),

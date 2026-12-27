@@ -1,10 +1,10 @@
 //! Bounded, cancellable local-library scanning and artwork extraction.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::PictureType;
@@ -19,6 +19,20 @@ use crate::util::error::AppError;
 const EXTENSIONS: &[&str] = &[
     "flac", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav",
 ];
+/// Files per parallel parse batch. Bounds memory and keeps progress/cancel
+/// responsive without paying for a transaction per track.
+const SCAN_BATCH_SIZE: usize = 128;
+/// Metadata parsing plus artwork decoding is CPU and file-I/O bound; a small
+/// cap avoids saturating slow disks on machines with many cores.
+const MAX_SCAN_WORKERS: usize = 8;
+/// Longest edge of cached cover art. Never upscales smaller embedded images.
+const MAX_ARTWORK_EDGE: u32 = 640;
+
+const EXISTS_TRACK_SQL: &str = "SELECT EXISTS(SELECT 1 FROM tracks WHERE path = ?1)";
+const UPSERT_TRACK_SQL: &str = r#"INSERT INTO tracks(id, path, folder_path, file_size, modified_ns, title, artist, album, album_artist, track_number, disc_number, year, genre, duration_ms, artwork_hash, added_at, updated_at)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
+    ON CONFLICT(path) DO UPDATE SET file_size=excluded.file_size, modified_ns=excluded.modified_ns, title=excluded.title, artist=excluded.artist, album=excluded.album, album_artist=excluded.album_artist, track_number=excluded.track_number, disc_number=excluded.disc_number, year=excluded.year, genre=excluded.genre, duration_ms=excluded.duration_ms, artwork_hash=excluded.artwork_hash, updated_at=excluded.updated_at"#;
+const UPSERT_ARTWORK_SQL: &str = "INSERT INTO artwork_cache(hash, path, width, height, mime_type, byte_size, last_used_at) VALUES (?1, ?2, ?3, ?4, 'image/webp', ?5, ?6) ON CONFLICT(hash) DO UPDATE SET path = excluded.path, width = excluded.width, height = excluded.height, mime_type = excluded.mime_type, byte_size = excluded.byte_size, last_used_at = excluded.last_used_at";
 
 #[derive(Default)]
 pub struct ScanControl {
@@ -50,6 +64,299 @@ impl ScanControl {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = false;
     }
+}
+
+#[derive(Clone)]
+struct CachedArtwork {
+    hash: String,
+    path: String,
+    width: u32,
+    height: u32,
+    byte_size: u64,
+}
+
+type ArtworkEntry = Arc<OnceLock<Result<CachedArtwork, String>>>;
+
+/// One scan's artwork deduplication table. A hash is decoded/resized at most
+/// once even when many tracks embed the same cover or are scanned in parallel.
+struct ArtworkCache {
+    directory: PathBuf,
+    entries: Mutex<HashMap<String, ArtworkEntry>>,
+}
+
+impl ArtworkCache {
+    fn new(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn cache(&self, bytes: &[u8]) -> Result<CachedArtwork, AppError> {
+        let hash = hex::encode(Sha256::digest(bytes));
+        let entry = {
+            let mut entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Arc::clone(
+                entries
+                    .entry(hash.clone())
+                    .or_insert_with(|| Arc::new(OnceLock::new())),
+            )
+        };
+        let result = entry.get_or_init(|| self.write(&hash, bytes));
+        match result {
+            Ok(cached) => Ok(cached.clone()),
+            Err(error) => Err(AppError::internal(error.clone())),
+        }
+    }
+
+    fn write(&self, hash: &str, bytes: &[u8]) -> Result<CachedArtwork, String> {
+        let destination = self.directory.join(format!("{hash}.webp"));
+        let (width, height) = if destination.exists() {
+            image::image_dimensions(&destination)
+                .map_err(|error| format!("Could not read cached artwork dimensions: {error}"))?
+        } else {
+            let image = image::load_from_memory(bytes)
+                .map_err(|error| format!("Could not decode embedded artwork: {error}"))?;
+            // `thumbnail` scales to the requested bounds even when the source
+            // is smaller (upscaling a 544px cover to 640px wasted most of the
+            // scan's artwork time and made cached files larger).
+            let original = (image.width(), image.height());
+            let (thumbnail, dimensions) =
+                if original.0 <= MAX_ARTWORK_EDGE && original.1 <= MAX_ARTWORK_EDGE {
+                    (image, original)
+                } else {
+                    let thumbnail = image.thumbnail(MAX_ARTWORK_EDGE, MAX_ARTWORK_EDGE);
+                    let dimensions = (thumbnail.width(), thumbnail.height());
+                    (thumbnail, dimensions)
+                };
+            let temporary = self
+                .directory
+                .join(format!(".{hash}.{}.tmp", unique_suffix()));
+            let written = (|| -> Result<(), String> {
+                let mut file = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
+                thumbnail
+                    .write_to(&mut file, image::ImageFormat::WebP)
+                    .map_err(|error| format!("Could not cache artwork: {error}"))?;
+                file.flush().map_err(|e| e.to_string())?;
+                drop(file);
+                if let Err(error) = std::fs::rename(&temporary, &destination) {
+                    // Another process may have produced the same content
+                    // while this scan decoded it. Reuse its file.
+                    if destination.exists() {
+                        let _ = std::fs::remove_file(&temporary);
+                    } else {
+                        return Err(format!("Could not cache artwork: {error}"));
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(error) = written {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(error);
+            }
+            dimensions
+        };
+        let byte_size = std::fs::metadata(&destination)
+            .map_err(|error| error.to_string())?
+            .len();
+        Ok(CachedArtwork {
+            hash: hash.to_owned(),
+            path: destination.to_string_lossy().into_owned(),
+            width,
+            height,
+            byte_size,
+        })
+    }
+}
+
+fn unique_suffix() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+struct ScannedFile {
+    id: String,
+    path: String,
+    file_size: i64,
+    modified_ns: i64,
+    title: String,
+    artist: String,
+    album: String,
+    album_artist: String,
+    track_number: u32,
+    disc_number: u32,
+    year: Option<u32>,
+    genre: Option<String>,
+    duration_ms: i64,
+    artwork: Option<CachedArtwork>,
+}
+
+struct PendingFile {
+    path: PathBuf,
+    path_string: String,
+    file_size: i64,
+    modified_ns: i64,
+}
+
+fn is_audio_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()))
+}
+
+fn file_size_and_modified(metadata: &std::fs::Metadata) -> Result<(i64, i64), AppError> {
+    let modified_ns = metadata
+        .modified()
+        .unwrap_or(std::time::UNIX_EPOCH)
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let modified_ns = i64::try_from(modified_ns.min(i64::MAX as u128)).unwrap_or(i64::MAX);
+    let file_size = i64::try_from(metadata.len())
+        .map_err(|_| AppError::invalid_input("Audio file exceeds the supported size"))?;
+    Ok((file_size, modified_ns))
+}
+
+fn parse_scanned_file(
+    path: &Path,
+    path_string: String,
+    file_size: i64,
+    modified_ns: i64,
+    artwork_cache: &ArtworkCache,
+) -> Result<ScannedFile, AppError> {
+    let tagged = lofty::read_from_path(path)
+        .map_err(|error| AppError::internal(format!("Could not read audio metadata: {error}")))?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+    let fallback_title = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("Unknown track")
+        .replace(['_', '-'], " ");
+    let parent = path
+        .parent()
+        .and_then(|value| value.file_name())
+        .and_then(|value| value.to_str())
+        .unwrap_or("Unknown album");
+    let text = |key: ItemKey| {
+        tag.and_then(|tag| tag.get_string(key))
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+    };
+    let title = text(ItemKey::TrackTitle).unwrap_or(fallback_title);
+    let artist = text(ItemKey::TrackArtist).unwrap_or_else(|| "Unknown artist".into());
+    let album = text(ItemKey::AlbumTitle).unwrap_or_else(|| parent.to_string());
+    let album_artist = text(ItemKey::AlbumArtist).unwrap_or_else(|| artist.clone());
+    let genre = tag
+        .and_then(|tag| tag.genre())
+        .map(|value| value.into_owned());
+    let track_number = tag.and_then(|tag| tag.track()).unwrap_or(0);
+    let disc_number = tag.and_then(|tag| tag.disk()).unwrap_or(0);
+    let year = tag
+        .and_then(|tag| tag.get_string(ItemKey::Year))
+        .and_then(|value| value.get(..4)?.parse::<u32>().ok());
+    let duration_ms = tagged
+        .properties()
+        .duration()
+        .as_millis()
+        .min(i64::MAX as u128) as i64;
+    let artwork = tag
+        .and_then(|tag| {
+            tag.get_picture_type(PictureType::CoverFront)
+                .or_else(|| tag.pictures().first())
+        })
+        .map(|picture| picture.data())
+        .filter(|data| !data.is_empty())
+        .map(|data| artwork_cache.cache(data))
+        .transpose()?;
+    let id = hex::encode(Sha256::digest(path_string.as_bytes()));
+    Ok(ScannedFile {
+        id,
+        path: path_string,
+        file_size,
+        modified_ns,
+        title,
+        artist,
+        album,
+        album_artist,
+        track_number,
+        disc_number,
+        year,
+        genre,
+        duration_ms,
+        artwork,
+    })
+}
+
+fn write_scanned_file(
+    exists: &mut rusqlite::Statement<'_>,
+    insert: &mut rusqlite::Statement<'_>,
+    artwork: &mut rusqlite::Statement<'_>,
+    file: &ScannedFile,
+    root: &str,
+    seen_artwork: &mut HashSet<String>,
+    timestamp: &str,
+) -> Result<bool, AppError> {
+    if let Some(cached) = &file.artwork {
+        if !seen_artwork.contains(&cached.hash) {
+            artwork.execute(rusqlite::params![
+                cached.hash,
+                cached.path,
+                cached.width,
+                cached.height,
+                i64::try_from(cached.byte_size).unwrap_or(i64::MAX),
+                timestamp,
+            ])?;
+            seen_artwork.insert(cached.hash.clone());
+        }
+    }
+    let existed: bool = exists.query_row([&file.path], |row| row.get(0))?;
+    let artwork_hash = file.artwork.as_ref().map(|cached| cached.hash.as_str());
+    insert.execute(rusqlite::params![
+        file.id,
+        file.path,
+        root,
+        file.file_size,
+        file.modified_ns,
+        file.title,
+        file.artist,
+        file.album,
+        file.album_artist,
+        file.track_number,
+        file.disc_number,
+        file.year,
+        file.genre,
+        file.duration_ms,
+        artwork_hash,
+        timestamp,
+    ])?;
+    Ok(!existed)
+}
+
+fn prefetch_existing(db: &Database, root: &str) -> Result<HashMap<String, (i64, i64)>, AppError> {
+    db.with_connection(|connection| {
+        let mut statement = connection
+            .prepare("SELECT path, file_size, modified_ns FROM tracks WHERE folder_path = ?1")?;
+        let rows = statement.query_map([root], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?),
+            ))
+        })?;
+        let mut existing = HashMap::new();
+        for row in rows {
+            let (path, fingerprint) = row?;
+            existing.insert(path, fingerprint);
+        }
+        Ok(existing)
+    })
 }
 
 pub fn scan_folder(
@@ -86,82 +393,206 @@ pub fn scan_folder(
         errors: 0,
         cancelled: false,
     };
-    let mut seen = HashSet::new();
-    let total = audio_files(&root).len() as u64;
-    progress(ScanProgress {
-        folder: root_string.clone(),
-        scanned: 0,
-        total: Some(total),
-        errors: 0,
-        state: "scanning".into(),
-    });
 
+    // Enumerate the folder once. The previous implementation walked the whole
+    // tree once just to count files and then again to scan them.
+    let mut files: Vec<PathBuf> = Vec::new();
     for entry in WalkDir::new(&root)
         .follow_links(false)
         .into_iter()
         .filter_entry(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
     {
+        match entry {
+            Ok(entry) => {
+                if entry.file_type().is_file() && is_audio_path(entry.path()) {
+                    files.push(entry.into_path());
+                }
+            }
+            Err(_) => report.errors += 1,
+        }
+    }
+    let total = files.len() as u64;
+    progress(ScanProgress {
+        folder: root_string.clone(),
+        scanned: 0,
+        total: Some(total),
+        errors: report.errors,
+        state: "scanning".into(),
+    });
+
+    let existing = prefetch_existing(db, &root_string)?;
+    let mut seen = HashSet::with_capacity(files.len());
+    let mut pending: Vec<PendingFile> = Vec::new();
+    for path in files {
         if cancel.load(Ordering::Acquire) {
             report.cancelled = true;
             break;
         }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => {
+        let path_string = path.to_string_lossy().to_string();
+        seen.insert(path_string.clone());
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
                 report.errors += 1;
+                report.scanned += 1;
+                tracing::warn!(path = %path.display(), error = %error, "could not scan audio file");
                 continue;
             }
         };
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let path = entry.path();
-        if !path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()))
-        {
-            continue;
-        }
-        let path_string = path.to_string_lossy().to_string();
-        seen.insert(path_string.clone());
-        match scan_file(db, path, &root_string, &artwork_dir) {
-            Ok(inserted) => {
-                if inserted {
-                    report.inserted += 1;
-                } else {
-                    report.updated += 1;
-                }
-            }
+        let (file_size, modified_ns) = match file_size_and_modified(&metadata) {
+            Ok(values) => values,
             Err(error) => {
                 report.errors += 1;
-                #[cfg(test)]
-                eprintln!("could not scan {}: {error}", path.display());
+                report.scanned += 1;
                 tracing::warn!(path = %path.display(), error = %error, "could not scan audio file");
+                continue;
             }
+        };
+        if existing.get(&path_string) == Some(&(file_size, modified_ns)) {
+            report.scanned += 1;
+            report.updated += 1;
+            // A warm rescan is one stat per file; avoid flooding the UI with
+            // one event per unchanged track while still reporting progress.
+            if report.scanned.is_multiple_of(1024) {
+                progress(ScanProgress {
+                    folder: root_string.clone(),
+                    scanned: report.scanned,
+                    total: Some(total),
+                    errors: report.errors,
+                    state: "scanning".into(),
+                });
+            }
+            continue;
         }
-        report.scanned += 1;
-        progress(ScanProgress {
-            folder: root_string.clone(),
-            scanned: report.scanned,
-            total: Some(total),
-            errors: report.errors,
-            state: "scanning".into(),
+        pending.push(PendingFile {
+            path,
+            path_string,
+            file_size,
+            modified_ns,
         });
     }
 
+    if !report.cancelled && !pending.is_empty() {
+        let artwork_cache = ArtworkCache::new(artwork_dir);
+        let workers = std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(1)
+            .clamp(1, MAX_SCAN_WORKERS);
+        let mut seen_artwork: HashSet<String> = HashSet::new();
+        for chunk in pending.chunks(SCAN_BATCH_SIZE) {
+            if cancel.load(Ordering::Acquire) {
+                report.cancelled = true;
+                break;
+            }
+            let mut results: Vec<Option<Result<ScannedFile, AppError>>> =
+                (0..chunk.len()).map(|_| None).collect();
+            let worker_count = workers.min(chunk.len());
+            let chunk_size = chunk.len().div_ceil(worker_count);
+            std::thread::scope(|scope| {
+                for (input, output) in chunk.chunks(chunk_size).zip(results.chunks_mut(chunk_size))
+                {
+                    let artwork_cache = &artwork_cache;
+                    scope.spawn(move || {
+                        for (file, slot) in input.iter().zip(output.iter_mut()) {
+                            if cancel.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let result = parse_scanned_file(
+                                &file.path,
+                                file.path_string.clone(),
+                                file.file_size,
+                                file.modified_ns,
+                                artwork_cache,
+                            );
+                            if let Err(error) = &result {
+                                #[cfg(test)]
+                                eprintln!("could not scan {}: {error}", file.path.display());
+                                tracing::warn!(
+                                    path = %file.path.display(),
+                                    error = %error,
+                                    "could not scan audio file"
+                                );
+                            }
+                            *slot = Some(result);
+                        }
+                    });
+                }
+            });
+            let chunk_cancelled = cancel.load(Ordering::Acquire);
+            let (chunk_inserted, completed, chunk_errors) = db.with_connection(|connection| {
+                let transaction = connection.transaction()?;
+                let timestamp = crate::database::timestamp();
+                let mut chunk_inserted = 0u64;
+                let mut completed = 0u64;
+                let mut chunk_errors = 0u64;
+                {
+                    let mut exists = transaction.prepare(EXISTS_TRACK_SQL)?;
+                    let mut insert = transaction.prepare(UPSERT_TRACK_SQL)?;
+                    let mut artwork = transaction.prepare(UPSERT_ARTWORK_SQL)?;
+                    for result in results.iter_mut().flatten() {
+                        completed += 1;
+                        match result {
+                            Ok(file) => match write_scanned_file(
+                                &mut exists,
+                                &mut insert,
+                                &mut artwork,
+                                file,
+                                &root_string,
+                                &mut seen_artwork,
+                                &timestamp,
+                            ) {
+                                Ok(inserted) => {
+                                    if inserted {
+                                        chunk_inserted += 1;
+                                    }
+                                }
+                                Err(error) => {
+                                    chunk_errors += 1;
+                                    tracing::warn!(
+                                        path = %file.path,
+                                        error = %error,
+                                        "could not save scanned audio file"
+                                    );
+                                }
+                            },
+                            Err(_) => chunk_errors += 1,
+                        }
+                    }
+                }
+                transaction.commit()?;
+                Ok((chunk_inserted, completed, chunk_errors))
+            })?;
+            report.inserted += chunk_inserted;
+            report.updated += completed.saturating_sub(chunk_inserted + chunk_errors);
+            report.errors += chunk_errors;
+            report.scanned += completed;
+            progress(ScanProgress {
+                folder: root_string.clone(),
+                scanned: report.scanned,
+                total: Some(total),
+                errors: report.errors,
+                state: "scanning".into(),
+            });
+            if chunk_cancelled {
+                report.cancelled = true;
+                break;
+            }
+        }
+    }
+
     if !report.cancelled {
+        let missing: Vec<String> = existing
+            .keys()
+            .filter(|path| !seen.contains(*path))
+            .cloned()
+            .collect();
         report.removed = db.with_connection(|connection| {
-            let existing = {
-                let mut statement =
-                    connection.prepare("SELECT path FROM tracks WHERE folder_path = ?1")?;
-                let paths = statement.query_map([&root_string], |row| row.get::<_, String>(0))?;
-                paths.collect::<Result<HashSet<_>, _>>()?
-            };
-            let missing: Vec<String> = existing.difference(&seen).cloned().collect();
             let transaction = connection.transaction()?;
-            for path in &missing {
-                transaction.execute("DELETE FROM tracks WHERE path = ?1", [path])?;
+            {
+                let mut statement = transaction.prepare("DELETE FROM tracks WHERE path = ?1")?;
+                for path in &missing {
+                    statement.execute([path])?;
+                }
             }
             transaction.commit()?;
             Ok(missing.len() as u64)
@@ -202,143 +633,44 @@ pub fn import_file(
         crate::util::fs::simplify(root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
     let root_string = root.to_string_lossy().to_string();
     db.add_folder(&root_string)?;
-    scan_file(db, &path, &root_string, &artwork_dir)?;
+    let metadata = std::fs::metadata(&path)?;
+    let (file_size, modified_ns) = file_size_and_modified(&metadata)?;
+    let path_string = path.to_string_lossy().to_string();
+    let artwork_cache = ArtworkCache::new(artwork_dir);
+    let parsed = parse_scanned_file(
+        &path,
+        path_string.clone(),
+        file_size,
+        modified_ns,
+        &artwork_cache,
+    )?;
     db.with_connection(|connection| {
-        connection.execute(
+        let transaction = connection.transaction()?;
+        let timestamp = crate::database::timestamp();
+        let mut seen_artwork = HashSet::new();
+        {
+            let mut exists = transaction.prepare(EXISTS_TRACK_SQL)?;
+            let mut insert = transaction.prepare(UPSERT_TRACK_SQL)?;
+            let mut artwork = transaction.prepare(UPSERT_ARTWORK_SQL)?;
+            write_scanned_file(
+                &mut exists,
+                &mut insert,
+                &mut artwork,
+                &parsed,
+                &root_string,
+                &mut seen_artwork,
+                &timestamp,
+            )?;
+        }
+        transaction.execute(
             "UPDATE folders SET status = 'ready', last_scan_at = ?1 WHERE path = ?2",
-            rusqlite::params![crate::database::timestamp(), root_string],
+            rusqlite::params![timestamp, root_string],
         )?;
+        transaction.commit()?;
         Ok(())
     })?;
-    let id = hex::encode(Sha256::digest(path.to_string_lossy().as_bytes()));
-    db.track(&id)
-}
-
-fn scan_file(db: &Database, path: &Path, root: &str, artwork_dir: &Path) -> Result<bool, AppError> {
-    let metadata = std::fs::metadata(path)?;
-    let modified_ns = metadata
-        .modified()
-        .unwrap_or(std::time::UNIX_EPOCH)
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let modified_ns = i64::try_from(modified_ns.min(i64::MAX as u128)).unwrap_or(i64::MAX);
-    let path_string = path.to_string_lossy().to_string();
-    let file_size = i64::try_from(metadata.len())
-        .map_err(|_| AppError::invalid_input("Audio file exceeds the supported size"))?;
-    let unchanged = db.with_connection(|connection| {
-        Ok(connection.query_row("SELECT EXISTS(SELECT 1 FROM tracks WHERE path = ?1 AND file_size = ?2 AND modified_ns = ?3)", rusqlite::params![path_string, file_size, modified_ns], |row| row.get::<_, bool>(0))?)
-    })?;
-    if unchanged {
-        return Ok(false);
-    }
-
-    let tagged = lofty::read_from_path(path)
-        .map_err(|error| AppError::internal(format!("Could not read audio metadata: {error}")))?;
-    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-    let fallback_title = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("Unknown track")
-        .replace(['_', '-'], " ");
-    let parent = path
-        .parent()
-        .and_then(|value| value.file_name())
-        .and_then(|value| value.to_str())
-        .unwrap_or("Unknown album");
-    let text = |key: ItemKey| {
-        tag.and_then(|tag| tag.get_string(key))
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-    };
-    let title = text(ItemKey::TrackTitle).unwrap_or(fallback_title);
-    let artist = text(ItemKey::TrackArtist).unwrap_or_else(|| "Unknown artist".into());
-    let album = text(ItemKey::AlbumTitle).unwrap_or_else(|| parent.to_string());
-    let album_artist = text(ItemKey::AlbumArtist).unwrap_or_else(|| artist.clone());
-    let genre = tag
-        .and_then(|tag| tag.genre())
-        .map(|value| value.into_owned());
-    let track_number = tag.and_then(|tag| tag.track()).unwrap_or(0);
-    let disc_number = tag.and_then(|tag| tag.disk()).unwrap_or(0);
-    let year = tag
-        .and_then(|tag| tag.get_string(ItemKey::Year))
-        .and_then(|value| value.get(..4)?.parse::<u32>().ok());
-    let duration_ms = tagged
-        .properties()
-        .duration()
-        .as_millis()
-        .min(i64::MAX as u128) as i64;
-    let artwork_hash = tag
-        .and_then(|tag| {
-            tag.get_picture_type(PictureType::CoverFront)
-                .or_else(|| tag.pictures().first())
-        })
-        .map(|picture| picture.data())
-        .filter(|data| !data.is_empty())
-        .map(|data| cache_artwork(db, artwork_dir, data))
-        .transpose()?;
     let id = hex::encode(Sha256::digest(path_string.as_bytes()));
-    let inserted = db.with_connection(|connection| {
-        let exists = connection.query_row("SELECT EXISTS(SELECT 1 FROM tracks WHERE path = ?1)", [&path_string], |row| row.get::<_, bool>(0))?;
-        connection.execute(r#"INSERT INTO tracks(id, path, folder_path, file_size, modified_ns, title, artist, album, album_artist, track_number, disc_number, year, genre, duration_ms, artwork_hash, added_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
-            ON CONFLICT(path) DO UPDATE SET file_size=excluded.file_size, modified_ns=excluded.modified_ns, title=excluded.title, artist=excluded.artist, album=excluded.album, album_artist=excluded.album_artist, track_number=excluded.track_number, disc_number=excluded.disc_number, year=excluded.year, genre=excluded.genre, duration_ms=excluded.duration_ms, artwork_hash=excluded.artwork_hash, updated_at=excluded.updated_at"#,
-            rusqlite::params![id, path_string, root, file_size, modified_ns, title, artist, album, album_artist, track_number, disc_number, year, genre, duration_ms, artwork_hash, crate::database::timestamp()])?;
-        Ok(!exists)
-    })?;
-    Ok(inserted)
-}
-
-fn cache_artwork(db: &Database, directory: &Path, bytes: &[u8]) -> Result<String, AppError> {
-    let hash = hex::encode(Sha256::digest(bytes));
-    let destination = directory.join(format!("{hash}.webp"));
-    let image = if destination.exists() {
-        None
-    } else {
-        Some(image::load_from_memory(bytes).map_err(|error| {
-            AppError::internal(format!("Could not decode embedded artwork: {error}"))
-        })?)
-    };
-    if let Some(image) = image {
-        let thumbnail = image.thumbnail(640, 640);
-        let temporary = directory.join(format!(".{hash}.tmp"));
-        {
-            let mut file = std::fs::File::create(&temporary)?;
-            thumbnail
-                .write_to(&mut file, image::ImageFormat::WebP)
-                .map_err(|error| AppError::internal(format!("Could not cache artwork: {error}")))?;
-            file.flush()?;
-        }
-        std::fs::rename(&temporary, &destination)?;
-    }
-    let (width, height) = image::image_dimensions(&destination).unwrap_or((0, 0));
-    db.cache_artwork(
-        &hash,
-        &destination.to_string_lossy(),
-        width,
-        height,
-        std::fs::metadata(&destination)?.len(),
-    )?;
-    Ok(hash)
-}
-
-fn audio_files(root: &Path) -> Vec<std::path::PathBuf> {
-    WalkDir::new(root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_file())
-        .map(|entry| entry.into_path())
-        .filter(|path| {
-            path.extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| {
-                    EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
-                })
-        })
-        .collect()
+    db.track(&id)
 }
 
 #[cfg(test)]

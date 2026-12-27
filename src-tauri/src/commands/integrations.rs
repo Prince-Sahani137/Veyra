@@ -1,10 +1,15 @@
 //! Settings and status for Discord Rich Presence, the tray and OS media controls.
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::state::AppState;
-#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+))]
 use crate::state::DISCORD_ENABLED_KEY;
 use crate::util::error::AppError;
 
@@ -26,7 +31,8 @@ pub struct IntegrationsStatus {
     pub discord: DiscordInfo,
     pub tray_available: bool,
     pub close_to_tray: bool,
-    /// MPRIS on Linux, system media transport controls on Windows.
+    /// MPRIS on Linux, system media transport controls on Windows, Now Playing
+    /// on macOS.
     pub media_controls_active: bool,
     /// Keyring backend used for provider tokens, e.g. `secret-service`.
     pub credential_backend: String,
@@ -37,8 +43,11 @@ fn flag(state: &AppState, key: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn integrations_status(state: State<'_, AppState>) -> IntegrationsStatus {
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+pub fn integrations_status(app: AppHandle, state: State<'_, AppState>) -> IntegrationsStatus {
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    let _ = &app;
+
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     let (discord, media_controls_active, tray_available) = {
         use crate::discord::Status;
         let status = match state.discord.as_ref().map(|d| d.status()) {
@@ -46,15 +55,18 @@ pub fn integrations_status(state: State<'_, AppState>) -> IntegrationsStatus {
             Some(Status::Disconnected) => "disconnected",
             _ => "disabled",
         };
+        let configured = state.discord.is_some();
         (
             DiscordInfo {
                 supported: true,
-                configured: state.discord.is_some(),
-                enabled: flag(&state, DISCORD_ENABLED_KEY),
+                configured,
+                enabled: configured && flag(&state, DISCORD_ENABLED_KEY),
                 status,
             },
             state.media.get().is_some(),
-            true,
+            // Report the real tray/menu-bar icon: initialisation can fail on
+            // Linux (missing AppIndicator) and we must not claim it exists.
+            app.tray_by_id("veyra").is_some(),
         )
     };
 
@@ -81,20 +93,6 @@ pub fn integrations_status(state: State<'_, AppState>) -> IntegrationsStatus {
             false,
         )
     };
-
-    // macOS has no MPRIS/SMTC and no tray, but native Now Playing and media
-    // keys are live once `setup_macos_media_controls` has installed them.
-    #[cfg(target_os = "macos")]
-    let (discord, media_controls_active, tray_available) = (
-        DiscordInfo {
-            supported: false,
-            configured: false,
-            enabled: false,
-            status: "disabled",
-        },
-        state.media.get().is_some(),
-        false,
-    );
 
     #[cfg(not(any(
         target_os = "linux",
@@ -130,7 +128,7 @@ pub fn integrations_set(
     close_to_tray: Option<bool>,
 ) -> Result<(), AppError> {
     if let Some(enabled) = discord_enabled {
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
             let discord = state.discord.as_ref().ok_or_else(|| {
                 AppError::unsupported(
@@ -156,7 +154,12 @@ pub fn integrations_set(
                 .set_setting(DISCORD_ENABLED_KEY, if enabled { "true" } else { "false" })?;
         }
 
-        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "android"
+        )))]
         {
             let _ = enabled;
             return Err(AppError::unsupported(

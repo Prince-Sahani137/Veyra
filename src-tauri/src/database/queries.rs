@@ -136,6 +136,14 @@ impl Database {
             if filter.queue_only == Some(true) {
                 sql.push_str(" JOIN (SELECT DISTINCT track_id FROM queue_entries) queued ON queued.track_id = t.id");
             }
+            if let Some(ids) = &filter.ids {
+                if ids.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let placeholders = vec!["?"; ids.len()].join(",");
+                predicates.push(format!("t.id IN ({placeholders})"));
+                values.extend(ids.iter().cloned().map(rusqlite::types::Value::Text));
+            }
         }
         if !predicates.is_empty() {
             sql.push_str(" WHERE ");
@@ -165,6 +173,41 @@ impl Database {
                 error => error.into(),
             })
         })
+    }
+
+    /// Fetches many library tracks in batched `IN` queries. Used when a play
+    /// context replaces the queue, where one query per row turned a large
+    /// library click into thousands of round-trips through the database mutex.
+    pub fn tracks_by_ids(
+        &self,
+        track_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, LibraryTrack>, AppError> {
+        let mut unique = std::collections::HashSet::with_capacity(track_ids.len());
+        let ids: Vec<&str> = track_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| unique.insert(*id))
+            .collect();
+        let mut tracks = std::collections::HashMap::with_capacity(ids.len());
+        if ids.is_empty() {
+            return Ok(tracks);
+        }
+        self.with_connection(|db| {
+            for chunk in ids.chunks(500) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let mut statement = db.prepare(&format!(
+                    "SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id IN ({placeholders})"
+                ))?;
+                let rows = statement
+                    .query_map(rusqlite::params_from_iter(chunk.iter().copied()), map_track)?;
+                for row in rows {
+                    let track = row?;
+                    tracks.insert(track.id.clone(), track);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(tracks)
     }
 }
 

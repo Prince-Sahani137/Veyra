@@ -14,7 +14,8 @@
 //! `plugins/veyra-android` changes, these two function names must change too.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
 
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
@@ -31,6 +32,7 @@ use crate::util::error::AppError;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static CONTROLLER: OnceLock<AppController> = OnceLock::new();
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
+static DISCORD_SYNCED: AtomicBool = AtomicBool::new(false);
 
 struct Bridge {
     vm: JavaVM,
@@ -163,24 +165,67 @@ pub fn open_url(url: &str) -> Result<(), AppError> {
 }
 
 /// Runs the embedded yt-dlp with the same arguments the desktop executable gets
-/// and returns its stdout. Mirrors `ytmusic::run`: a non-zero exit becomes an
-/// error carrying yt-dlp's last stderr line. Python runs on its own thread so a
-/// stuck extraction can be abandoned when `timeout` passes.
+/// and returns its stdout. A single bounded worker owns the serialized Python
+/// interpreter: when a call times out the worker is not duplicated (which would
+/// pile up blocked threads behind Python's lock), and new calls fail fast until
+/// it finishes.
 pub fn ytdlp_run(args: &[&str], timeout: Duration) -> Result<String, AppError> {
-    let bridge = bridge()?;
-    let owned: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("veyra-ytdlp".into())
-        .spawn(move || {
-            let _ = sender.send(bridge.run_ytdlp(&owned));
-        })
-        .map_err(|error| AppError::internal(format!("could not start yt-dlp: {error}")))?;
-    let json = match receiver.recv_timeout(timeout) {
-        Ok(result) => result.map_err(jni_failure)?,
-        Err(_) => return Err(AppError::network("yt-dlp did not respond in time.")),
+    let _ = bridge()?;
+    struct Job {
+        args: Vec<String>,
+        reply: mpsc::Sender<Result<String, AppError>>,
+    }
+    static WORKER: OnceLock<Result<mpsc::SyncSender<Job>, String>> = OnceLock::new();
+    let worker = match WORKER.get_or_init(|| {
+        // Rendezvous channel: one in-flight call at most, no queued backlog.
+        let (sender, receiver) = mpsc::sync_channel::<Job>(0);
+        std::thread::Builder::new()
+            .name("veyra-ytdlp".into())
+            .spawn(move || {
+                while let Ok(job) = receiver.recv() {
+                    let result = match bridge() {
+                        Ok(bridge) => bridge
+                            .run_ytdlp(&job.args)
+                            .map_err(jni_failure)
+                            .and_then(|json| parse_ytdlp_output(&json)),
+                        Err(error) => Err(error),
+                    };
+                    let _ = job.reply.send(result);
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(sender)
+    }) {
+        Ok(sender) => sender,
+        Err(message) => {
+            return Err(AppError::internal(format!(
+                "could not start yt-dlp worker: {message}"
+            )))
+        }
     };
-    parse_ytdlp_output(&json)
+
+    let (sender, receiver) = mpsc::channel();
+    let owned = args.iter().map(|arg| (*arg).to_owned()).collect();
+    match worker.try_send(Job {
+        args: owned,
+        reply: sender,
+    }) {
+        Ok(()) => {}
+        Err(mpsc::TrySendError::Full(_)) => {
+            return Err(AppError::network(
+                "yt-dlp is still busy with the previous request.",
+            ))
+        }
+        Err(mpsc::TrySendError::Disconnected(_)) => {
+            return Err(AppError::internal(
+                "the yt-dlp worker stopped unexpectedly.",
+            ))
+        }
+    }
+    match receiver.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(_) => Err(AppError::network("yt-dlp did not respond in time.")),
+    }
 }
 
 fn parse_ytdlp_output(json: &str) -> Result<String, AppError> {
@@ -234,7 +279,10 @@ pub fn discord_set_enabled(enabled: bool) -> Result<(), AppError> {
         )
         .map_err(jni_failure)?
     {
-        true => Ok(()),
+        true => {
+            DISCORD_SYNCED.store(true, Ordering::Release);
+            Ok(())
+        }
         false => Err(AppError::unsupported(
             "The local Discord Social SDK AAR is missing or could not be initialized.",
         )),
@@ -258,10 +306,15 @@ pub fn secret_set(key: &str, value: &str) -> Result<(), AppError> {
 }
 
 pub fn secret_delete(key: &str) -> Result<(), AppError> {
-    bridge()?
+    match bridge()?
         .call_bool("secretDelete", &[key])
-        .map(|_| ())
-        .map_err(jni_failure)
+        .map_err(jni_failure)?
+    {
+        true => Ok(()),
+        false => Err(AppError::internal(
+            "The Android Keystore could not delete the credential.",
+        )),
+    }
 }
 
 /// Mirrors the engine state into the Android media session. Called on state
@@ -276,20 +329,26 @@ pub fn publish(snapshot: &PlayerSnapshot) {
         .as_ref()
         .and_then(|track| track.artwork_url.as_deref())
         .and_then(|url| artwork_source(app, url));
-    // Reapply the saved opt-in value on player state changes as well as on
-    // Settings changes. This covers startup ordering around the Android JNI load.
-    let enabled = app
-        .state::<AppState>()
-        .database
-        .setting(crate::state::DISCORD_ENABLED_KEY)
-        .ok()
-        .flatten()
-        .as_deref()
-        == Some("true");
-    let _ = bridge.call_bool(
-        "setDiscordEnabled",
-        &[if enabled { "true" } else { "false" }],
-    );
+    // Reapply the saved opt-in value once after startup, or after a failed
+    // attempt (SDK not initialized yet). Settings changes go through
+    // `discord_set_enabled` directly instead of reading the DB on every publish.
+    if !DISCORD_SYNCED.load(Ordering::Acquire) {
+        let enabled = app
+            .state::<AppState>()
+            .database
+            .setting(crate::state::DISCORD_ENABLED_KEY)
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("true");
+        if !enabled
+            || bridge
+                .call_bool("setDiscordEnabled", &["true"])
+                .unwrap_or(false)
+        {
+            DISCORD_SYNCED.store(true, Ordering::Release);
+        }
+    }
 
     send(bridge, &session_payload::build(snapshot, artwork));
 }

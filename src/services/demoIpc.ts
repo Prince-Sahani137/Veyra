@@ -47,7 +47,7 @@ export function createDemoIpcTransport(): IpcTransport {
       case "library_tracks": {
         const input = args as CommandMap["library_tracks"]["args"];
         const filter = input.filter ?? {};
-        const list = TRACKS.flatMap((track) => backendTrack(track.id) ?? []).filter((track) => matches(track, input.query) && (!filter.artist || track.artist === filter.artist) && (!filter.album || track.album === filter.album) && (!filter.albumArtist || track.albumArtist === filter.albumArtist) && (!filter.genre || track.genre === filter.genre) && (!filter.year || track.year === filter.year) && (!filter.liked || liked.has(track.id)) && (!filter.queueOnly || queue.includes(track.id)));
+        const list = TRACKS.flatMap((track) => backendTrack(track.id) ?? []).filter((track) => matches(track, input.query) && (!filter.artist || track.artist === filter.artist) && (!filter.album || track.album === filter.album) && (!filter.albumArtist || track.albumArtist === filter.albumArtist) && (!filter.genre || track.genre === filter.genre) && (!filter.year || track.year === filter.year) && (!filter.liked || liked.has(track.id)) && (!filter.queueOnly || queue.includes(track.id)) && (!filter.ids || filter.ids.includes(track.id)));
         const sort = input.sort ?? "title";
         list.sort((a, b) => sort === "artist" ? a.artist.localeCompare(b.artist) || a.album.localeCompare(b.album) || a.trackNumber - b.trackNumber : sort === "album" ? a.album.localeCompare(b.album) || a.trackNumber - b.trackNumber : sort === "duration" ? b.durationMs - a.durationMs : sort === "recent" ? b.addedAt.localeCompare(a.addedAt) : sort === "plays" ? b.playCount - a.playCount : a.title.localeCompare(b.title));
         const page = input.page ?? 1;
@@ -126,7 +126,7 @@ export function createDemoIpcTransport(): IpcTransport {
       case "import_cancel":
       case "import_rematch":
         throw new IpcError("UNSUPPORTED", "Playlist import needs the desktop app.");
-      case "provider_set_client_id": case "provider_search": case "provider_enrich_tracks": case "provider_prefetch_stream": case "provider_download_track": case "provider_set_enabled": case "provider_ytdlp_options": case "provider_set_ytdlp_options": case "provider_discover": case "player_play_provider_track": case "spotify_auth_start": case "spotify_disconnect": case "spotify_remote_state": case "spotify_remote_control": case "integrations_set":
+      case "provider_set_client_id": case "provider_search": case "provider_enrich_tracks": case "provider_prefetch_stream": case "provider_download_track": case "provider_set_enabled": case "provider_ytdlp_options": case "provider_set_ytdlp_options": case "provider_discover": case "player_play_provider_track": case "spotify_auth_start": case "spotify_disconnect": case "spotify_remote_state": case "spotify_remote_control": case "integrations_set": case "desktop_backdrop":
         throw new IpcError("UNSUPPORTED", "This needs the desktop app; the browser preview cannot reach providers or the OS.");
       default: { const exhaustive: never = command; throw new IpcError("UNAVAILABLE", `Demo command ${String(exhaustive)} is not implemented.`); }
     }

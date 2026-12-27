@@ -3,7 +3,6 @@
 //! This module is compiled only for macOS. Linux MPRIS and Windows SMTC keep
 //! using the existing media::integration implementation unchanged.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,7 +39,7 @@ impl MacOSMediaIntegration {
         // Tauri's native AppKit application loop is already running here.
         let mut controls = MediaControls::new(PlatformConfig {
             dbus_name: "veyra",
-            display_name: "Veyra",
+            display_name: crate::config::identity::APP_NAME,
             hwnd: None,
         })
         .map_err(|error| {
@@ -123,27 +122,9 @@ impl MacOSMediaIntegration {
 }
 
 fn is_publishable_cover(url: &str) -> bool {
-    // file:// URLs are generated below from Veyra's own validated artwork cache
+    // file:// URLs are generated from Veyra's own validated artwork cache
     // path; arbitrary file URLs never pass through that resolver.
     url.starts_with("https://") || url.starts_with("file://")
-}
-
-/// Convert only Veyra's own content-hash artwork URLs into local file URLs.
-pub(crate) fn artwork_url_for_now_playing(
-    url: &str,
-    artwork_file: impl Fn(&str) -> PathBuf,
-) -> Option<String> {
-    if url.starts_with("https://") {
-        return Some(url.to_owned());
-    }
-
-    let hash = super::session_payload::artwork_hash(url)?;
-    let path = artwork_file(hash);
-    if !path.is_file() {
-        return None;
-    }
-
-    url::Url::from_file_path(path).ok().map(String::from)
 }
 
 fn playback_for(snapshot: &PlayerSnapshot) -> MediaPlayback {
@@ -292,41 +273,5 @@ mod tests {
         );
         assert_eq!(command_for(&MediaControlEvent::SetVolume(0.5)), None);
         assert_eq!(command_for(&MediaControlEvent::SetShuffle(true)), None);
-    }
-
-    #[test]
-    fn artwork_resolver_only_accepts_https_and_veyra_cache_urls() {
-        let hash = "a".repeat(64);
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let artwork = directory
-            .path()
-            .join("Application Support")
-            .join(format!("{hash}.webp"));
-        std::fs::create_dir_all(artwork.parent().expect("artwork parent")).unwrap();
-        std::fs::write(&artwork, b"webp fixture").unwrap();
-        let lookup = |_: &str| artwork.clone();
-
-        let local = artwork_url_for_now_playing(&format!("veyra://artwork/{hash}"), lookup)
-            .expect("local artwork URL");
-        assert!(local.starts_with("file://"));
-        assert!(local.contains("Application%20Support"));
-        assert_eq!(
-            artwork_url_for_now_playing(
-                "https://i.ytimg.com/vi/example/hqdefault.jpg",
-                |_| unreachable!("remote artwork must not query the local cache")
-            )
-            .as_deref(),
-            Some("https://i.ytimg.com/vi/example/hqdefault.jpg")
-        );
-        assert_eq!(
-            artwork_url_for_now_playing("file:///etc/passwd", |_| unreachable!()),
-            None
-        );
-        assert_eq!(
-            artwork_url_for_now_playing(&format!("veyra://artwork/{}", "b".repeat(64)), |_| {
-                directory.path().join("missing.webp")
-            }),
-            None
-        );
     }
 }

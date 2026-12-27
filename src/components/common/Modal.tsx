@@ -77,7 +77,7 @@ export function Modal({ open, onClose, title, description, children, footer }: M
           transition={{ duration: reduceMotion ? 0 : 0.16 }}
         >
           <div
-            className="absolute inset-0 bg-black/55 backdrop-blur-[2px]"
+            className="modal-scrim absolute inset-0"
             onClick={onClose}
             aria-hidden
           />
@@ -91,7 +91,7 @@ export function Modal({ open, onClose, title, description, children, footer }: M
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: reduceMotion ? 1 : 0, y: reduceMotion ? 0 : 6, scale: reduceMotion ? 1 : 0.99 }}
             transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.22, 0.61, 0.36, 1] }}
-            className="glass-panel iris-sheen relative w-full max-w-[460px] overflow-hidden rounded-[20px] p-6 shadow-float outline-none"
+            className="glass-panel relative w-full max-w-[460px] overflow-hidden rounded-[16px] p-6 shadow-float outline-none"
           >
             <div className="flex items-start justify-between gap-4">
               <div>

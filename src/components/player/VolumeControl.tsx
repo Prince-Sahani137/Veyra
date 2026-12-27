@@ -6,11 +6,13 @@ import { usePlayerStore } from "@/stores/playerStore";
 import { useUiStore } from "@/stores/uiStore";
 
 export function VolumeControl() {
-  const snapshot = usePlayerStore((state) => state.snapshot);
+  const track = usePlayerStore((state) => state.snapshot.track);
+  const snapshotVolume = usePlayerStore((state) => state.snapshot.volume);
+  const snapshotMuted = usePlayerStore((state) => state.snapshot.muted);
   const preferenceVolume = useUiStore((state) => state.volume);
   const preferenceMuted = useUiStore((state) => state.muted);
-  const volume = snapshot.track ? snapshot.volume : preferenceVolume;
-  const muted = snapshot.track ? snapshot.muted : preferenceMuted;
+  const volume = track ? snapshotVolume : preferenceVolume;
+  const muted = track ? snapshotMuted : preferenceMuted;
   const setVolume = usePlayerStore((state) => state.setVolume);
   const toggleMuted = usePlayerStore((state) => state.toggleMuted);
   const level = muted ? 0 : volume;

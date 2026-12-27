@@ -34,16 +34,19 @@ export function MobileQueueScreen() {
   const shuffleQueue = useLibraryStore((state) => state.shuffleQueue);
   const hydrateSocial = useLibraryStore((state) => state.hydrateSocial);
   const playQueue = usePlayerStore((state) => state.playQueue);
-  const snapshot = usePlayerStore((state) => state.snapshot);
+  const current = usePlayerStore((state) => state.snapshot.track);
+  const status = usePlayerStore((state) => state.snapshot.status);
+  const source = usePlayerStore((state) => state.snapshot.source);
   const setNowPlayingOpen = useUiStore((state) => state.setNowPlayingOpen);
   const [saving, setSaving] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(40);
 
   const entries = queue.data?.entries ?? [];
+  const visibleEntries = entries.slice(0, visibleCount);
   const currentIndex = queue.data?.currentIndex ?? null;
   const total = entries.reduce((sum, entry) => sum + entry.durationMs, 0);
-  const current = snapshot.track;
-  const playing = snapshot.status === "playing" || snapshot.status === "buffering";
+  const playing = status === "playing" || status === "buffering";
 
   const handleShuffle = async () => {
     if (entries.length <= 1) return;
@@ -172,13 +175,13 @@ export function MobileQueueScreen() {
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="stitch-title-md truncate">{current?.title ?? "Nothing playing"}</span>
             <span className="stitch-body-sm truncate">
-              {current ? `${current.artist}${snapshot.source ? ` · ${snapshot.source}` : ""}` : "Pick a song to start the queue"}
+              {current ? `${current.artist}${source ? ` · ${source}` : ""}` : "Pick a song to start the queue"}
             </span>
           </span>
           {current ? (
             <span className="flex shrink-0 items-center gap-2 text-accent">
               {playing && <Equalizer />}
-              <span className="stitch-mono-sm text-accent">{formatClock(snapshot.positionMs)}</span>
+              <QueueClock />
             </span>
           ) : null}
         </button>
@@ -234,7 +237,7 @@ export function MobileQueueScreen() {
           />
         ) : (
           <ul className="flex flex-col gap-1">
-            {entries.map((entry, index) => {
+            {visibleEntries.map((entry, index) => {
               const isCurrent = currentIndex === index;
               return (
                 <li key={`${entry.trackId}-${index}`} aria-current={isCurrent ? "true" : undefined}>
@@ -276,6 +279,15 @@ export function MobileQueueScreen() {
             })}
           </ul>
         )}
+        {entries.length > visibleCount && (
+          <button
+            type="button"
+            onClick={() => setVisibleCount((count) => Math.min(entries.length, count + 40))}
+            className="stitch-glass-chip mx-auto"
+          >
+            Show more ({entries.length - visibleCount} remaining)
+          </button>
+        )}
         {entries.length > 0 && (
           <p className="stitch-caption-3 flex items-center gap-1.5">
             <SymbolIcon name="info" className="text-[14px]" />
@@ -300,4 +312,9 @@ export function MobileQueueScreen() {
       </Modal>
     </MobileScreen>
   );
+}
+
+function QueueClock() {
+  const positionMs = usePlayerStore((state) => state.snapshot.positionMs);
+  return <span className="stitch-mono-sm text-accent">{formatClock(positionMs)}</span>;
 }

@@ -9,6 +9,7 @@ import { usePlayerStore } from "@/stores/playerStore";
 import { playerService } from "@/services/player";
 import type { PlayRef, TrackSummary } from "@/types/models";
 import { isDemoEnabled, isTauri } from "@/utils/env";
+import { parseTimestampMs } from "@/utils/format";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const AUTOPLAY_LIMIT = 10;
@@ -29,7 +30,7 @@ export async function autoplayCandidates(last: TrackSummary | null): Promise<str
   const now = Date.now();
   const recent = new Set(
     history
-      .filter((entry) => entry.trackId && now - Date.parse(entry.playedAt) < DAY_MS)
+      .filter((entry) => entry.trackId && now - parseTimestampMs(entry.playedAt) < DAY_MS)
       .map((entry) => entry.trackId as string),
   );
   const pool = tracks.filter((track) => track.id !== last.id && !recent.has(track.id));

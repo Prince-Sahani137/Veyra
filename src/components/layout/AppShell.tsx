@@ -8,6 +8,7 @@ import { LoadingState } from "@/components/common/LoadingState";
 import { Toaster } from "@/components/common/Toaster";
 import { MobileChrome } from "@/components/mobile/MobileChrome";
 import { KeyboardShortcuts } from "@/components/layout/KeyboardShortcuts";
+import { AmbientStage } from "@/components/layout/AmbientStage";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TitleBar } from "@/components/layout/TitleBar";
 import { MobileNowPlaying } from "@/components/player/MobileNowPlaying";
@@ -15,7 +16,7 @@ import { NowPlaying } from "@/components/player/NowPlaying";
 import { PlayerBar } from "@/components/player/PlayerBar";
 import { QueuePanel } from "@/components/player/QueuePanel";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { usePlayerState } from "@/hooks/usePlayerState";
+import { usePlayerEngine, PlayerPositionTicker } from "@/hooks/usePlayerState";
 import { useAutoplay } from "@/hooks/useAutoplay";
 import { useLibrarySync } from "@/hooks/useLibraryData";
 import { useUiStore } from "@/stores/uiStore";
@@ -52,7 +53,7 @@ export function AppShell() {
   const fullBleed = mobile && stitchRoute;
 
   // One subscription for the whole shell: navigation never remounts the player.
-  usePlayerState();
+  usePlayerEngine();
   useAutoplay();
   useLibrarySync();
 
@@ -84,15 +85,17 @@ export function AppShell() {
 
   return (
     <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>
-      <div data-mobile-ui={mobile ? "true" : undefined} className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
+      <div data-mobile-ui={mobile ? "true" : undefined} className={`app-shell relative flex h-dvh flex-col overflow-hidden text-ink ${mobile ? "bg-canvas" : ""}`}>
+      {!mobile && <AmbientStage />}
+      <PlayerPositionTicker />
       <KeyboardShortcuts />
 
-      <div className="flex min-h-0 flex-1">
+      <div className="app-shell-body relative z-10 flex min-h-0 flex-1">
         <Sidebar />
-        <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+        <section className="app-content flex min-w-0 flex-1 flex-col overflow-hidden">
           {!mobile && <TitleBar />}
-          <main ref={main} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            <div className={`mx-auto w-full max-w-[1440px] pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] md:pb-14 ${fullBleed ? "" : "px-5 sm:px-6"} ${mobile ? "pt-[calc(1rem+env(safe-area-inset-top,0px))]" : "pt-6"}`}>
+          <main id="main-scroll" ref={main} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <div className={`w-full pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] md:pb-14 ${fullBleed ? "" : "px-5 sm:px-6 md:px-8"} ${mobile ? "pt-[calc(1rem+env(safe-area-inset-top,0px))]" : "pt-6"}`}>
               <ErrorBoundary resetKey={location.key}>
                 <DataState>
                   <Suspense fallback={<LoadingState rows={5} />}>

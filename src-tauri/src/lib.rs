@@ -8,7 +8,7 @@ mod commands;
 pub mod config;
 pub mod credentials;
 pub mod database;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub mod discord;
 pub mod events;
 pub mod import;
@@ -55,6 +55,9 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("veyra", |context, request| {
+            if request.uri().path() == commands::DESKTOP_WALLPAPER_PATH {
+                return commands::desktop_wallpaper_response();
+            }
             let hash = request
                 .uri()
                 .path()
@@ -142,11 +145,11 @@ pub fn run() {
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             setup_desktop_integrations(app);
             #[cfg(target_os = "macos")]
-            setup_macos_media_controls(app);
+            setup_macos_integrations(app);
             Ok(())
         })
         .on_window_event(|window, event| {
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<state::AppState>();
                 let close_to_tray = state
@@ -161,7 +164,7 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
             let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
@@ -251,6 +254,7 @@ pub fn run() {
             commands::spotify_remote_control,
             commands::integrations_status,
             commands::integrations_set,
+            commands::desktop_backdrop,
             commands::lyrics_get,
             commands::lyrics_online,
             commands::lyrics_set_online,
@@ -272,10 +276,18 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => {
                 app.state::<state::AppState>().shutdown_integrations();
             }
+            // With "close to tray" the window is hidden, not closed. Clicking
+            // the Dock icon must bring it back on macOS.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => media::show_main_window(app),
+            _ => {}
         });
 }
 
@@ -311,13 +323,18 @@ fn setup_desktop_integrations(app: &mut tauri::App) {
     }
 }
 
-/// Registers macOS Now Playing and Control Center without altering other platforms.
+/// Menu-bar icon and native Now Playing / Control Center integration.
+/// Failures are logged and never prevent the app from starting.
 #[cfg(target_os = "macos")]
-fn setup_macos_media_controls(app: &mut tauri::App) {
+fn setup_macos_integrations(app: &mut tauri::App) {
     use std::sync::Arc;
 
     let controller: Arc<dyn media::PlayerController> =
         Arc::new(media::AppController::new(app.handle().clone()));
+
+    if let Err(error) = media::tray::init(app.handle(), Arc::clone(&controller)) {
+        tracing::warn!(%error, "tray icon unavailable");
+    }
 
     match media::MacOSMediaIntegration::new(controller) {
         Ok(integration) => {

@@ -35,15 +35,12 @@ function MiniPlayer() {
   const track = usePlayerStore((state) => state.snapshot.track);
   const status = usePlayerStore((state) => state.snapshot.status);
   const playing = status === "playing" || status === "buffering";
-  const positionMs = usePlayerStore((state) => state.snapshot.positionMs);
-  const durationMs = usePlayerStore((state) => state.snapshot.durationMs);
   const pending = usePlayerStore((state) => state.pending);
   const toggle = usePlayerStore((state) => state.toggle);
   const next = usePlayerStore((state) => state.next);
   const setNowPlayingOpen = useUiStore((state) => state.setNowPlayingOpen);
 
   if (!track) return null;
-  const percent = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
 
   return (
     <div className={`${MINI_GLASS} relative overflow-hidden rounded-[12px]`}>
@@ -94,9 +91,18 @@ function MiniPlayer() {
           </span>
         </button>
       </div>
-      <div className="absolute inset-x-0 bottom-0 h-[2px] bg-ink/10" aria-hidden>
-        <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
-      </div>
+      <MiniProgress />
+    </div>
+  );
+}
+
+function MiniProgress() {
+  const positionMs = usePlayerStore((state) => state.snapshot.positionMs);
+  const durationMs = usePlayerStore((state) => state.snapshot.durationMs);
+  const percent = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
+  return (
+    <div className="absolute inset-x-0 bottom-0 h-[2px] bg-ink/10" aria-hidden>
+      <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
     </div>
   );
 }

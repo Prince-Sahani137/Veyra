@@ -4,6 +4,7 @@
 //! result. Business logic belongs in `audio/`, `providers/` or `database/`.
 
 mod activity;
+mod desktop;
 mod import;
 mod integrations;
 mod library;
@@ -13,6 +14,7 @@ mod providers;
 mod recommend;
 
 pub use activity::*;
+pub use desktop::*;
 pub use import::*;
 pub use integrations::*;
 pub use library::*;

@@ -31,10 +31,10 @@ export function NowPlaying() {
   const manualReduceMotion = useUiStore((state) => state.reduceMotion);
   const ambientGlow = useUiStore((state) => state.artworkAmbientGlow);
   const reduceMotion = useReducedMotion() || manualReduceMotion;
-  const snapshot = usePlayerStore((state) => state.snapshot);
+  const track = usePlayerStore((state) => state.snapshot.track);
+  const status = usePlayerStore((state) => state.snapshot.status);
   const panel = useRef<HTMLDivElement>(null);
   const [offsetMs, setOffsetMs] = useState(0);
-  const track = snapshot.track;
   const queue = useQuery({ queryKey: libraryKeys.queue(), queryFn: queueService.list, enabled: open });
   const upNext = queue.data ? queue.data.entries[(queue.data.currentIndex ?? -1) + 1] : undefined;
 
@@ -93,7 +93,7 @@ export function NowPlaying() {
                 <h1 className="truncate text-[14px] font-semibold text-ink">{track?.title ?? "Nothing playing"}</h1>
                 <p className="truncate text-[11.5px] text-ink-3">{track?.artist ?? ""}</p>
               </div>
-              <div className="ml-auto flex items-center gap-2 rounded-[12px] border border-line bg-surface px-3 py-1.5">
+              <div className="np-toolbar ml-auto flex items-center gap-2 px-3 py-1.5">
                 <span className="mr-2 hidden text-[12px] font-medium text-ink sm:block">{tab === "lyrics" ? "Lyrics" : "Queue"}</span>
                 <button type="button" aria-label={tab === "lyrics" ? "Show queue" : "Show lyrics"} aria-pressed={tab === "queue"} onClick={() => setTab(tab === "lyrics" ? "queue" : "lyrics")} className="grid h-7 w-7 place-items-center rounded-[6px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
                   {tab === "lyrics" ? <ListMusic size={15} strokeWidth={1.6} aria-hidden /> : <Mic2 size={15} strokeWidth={1.6} aria-hidden />}
@@ -110,13 +110,13 @@ export function NowPlaying() {
             </div>
 
             {/* Cover, title and up next, left */}
-            <section className="hidden min-h-0 flex-col justify-center gap-6 lg:col-start-1 lg:row-start-2 lg:flex">
-              <div className="mx-auto w-full max-w-[400px]">
-                <Artwork src={track?.artworkUrl} alt={track ? `${track.title} artwork` : "No track selected"} priority className="art-frame aspect-square w-full rounded-[22px]" />
+            <section className="hidden min-h-0 flex-col justify-center gap-7 lg:col-start-1 lg:row-start-2 lg:flex">
+              <div className="np-cover mx-auto w-full max-w-[440px]">
+                <Artwork src={track?.artworkUrl} alt={track ? `${track.title} artwork` : "No track selected"} priority className="art-frame aspect-square w-full rounded-[24px]" />
               </div>
-              <div className="mx-auto w-full max-w-[400px]">
-                <p className="truncate text-[26px] font-bold uppercase leading-tight tracking-[-0.01em] text-ink">{track?.title ?? "Nothing playing"}</p>
-                <p className="mt-1 truncate text-[14px] text-ink-2">{track?.artist ?? ""}</p>
+              <div className="mx-auto w-full max-w-[440px]">
+                <p className="truncate text-[30px] font-bold leading-[1.08] tracking-[-0.025em] text-ink">{track?.title ?? "Nothing playing"}</p>
+                <p className="mt-1.5 truncate text-[15px] text-ink-2">{track?.artist ?? ""}</p>
                 {track?.attribution && (
                   <p className="mt-1 truncate text-[10.5px] text-ink-3">
                     {track.licenseUrl ? <a href={track.licenseUrl} target="_blank" rel="noreferrer noopener" className="underline decoration-line-strong underline-offset-2 hover:text-ink-2">{track.attribution}</a> : track.attribution}
@@ -136,11 +136,11 @@ export function NowPlaying() {
             {/* Lyrics or queue, right */}
             <div
               role="tabpanel"
-              className="min-h-0 overflow-y-auto lg:col-start-2 lg:row-start-2"
+              className="np-panel min-h-0 overflow-y-auto px-3 sm:px-5 lg:col-start-2 lg:row-start-2"
               style={tab === "lyrics" ? { WebkitMaskImage: FADE_MASK, maskImage: FADE_MASK } : undefined}
             >
               {tab === "lyrics" ? (
-                <LyricsPanel stage track={track} positionMs={snapshot.positionMs + offsetMs} playing={snapshot.status === "playing"} />
+                <LyricsStage track={track} status={status} offsetMs={offsetMs} />
               ) : (
                 <div className="max-w-[620px] py-4"><QueueList compact /></div>
               )}
@@ -148,7 +148,7 @@ export function NowPlaying() {
           </div>
 
           {/* Transport bar */}
-          <footer className="border-t border-line px-5 pb-4 pt-3 sm:px-8">
+          <footer className="now-playing-dock relative z-10 px-5 pb-4 pt-3 sm:px-8">
             <div className="mx-auto grid w-full max-w-[1200px] grid-cols-[1fr_minmax(0,560px)_1fr] items-center gap-4">
               <div className="flex items-center gap-1">{track && <LikeButton trackId={track.id} size={18} online={track.isLocal ? undefined : summaryToProviderTrack(track)} />}</div>
               <div className="flex flex-col items-center gap-1">
@@ -162,5 +162,21 @@ export function NowPlaying() {
       )}
     </AnimatePresence>,
     document.body,
+  );
+}
+
+/** Keeps the 4 Hz position subscription inside the lyrics pane. */
+function LyricsStage({
+  track,
+  status,
+  offsetMs,
+}: {
+  track: ReturnType<typeof usePlayerStore.getState>["snapshot"]["track"];
+  status: ReturnType<typeof usePlayerStore.getState>["snapshot"]["status"];
+  offsetMs: number;
+}) {
+  const positionMs = usePlayerStore((state) => state.snapshot.positionMs);
+  return (
+    <LyricsPanel stage track={track} positionMs={positionMs + offsetMs} playing={status === "playing"} />
   );
 }

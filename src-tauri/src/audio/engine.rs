@@ -27,9 +27,12 @@ const COMMAND_CAPACITY: usize = 64;
 const JOB_CAPACITY: usize = 4;
 const RING_FRAMES: usize = 480_000; // Ten seconds at 48 kHz; absorbs network stalls on a phone.
 
-/// Initial remote prebuffer. If playback still underruns, the engine grows this
+/// Initial remote prebuffer. Every remote play and seek waits for this much
+/// decoded audio before the first sample reaches the output, so the old 2.5 s
+/// target added a fixed 2.5 s to YouTube/remote start latency. 750 ms absorbs
+/// ordinary network jitter; if playback still underruns, the engine grows the
 /// target geometrically up to the ring's 75% safety ceiling.
-const REMOTE_BUFFER_START_MS: u64 = 2_500;
+const REMOTE_BUFFER_START_MS: u64 = 750;
 /// Audio callbacks are scheduled by the OS. A 100 ms synchronous deadline can
 /// reject a healthy output during scheduling jitter or a device transition.
 const OUTPUT_CALLBACK_ACK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -589,6 +592,7 @@ impl AudioEngine {
                     reopen: None,
                     awaiting_output_ack_since: None,
                     output_ack_recovery_attempted: false,
+                    output_rebuilt_while_paused: false,
                     gapless: true,
                     prebuffer: None,
                     gapless_fallback_since: None,
@@ -690,6 +694,10 @@ struct EngineWorker {
     awaiting_output_ack_since: Option<Instant>,
     /// Prevent endless restart loops if a replacement callback also never runs.
     output_ack_recovery_attempted: bool,
+    /// A recovery completed while playback was paused (for example an Android
+    /// route invalidation during a call). A following focus-gain recovery only
+    /// needs to resume this fresh output instead of rebuilding it again.
+    output_rebuilt_while_paused: bool,
     gapless: bool,
     prebuffer: Option<PrebufferPlan>,
     gapless_fallback_since: Option<Instant>,
@@ -741,20 +749,8 @@ impl EngineWorker {
                     reply.send(Ok(self.publish())).ok();
                 }
                 Ok(EngineCommand::Resume(reply)) => {
-                    if let Some(state) = self.recovery.as_mut() {
-                        state.was_playing = true;
-                    }
-                    if self.snapshot.track.is_some() {
-                        self.shared.playing.store(true, Ordering::Release);
-                        self.snapshot.status =
-                            if self.shared.active_generation.load(Ordering::Acquire)
-                                == self.generation
-                            {
-                                PlaybackStatus::Playing
-                            } else {
-                                PlaybackStatus::Buffering
-                            };
-                    }
+                    self.output_rebuilt_while_paused = false;
+                    self.apply_resume();
                     reply.send(Ok(self.publish())).ok();
                 }
                 Ok(EngineCommand::Stop(reply)) => {
@@ -820,11 +816,24 @@ impl EngineWorker {
                     reply.send(self.set_device(device_id)).ok();
                 }
                 Ok(EngineCommand::RecoverOutput { resume, reply }) => {
-                    self.begin_recovery_with_resume(
-                        "Android audio route changed after an audio-focus transition",
-                        Some(resume),
-                        false,
-                    );
+                    if resume
+                        && self.recovery.is_none()
+                        && self.output_rebuilt_while_paused
+                        && self.snapshot.track.is_some()
+                    {
+                        // Android route invalidation (for example a phone call)
+                        // already forced a disconnect recovery while paused. The
+                        // output is new; rebuilding it again on focus gain would
+                        // cancel the decoder the recovery just opened.
+                        self.output_rebuilt_while_paused = false;
+                        self.apply_resume();
+                    } else {
+                        self.begin_recovery_with_resume(
+                            "Android audio route changed after an audio-focus transition",
+                            Some(resume),
+                            false,
+                        );
+                    }
                     reply.send(Ok(self.publish())).ok();
                 }
                 Ok(EngineCommand::Gapless { enabled, reply }) => {
@@ -857,6 +866,7 @@ impl EngineWorker {
             self.pump_decoder();
             self.drive_recovery();
             self.open_pending_reopen();
+            self.handoff_producer();
             self.check_output_ack_timeout();
             self.refresh_position();
             if self.snapshot.status == PlaybackStatus::Playing
@@ -869,7 +879,15 @@ impl EngineWorker {
                 self.last_position_event = std::time::Instant::now();
             }
             if let Ok(BackendEvent::Disconnected(reason)) = self.backend_events.try_recv() {
-                self.begin_recovery(&reason);
+                if self.snapshot.track.is_none() {
+                    // The idle output can die while the phone sleeps or another
+                    // app holds the audio route. Rebuild it now so the next play
+                    // has a live callback instead of waiting for an ack timeout.
+                    tracing::debug!(%reason, "idle audio output disconnected; rebuilding idle output");
+                    self.restore_idle_output();
+                } else {
+                    self.begin_recovery(&reason);
+                }
             }
         }
         self.stop();
@@ -880,6 +898,22 @@ impl EngineWorker {
     /// Enter bounded recovery without blocking the command loop. The actual
     /// attempts are driven from `drive_recovery`, which leaves the worker free
     /// to answer commands between attempts.
+    /// Resume playback on the existing output after a pause or a focus return.
+    fn apply_resume(&mut self) {
+        if let Some(state) = self.recovery.as_mut() {
+            state.was_playing = true;
+        }
+        if self.snapshot.track.is_some() {
+            self.shared.playing.store(true, Ordering::Release);
+            self.snapshot.status =
+                if self.shared.active_generation.load(Ordering::Acquire) == self.generation {
+                    PlaybackStatus::Playing
+                } else {
+                    PlaybackStatus::Buffering
+                };
+        }
+    }
+
     fn begin_recovery(&mut self, reason: &str) {
         // CPAL's stream-error callback is broader than physical device loss.
         // Recover quietly first; notify only if the active output actually
@@ -946,7 +980,11 @@ impl EngineWorker {
         self.handoff_producer();
 
         self.snapshot.position_ms = position_ms;
-        self.snapshot.status = PlaybackStatus::Buffering;
+        self.snapshot.status = if was_playing {
+            PlaybackStatus::Buffering
+        } else {
+            PlaybackStatus::Paused
+        };
         if report_error {
             self.sink
                 .send(PlayerEvent::Error(AppError::audio_device_lost(
@@ -1098,6 +1136,7 @@ impl EngineWorker {
         self.shared.starved_generation.store(0, Ordering::Release);
         self.shared.playing.store(was_playing, Ordering::Release);
         self.awaiting_output_ack_since = Some(Instant::now());
+        self.output_rebuilt_while_paused = !was_playing;
         // Reopen at the consumed position rather than trusting the decoder,
         // which may already have buffered frames from before the failure.
         self.reopen = self
@@ -1160,6 +1199,9 @@ impl EngineWorker {
     /// After an exhausted recovery, bring the default output back up in an
     /// idle state so a later `play` has a live stream to start decoding into.
     fn restore_idle_output(&mut self) {
+        // Drop errors queued by the dying stream so they cannot rebuild the
+        // fresh idle output in a burst loop.
+        while self.backend_events.try_recv().is_ok() {}
         let (producer, consumer) = RingBuffer::new(RING_FRAMES);
         self.ring_producer = Some(producer);
         self.handoff_producer();
@@ -1180,6 +1222,7 @@ impl EngineWorker {
             self.config = config;
             self.snapshot.output_device = self.backend.active_device();
             self.shared.playing.store(false, Ordering::Release);
+            self.output_rebuilt_while_paused = false;
         }
     }
 
@@ -1395,16 +1438,18 @@ impl EngineWorker {
         let Some(playing) = self.queue.get(old_index).cloned() else {
             return Ok(self.publish());
         };
+        let mut old_by_id: std::collections::HashMap<String, PlaybackTrack> =
+            std::collections::HashMap::with_capacity(self.queue.len());
+        for track in &self.queue {
+            old_by_id
+                .entry(track.summary.id.clone())
+                .or_insert_with(|| track.clone());
+        }
         let mut next_queue: Vec<PlaybackTrack> = Vec::with_capacity(entries.len());
         // Position each kept track had in the saved queue (entries may be skipped).
         let mut origins: Vec<usize> = Vec::with_capacity(entries.len());
         for (position, (id, fresh)) in entries.into_iter().enumerate() {
-            let track = fresh.or_else(|| {
-                self.queue
-                    .iter()
-                    .find(|track| track.summary.id == id)
-                    .cloned()
-            });
+            let track = fresh.or_else(|| old_by_id.get(&id).cloned());
             if let Some(track) = track {
                 next_queue.push(track);
                 origins.push(position);
@@ -1452,6 +1497,7 @@ impl EngineWorker {
         self.reopen = None;
         self.awaiting_output_ack_since = Some(Instant::now());
         self.output_ack_recovery_attempted = false;
+        self.output_rebuilt_while_paused = false;
         self.shared.playing.store(false, Ordering::Release);
         let buffer_target_frames = if matches!(&track.source, TrackSource::Remote(_)) {
             remote_buffer_target_frames(self.config.sample_rate)
@@ -1500,6 +1546,7 @@ impl EngineWorker {
         self.reopen = None;
         self.awaiting_output_ack_since = None;
         self.output_ack_recovery_attempted = false;
+        self.output_rebuilt_while_paused = false;
         self.generation = self.generation.wrapping_add(1).max(1);
         self.shared
             .generation
@@ -1981,8 +2028,11 @@ fn decoder_worker(
                 } => {
                     if generation == shared.generation.load(Ordering::Acquire)
                         && shared.prepared_generation.load(Ordering::Acquire) == generation
-                        && (force || shared.playing.load(Ordering::Acquire))
                     {
+                        // Pause can arrive between the engine queueing this open
+                        // and the worker running it. Still open and prebuffer so a
+                        // later resume has a live decoder instead of staying stuck.
+                        let force = force || !shared.playing.load(Ordering::Acquire);
                         match factory(
                             &track.source,
                             config.sample_rate,
@@ -2135,6 +2185,11 @@ fn decoder_worker(
                 }
             }
             Err(error) => {
+                tracing::warn!(
+                    generation = stream.generation,
+                    %error,
+                    "audio decoder stream failed"
+                );
                 results
                     .send(DecodeResult::Failed {
                         generation: stream.generation,
@@ -2222,14 +2277,12 @@ mod tests {
 
     #[test]
     fn remote_buffer_target_fits_inside_the_audio_ring() {
-        assert_eq!(remote_buffer_target_frames(48_000), 120_000);
-        // At 192 kHz the 2.5-second preference is capped by the ring ceiling.
+        assert_eq!(remote_buffer_target_frames(48_000), 36_000);
+        assert_eq!(remote_buffer_target_frames(192_000), 144_000);
+        assert_eq!(remote_buffer_target_frames(384_000), 288_000);
+        // At extreme sample rates the 750 ms preference is capped by the ring.
         assert_eq!(
-            remote_buffer_target_frames(192_000),
-            (RING_FRAMES as u64) * 3 / 4
-        );
-        assert_eq!(
-            remote_buffer_target_frames(384_000),
+            remote_buffer_target_frames(960_000),
             (RING_FRAMES as u64) * 3 / 4
         );
     }
@@ -2237,8 +2290,9 @@ mod tests {
     #[test]
     fn remote_buffer_grows_after_underruns_without_exceeding_ring_ceiling() {
         let ceiling = (RING_FRAMES as u64) * 3 / 4;
-        assert_eq!(next_remote_buffer_target_frames(120_000), 240_000);
-        assert_eq!(next_remote_buffer_target_frames(240_000), ceiling);
+        let start = remote_buffer_target_frames(48_000);
+        assert_eq!(next_remote_buffer_target_frames(start), start * 2);
+        assert_eq!(next_remote_buffer_target_frames(start * 2), start * 4);
         assert_eq!(next_remote_buffer_target_frames(ceiling), ceiling);
         assert_eq!(next_remote_buffer_target_frames(0), 0);
     }
@@ -2614,6 +2668,31 @@ mod tests {
     }
 
     #[test]
+    fn pause_before_output_ack_still_resumes_later() {
+        let backend = super::super::backend::SyntheticBackend::new()
+            .with_startup_delay(Duration::from_millis(150));
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(backend),
+            Arc::new(Events::default()),
+            scripted_factory(),
+            None,
+            None,
+        )
+        .expect("engine");
+
+        handle.play(vec![track()], 0).expect("play");
+        let paused = handle.pause().expect("pause before ack");
+        assert_eq!(paused.status, PlaybackStatus::Paused);
+        // Let the delayed callback acknowledge and the decoder-open job run.
+        thread::sleep(Duration::from_millis(300));
+        handle.resume().expect("resume");
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+        });
+        handle.stop().expect("stop");
+    }
+
+    #[test]
     fn decoder_open_failure_publishes_a_non_buffering_state() {
         let events = Arc::new(RecordingEvents::default());
         let factory: DecoderFactory =
@@ -2976,6 +3055,193 @@ mod tests {
         assert!(
             events.errors.lock().expect("errors").is_empty(),
             "a successful startup fallback should not report a disconnection"
+        );
+        handle.stop().expect("stop");
+    }
+
+    struct CountingBackend {
+        inner: Arc<Mutex<super::super::backend::SyntheticBackend>>,
+        starts: Arc<AtomicUsize>,
+    }
+
+    impl AudioBackend for CountingBackend {
+        fn configure(&mut self, device_id: Option<&str>) -> Result<OutputConfig, AppError> {
+            self.inner.lock().expect("backend").configure(device_id)
+        }
+        fn start(
+            &mut self,
+            config: OutputConfig,
+            consumer: rtrb::Consumer<AudioFrame>,
+            shared: Arc<StreamShared>,
+            device_id: Option<&str>,
+            events: mpsc::Sender<BackendEvent>,
+        ) -> Result<(), AppError> {
+            self.starts.fetch_add(1, Ordering::AcqRel);
+            self.inner
+                .lock()
+                .expect("backend")
+                .start(config, consumer, shared, device_id, events)
+        }
+        fn replace_consumer(&mut self, consumer: rtrb::Consumer<AudioFrame>) {
+            self.inner
+                .lock()
+                .expect("backend")
+                .replace_consumer(consumer);
+        }
+        fn take_consumer(&mut self) -> Option<rtrb::Consumer<AudioFrame>> {
+            self.inner.lock().expect("backend").take_consumer()
+        }
+        fn stop(&mut self) {
+            self.inner.lock().expect("backend").stop();
+        }
+        fn devices(&self) -> Result<Vec<super::super::backend::AudioDeviceInfo>, AppError> {
+            self.inner.lock().expect("backend").devices()
+        }
+        fn active_device(&self) -> Option<super::super::backend::AudioDeviceInfo> {
+            self.inner.lock().expect("backend").active_device()
+        }
+    }
+
+    fn counting_backend(
+        inner: Arc<Mutex<super::super::backend::SyntheticBackend>>,
+    ) -> (CountingBackend, Arc<AtomicUsize>) {
+        let starts = Arc::new(AtomicUsize::new(0));
+        (
+            CountingBackend {
+                inner,
+                starts: Arc::clone(&starts),
+            },
+            starts,
+        )
+    }
+
+    #[test]
+    fn idle_output_disconnect_rebuilds_before_next_play() {
+        let inner = Arc::new(Mutex::new(two_device_backend()));
+        let (backend, starts) = counting_backend(Arc::clone(&inner));
+        let events = Arc::new(RecordingEvents::default());
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(backend),
+            Arc::clone(&events) as Arc<dyn PlayerEventSink>,
+            scripted_factory(),
+            None,
+            None,
+        )
+        .expect("engine");
+        handle.play(vec![track()], 0).expect("play");
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+        });
+        assert!(handle.stop().expect("stop").is_idle());
+        let before = starts.load(Ordering::Acquire);
+
+        // Simulate AAudio dropping the idle stream while the phone sleeps.
+        inner.lock().expect("backend").disconnect();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while starts.load(Ordering::Acquire) == before && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            starts.load(Ordering::Acquire) > before,
+            "an idle output disconnect must rebuild the idle stream immediately"
+        );
+        let rebuilt = starts.load(Ordering::Acquire);
+
+        let played_at = Instant::now();
+        handle.play(vec![track()], 0).expect("play after idle");
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+        });
+        assert!(
+            played_at.elapsed() < Duration::from_millis(1_500),
+            "first play waited {:?} for an output callback ack",
+            played_at.elapsed()
+        );
+        assert_eq!(
+            starts.load(Ordering::Acquire),
+            rebuilt,
+            "playing after an idle rebuild must reuse the live output"
+        );
+        assert!(
+            events.errors.lock().expect("errors").is_empty(),
+            "a rebuilt idle output must not report a playback error"
+        );
+        handle.stop().expect("stop");
+    }
+
+    #[test]
+    fn focus_resume_after_route_recovery_reuses_fresh_output() {
+        let inner = Arc::new(Mutex::new(two_device_backend()));
+        let (backend, starts) = counting_backend(Arc::clone(&inner));
+        let events = Arc::new(RecordingEvents::default());
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(backend),
+            Arc::clone(&events) as Arc<dyn PlayerEventSink>,
+            scripted_factory(),
+            None,
+            None,
+        )
+        .expect("engine");
+        handle
+            .play(vec![real_track("one"), real_track("two")], 0)
+            .expect("play");
+        let before = wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing && snapshot.position_ms >= 30
+        });
+        handle
+            .pause()
+            .expect("pause for transient audio focus loss");
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Paused
+        });
+
+        // The call invalidates the AAudio route while playback is paused, and
+        // the engine recovers the output before focus returns.
+        let states_before = events.states.lock().expect("states").len();
+        let starts_before = starts.load(Ordering::Acquire);
+        inner.lock().expect("backend").disconnect();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut recovered_while_paused = false;
+        while Instant::now() < deadline {
+            let states = events.states.lock().expect("states");
+            recovered_while_paused = states.len() > states_before
+                && states.last().is_some_and(|snapshot| {
+                    snapshot.status == PlaybackStatus::Paused && snapshot.track.is_some()
+                });
+            if recovered_while_paused {
+                break;
+            }
+            drop(states);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(recovered_while_paused, "route recovery did not complete");
+        assert!(starts.load(Ordering::Acquire) > starts_before);
+        let starts_after_recovery = starts.load(Ordering::Acquire);
+
+        handle
+            .recover_output(true)
+            .expect("resume on Android audio focus gain");
+        let after = wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+                && snapshot
+                    .track
+                    .as_ref()
+                    .is_some_and(|track| track.id == "one")
+        });
+        assert_eq!(
+            starts.load(Ordering::Acquire),
+            starts_after_recovery,
+            "focus gain must not rebuild an output that already recovered"
+        );
+        assert!(
+            after.position_ms.abs_diff(before.position_ms) <= 750,
+            "position drifted from {} to {}",
+            before.position_ms,
+            after.position_ms
+        );
+        assert!(
+            events.errors.lock().expect("errors").is_empty(),
+            "a recovered output resuming on focus gain must not report an error"
         );
         handle.stop().expect("stop");
     }

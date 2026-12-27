@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatCount, formatDuration, greeting, homeGreeting, longDate, shortDate } from "@/utils/format";
+import { formatCount, formatDuration, greeting, homeGreeting, longDate, parseTimestampMs, shortDate } from "@/utils/format";
 
 describe("formatDuration", () => {
   it("formats minutes and seconds", () => {
@@ -55,5 +55,25 @@ describe("homeGreeting", () => {
 describe("shortDate", () => {
   it("renders weekday, short month and day", () => {
     expect(shortDate(new Date(2026, 11, 6, 12))).toBe("Sunday, Dec 6");
+  });
+});
+
+describe("parseTimestampMs", () => {
+  it("parses Unix epoch seconds stored by the backend", () => {
+    expect(parseTimestampMs("1797876858")).toBe(1_797_876_858_000);
+    expect(parseTimestampMs("1797876858.5")).toBe(1_797_876_858_500);
+    expect(parseTimestampMs(1_797_876_858)).toBe(1_797_876_858_000);
+  });
+
+  it("keeps millisecond epochs and ISO timestamps working", () => {
+    expect(parseTimestampMs("1797876858000")).toBe(1_797_876_858_000);
+    expect(parseTimestampMs(1_797_876_858_000)).toBe(1_797_876_858_000);
+    expect(parseTimestampMs("2026-11-28T09:41:00Z")).toBe(Date.parse("2026-11-28T09:41:00Z"));
+  });
+
+  it("returns NaN for empty or invalid values", () => {
+    expect(Number.isNaN(parseTimestampMs(""))).toBe(true);
+    expect(Number.isNaN(parseTimestampMs(null))).toBe(true);
+    expect(Number.isNaN(parseTimestampMs("not-a-date"))).toBe(true);
   });
 });

@@ -21,6 +21,7 @@ object DiscordPresenceBridge {
     @Volatile private var sdkInitialized = false
     @Volatile private var enabled = false
     @Volatile private var latestState: PlaybackInfo? = null
+    private var lastSentState: PlaybackInfo? = null
     private var callbackPumpStarted = false
     private var nativeLibraryLoaded = false
 
@@ -46,7 +47,10 @@ object DiscordPresenceBridge {
     fun update(info: PlaybackInfo) {
         latestState = info
         main.post {
-            if (sdkInitialized) send(info)
+            if (sdkInitialized && enabled && info != lastSentState) {
+                lastSentState = info
+                send(info)
+            }
         }
     }
 
@@ -59,7 +63,14 @@ object DiscordPresenceBridge {
             if (sdkInitialized) {
                 try {
                     DiscordNativeBridge.nativeSetEnabled(value)
-                    latestState?.let(::send)
+                    if (value) {
+                        latestState?.let {
+                            lastSentState = it
+                            send(it)
+                        }
+                    } else {
+                        lastSentState = null
+                    }
                 } catch (error: Throwable) {
                     Log.w(TAG, "Could not change Discord Rich Presence state", error)
                 }
@@ -104,7 +115,12 @@ object DiscordPresenceBridge {
                 DiscordNativeBridge.nativeInitialize(BuildConfig.DISCORD_APPLICATION_ID)
                 sdkInitialized = true
                 DiscordNativeBridge.nativeSetEnabled(enabled)
-                latestState?.let(::send)
+                if (enabled) {
+                    latestState?.let {
+                        lastSentState = it
+                        send(it)
+                    }
+                }
             }
 
             if (!callbackPumpStarted) {

@@ -16,9 +16,47 @@ use crate::util::error::AppError;
 /// Step used when the OS asks to seek without an amount.
 const DEFAULT_SEEK_MS: i64 = 5_000;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PublishedMetadata {
+    track_id: String,
+    title: String,
+    artist: String,
+    album: Option<String>,
+    artwork_url: Option<String>,
+    duration_ms: u64,
+}
+
+impl PublishedMetadata {
+    fn from_snapshot(snapshot: &PlayerSnapshot) -> Option<Self> {
+        let track = snapshot.track.as_ref()?;
+        Some(Self {
+            track_id: track.id.clone(),
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            album: track.album.clone(),
+            artwork_url: track
+                .artwork_url
+                .as_deref()
+                .filter(|url| is_publishable_cover(url))
+                .map(str::to_owned),
+            duration_ms: if snapshot.duration_ms > 0 {
+                snapshot.duration_ms
+            } else {
+                track.duration_ms
+            },
+        })
+    }
+}
+
+fn is_publishable_cover(url: &str) -> bool {
+    // file:// URLs are generated from Veyra's own validated artwork cache
+    // path; arbitrary file URLs never pass through that resolver.
+    url.starts_with("https://") || url.starts_with("file://")
+}
+
 pub struct MediaIntegration {
     controls: Mutex<MediaControls>,
-    last_track: Mutex<Option<String>>,
+    last_metadata: Mutex<Option<PublishedMetadata>>,
 }
 
 impl MediaIntegration {
@@ -50,36 +88,34 @@ impl MediaIntegration {
             })?;
         Ok(Self {
             controls: Mutex::new(controls),
-            last_track: Mutex::new(None),
+            last_metadata: Mutex::new(None),
         })
     }
 
     /// Call on player state changes (not on every position tick).
     pub fn update(&self, snapshot: &PlayerSnapshot) {
+        let next_metadata = PublishedMetadata::from_snapshot(snapshot);
         let mut controls = self.controls.lock().unwrap_or_else(|p| p.into_inner());
-        let mut last = self.last_track.lock().unwrap_or_else(|p| p.into_inner());
-        let track_id = snapshot.track.as_ref().map(|t| t.id.clone());
-        if *last != track_id {
-            *last = track_id;
-            let result = match &snapshot.track {
-                Some(track) => {
-                    let cover = track
-                        .artwork_url
-                        .as_deref()
-                        .filter(|url| url.starts_with("https://"));
-                    controls.set_metadata(MediaMetadata {
-                        title: Some(&track.title),
-                        artist: Some(&track.artist),
-                        album: track.album.as_deref(),
-                        cover_url: cover,
-                        duration: (snapshot.duration_ms > 0)
-                            .then(|| Duration::from_millis(snapshot.duration_ms)),
-                    })
-                }
+        let mut last_metadata = self.last_metadata.lock().unwrap_or_else(|p| p.into_inner());
+        if *last_metadata != next_metadata {
+            let result = match next_metadata.as_ref() {
+                Some(metadata) => controls.set_metadata(MediaMetadata {
+                    title: Some(&metadata.title),
+                    artist: Some(&metadata.artist),
+                    album: metadata.album.as_deref(),
+                    cover_url: metadata.artwork_url.as_deref(),
+                    duration: (metadata.duration_ms > 0)
+                        .then(|| Duration::from_millis(metadata.duration_ms)),
+                }),
                 None => controls.set_metadata(MediaMetadata::default()),
             };
-            if let Err(error) = result {
-                tracing::debug!(?error, "could not publish media metadata");
+            match result {
+                Ok(()) => *last_metadata = next_metadata,
+                Err(error) => {
+                    // Do not cache a failed publication; the next player-state
+                    // update gets another chance to synchronize the OS metadata.
+                    tracing::debug!(?error, "could not publish media metadata");
+                }
             }
         }
         if let Err(error) = controls.set_playback(playback_for(snapshot)) {
@@ -153,6 +189,50 @@ mod tests {
             position_ms: 2500,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn metadata_refreshes_when_artwork_or_duration_resolves() {
+        let mut initial = snapshot(PlaybackStatus::Playing, true);
+        let first = PublishedMetadata::from_snapshot(&initial).unwrap();
+        assert_eq!(first.artwork_url, None);
+        assert_eq!(first.duration_ms, 1000);
+
+        initial.track.as_mut().unwrap().artwork_url = Some("file:///cache/a.webp".into());
+        initial.duration_ms = 200_000;
+        let resolved = PublishedMetadata::from_snapshot(&initial).unwrap();
+        assert_ne!(
+            first, resolved,
+            "same track id must refresh when artwork or duration resolves"
+        );
+        assert_eq!(
+            resolved.artwork_url.as_deref(),
+            Some("file:///cache/a.webp")
+        );
+        assert_eq!(resolved.duration_ms, 200_000);
+    }
+
+    #[test]
+    fn metadata_only_publishes_https_and_file_covers() {
+        let mut value = snapshot(PlaybackStatus::Playing, true);
+        value.track.as_mut().unwrap().artwork_url = Some("http://insecure.example/a.jpg".into());
+        assert_eq!(
+            PublishedMetadata::from_snapshot(&value)
+                .unwrap()
+                .artwork_url,
+            None
+        );
+        value.track.as_mut().unwrap().artwork_url = Some("https://cdn.example/cover.jpg".into());
+        assert_eq!(
+            PublishedMetadata::from_snapshot(&value)
+                .unwrap()
+                .artwork_url
+                .as_deref(),
+            Some("https://cdn.example/cover.jpg")
+        );
+        assert!(
+            PublishedMetadata::from_snapshot(&snapshot(PlaybackStatus::Playing, false)).is_none()
+        );
     }
 
     #[test]

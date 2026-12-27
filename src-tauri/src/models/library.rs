@@ -87,6 +87,7 @@ pub struct TrackFilter {
     pub year: Option<u32>,
     pub liked: Option<bool>,
     pub queue_only: Option<bool>,
+    pub ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

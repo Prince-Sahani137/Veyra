@@ -2,6 +2,7 @@ import type { LibraryTrack } from "@/types/library";
 import type { PlayRef, TrackSummary } from "@/types/models";
 import type { RecommendedTrack, Shelf } from "@/types/recommend";
 import type { HomeMix } from "@/utils/home";
+import { parseTimestampMs } from "@/utils/format";
 
 /** Lower-cases and strips "(feat. …)", "[Remastered]" and punctuation. */
 function clean(value: string): string {
@@ -229,7 +230,7 @@ export function forgottenFavorites(
   return tracks
     .filter((track) => {
       if (track.playCount < 2) return false;
-      const last = track.lastPlayedAt ? Date.parse(track.lastPlayedAt) : Number.NaN;
+      const last = track.lastPlayedAt ? parseTimestampMs(track.lastPlayedAt) : Number.NaN;
       return Number.isNaN(last) || now - last > FORGOTTEN_AFTER_MS;
     })
     .sort((a, b) => b.playCount - a.playCount || a.title.localeCompare(b.title))

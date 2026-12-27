@@ -4,9 +4,10 @@ import { isTauri } from "@/utils/env";
 /**
  * Sends clicks on external http(s) links to the system browser.
  *
- * WebKitGTK ignores `target="_blank"` and WebView2 opens a bare in-app window,
- * so one handler keeps links behaving the same on Linux and Windows. Returns a
- * cleanup function; does nothing outside the desktop app.
+ * WebKitGTK ignores `target="_blank"`, WebView2 opens a bare in-app window and
+ * WKWebView benefits from the same system-handler path, so one handler keeps
+ * links behaving the same across desktop. Returns a cleanup function; does
+ * nothing outside the desktop app.
  */
 export function installExternalLinkHandler(): () => void {
   if (!isTauri()) return () => undefined;

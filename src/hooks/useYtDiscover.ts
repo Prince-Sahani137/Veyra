@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useLocalCatalogue } from "@/hooks/useLibraryData";
 import { providers } from "@/services/providers";
 import { useFavoriteArtistsStore } from "@/stores/favoriteArtistsStore";
+import { useLibraryStore } from "@/stores/libraryStore";
 import { useOnlineLikesStore } from "@/stores/onlineLikesStore";
 import { usePlayerStore } from "@/stores/playerStore";
 import type { PlayHistoryEntry, LibraryTrack } from "@/types/library";
@@ -126,12 +127,21 @@ export function toShelf(shelf: ProviderShelf): Shelf {
   };
 }
 
+const EMPTY_HISTORY: readonly PlayHistoryEntry[] = [];
+
 /**
  * "Made for you" rows from YouTube Music: radios seeded by local and online
  * listening, followed by YouTube's own home carousels. Runs on desktop and Android
  * whenever the provider is enabled.
+ *
+ * `catalogue` lets Home and Discover reuse the track list they already loaded.
+ * Pass `null` while that list is still loading, or omit it to use the narrow
+ * seed queries (other callers).
  */
-export function useYtDiscover(history: readonly PlayHistoryEntry[] = []) {
+export function useYtDiscover(
+  history: readonly PlayHistoryEntry[] = EMPTY_HISTORY,
+  catalogue?: readonly LibraryTrack[] | null,
+) {
   const overview = useQuery({
     queryKey: ["providers"],
     queryFn: () => providers.overview(),
@@ -140,27 +150,60 @@ export function useYtDiscover(history: readonly PlayHistoryEntry[] = []) {
     staleTime: 30_000,
   });
   const connected = overview.data?.providers.some((provider) => provider.id === "ytmusic" && provider.connected) ?? false;
-  const top = useLocalCatalogue({ sort: "plays", pageSize: 25 });
-  const recent = useLocalCatalogue({ sort: "last_played", pageSize: 10 });
-  const liked = useLocalCatalogue({ sort: "recent", filter: { liked: true }, pageSize: 10 });
+  const seedQueriesEnabled = connected && catalogue === undefined;
+  const topQuery = useLocalCatalogue({ sort: "plays", pageSize: 25 }, { enabled: seedQueriesEnabled });
+  const recentQuery = useLocalCatalogue({ sort: "last_played", pageSize: 10 }, { enabled: seedQueriesEnabled });
+  const likedQuery = useLocalCatalogue({ sort: "recent", filter: { liked: true }, pageSize: 10 }, { enabled: seedQueriesEnabled });
+  const likedTrackIds = useLibraryStore((state) => state.likedTrackIds);
+  const derived = useMemo(() => {
+    if (catalogue === undefined) return null;
+    if (catalogue === null || !connected) {
+      return { top: [] as LibraryTrack[], recent: [] as LibraryTrack[], liked: [] as LibraryTrack[] };
+    }
+    const top = [...catalogue]
+      .filter((track) => track.playCount > 0)
+      .sort((a, b) => b.playCount - a.playCount)
+      .slice(0, 25);
+    const recent = catalogue
+      .filter((track) => track.lastPlayedAt)
+      .map((track) => ({ track, at: Date.parse(track.lastPlayedAt ?? "") || 0 }))
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 10)
+      .map((entry) => entry.track);
+    const byId = new Map(catalogue.map((track) => [track.id, track]));
+    const likedSet = new Set(likedTrackIds);
+    const liked = likedTrackIds.length > 0
+      ? likedTrackIds
+          .map((id) => byId.get(id))
+          .filter((track): track is LibraryTrack => Boolean(track))
+          .slice(0, 10)
+      : catalogue.filter((track) => likedSet.has(track.id)).slice(0, 10);
+    return { top, recent, liked };
+  }, [catalogue, connected, likedTrackIds]);
+  const topData = derived ? derived.top : topQuery.data;
+  const recentData = derived ? derived.recent : recentQuery.data;
+  const likedData = derived ? derived.liked : likedQuery.data;
   const favoriteArtists = useFavoriteArtistsStore((state) => state.artists);
   const onlineLikes = useOnlineLikesStore((state) => state.tracks);
   const currentTrack = usePlayerStore((state) => state.snapshot.track);
 
   const seeds = useMemo(
     () => buildDiscoverSeeds({
-      recent: recent.data,
-      top: top.data,
-      liked: liked.data,
+      recent: recentData,
+      top: topData,
+      liked: likedData,
       history,
       onlineLikes,
       favoriteArtists,
       currentTrack,
     }),
-    [recent.data, top.data, liked.data, history, onlineLikes, favoriteArtists, currentTrack],
+    [recentData, topData, likedData, history, onlineLikes, favoriteArtists, currentTrack],
   );
 
   const seedKey = seeds.map((seed) => `${seed.artist}\u0000${seed.title}`).join("\u0001");
+  const seedQueriesPending = catalogue === undefined
+    && (topQuery.isPending || recentQuery.isPending || likedQuery.isPending);
+  const seedsReady = catalogue !== null && !seedQueriesPending;
   const query = useQuery({
     queryKey: ["yt-discover", "artist-shelves-v3", seedKey],
     queryFn: async () => {
@@ -170,7 +213,7 @@ export function useYtDiscover(history: readonly PlayHistoryEntry[] = []) {
     },
     initialData: () => readCache()?.shelves,
     initialDataUpdatedAt: () => readCache()?.savedAt,
-    enabled: connected && !top.isPending && !recent.isPending && !liked.isPending,
+    enabled: connected && seedsReady,
     retry: false,
     staleTime: 30 * 60_000,
     gcTime: 60 * 60_000,

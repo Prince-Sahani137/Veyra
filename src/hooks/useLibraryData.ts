@@ -6,18 +6,25 @@ import { libraryService } from "@/services/library";
 import { queueService } from "@/services/queue";
 import { bindLibraryQueryClient, libraryKeys, useLibraryStore } from "@/stores/libraryStore";
 import { isDemoEnabled } from "@/utils/env";
-import type { TrackQuery } from "@/types/library";
+import type { LibraryTrack, TrackQuery } from "@/types/library";
 
-export function useLocalCatalogue(query: TrackQuery = {}) {
+/** Stable empty payload so disabled queries never invalidate memos each render. */
+const EMPTY_TRACKS: LibraryTrack[] = [];
+
+export function useLocalCatalogue(query: TrackQuery = {}, options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
-  const result = useQuery({ queryKey: [...libraryKeys.tracks(), query], queryFn: () => libraryService.tracks(query) });
+  const result = useQuery({
+    queryKey: [...libraryKeys.tracks(), query],
+    queryFn: () => libraryService.tracks(query),
+    enabled: options?.enabled ?? true,
+  });
   useEffect(() => {
     const unbind = bindLibraryQueryClient(queryClient);
     let disposed = false; let unlisten: (() => void) | undefined;
     void onLibraryChanged(() => void queryClient.invalidateQueries({ queryKey: libraryKeys.all })).then((fn) => { if (disposed) fn(); else unlisten = fn; });
     return () => { disposed = true; unlisten?.(); unbind(); };
   }, [queryClient]);
-  return { ...result, data: result.data ?? [], isLocal: !isDemoEnabled() };
+  return { ...result, data: result.data ?? EMPTY_TRACKS, isLocal: !isDemoEnabled() };
 }
 
 export function useLibrarySync() {

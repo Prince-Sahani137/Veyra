@@ -59,15 +59,15 @@ export function Sidebar() {
     <aside
       aria-label="Primary navigation"
       className={cn(
-        "relative z-20 hidden shrink-0 flex-col overflow-hidden border-r border-line md:flex",
+        "app-sidebar relative z-20 hidden shrink-0 flex-col overflow-hidden md:flex",
         "transition-[width] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)]",
-        collapsed ? "w-[72px]" : "w-[232px]",
+        collapsed ? "w-[72px]" : "w-[228px]",
       )}
     >
       <div className="flex h-full min-h-0 w-full flex-col">
         <div className={cn(
-          "flex h-[68px] shrink-0 items-center gap-3 border-b border-line",
-          collapsed ? "justify-center px-2" : "px-5",
+          "flex h-[60px] shrink-0 items-center gap-3",
+          collapsed ? "justify-center px-2" : "px-4",
         )}>
           <img
             src={appIcon}
@@ -88,7 +88,7 @@ export function Sidebar() {
           )}
         </div>
 
-        <nav className="no-scrollbar flex-1 overflow-y-auto overflow-x-hidden px-3 py-4">
+        <nav className="no-scrollbar scroll-fade-bottom flex-1 overflow-y-auto overflow-x-hidden px-3 py-3">
           <div>
             {!collapsed && <p className="t-section mb-2 px-3">Browse</p>}
             <ul className="space-y-1">
@@ -100,7 +100,7 @@ export function Sidebar() {
             </ul>
           </div>
 
-          <div className="mt-7">
+          <div className="mt-5">
             {!collapsed && <p className="t-section mb-2 px-3">Your Library</p>}
             <ul className="space-y-1">
               {LIBRARY.map((item) => (
@@ -111,7 +111,7 @@ export function Sidebar() {
             </ul>
           </div>
 
-          <div className="mt-7">
+          <div className="mt-5">
             {!collapsed && <p className="t-section mb-2 px-3">Playlists</p>}
             <ul className="space-y-1">
               <li>
@@ -139,7 +139,7 @@ export function Sidebar() {
           </div>
         </nav>
 
-        <div className="shrink-0 border-t border-line p-3">
+        <div className="shrink-0 p-2.5 pt-1">
           <NavItem to="/settings" label="Settings" icon={Settings} collapsed={collapsed} />
           {!narrow && (
             <Tooltip label={collapsed ? "Expand sidebar" : "Collapse sidebar"} side="right">

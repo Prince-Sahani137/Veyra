@@ -4,7 +4,7 @@ Every item below **requires a real Mac**. None of them have been executed yet.
 The status column is intentionally empty so that a passing CI run can never be
 mistaken for a passing device test.
 
-Last updated: 2026-12-19 · Build under test: `0.1.3` + `main`
+Last updated: 2026-12-26 · Build under test: `0.1.3` + `main`
 
 ## What CI already covers (do not re-test)
 
@@ -45,6 +45,8 @@ That is the whole list. Everything else is unverified.
 | 14 | Seeking and playback-state synchronization | either | ⬜ |
 | 15 | Updating an existing installation | either | ⬜ |
 | 16 | Uninstalling the application | either | ⬜ |
+| 17 | Discord Rich Presence connects and updates | either, Discord desktop installed | ⬜ |
+| 18 | Menu bar icon, close-to-tray and Dock reopen | either | ⬜ |
 
 ---
 
@@ -175,6 +177,31 @@ Gatekeeper approval, no data loss.
 
 **Pass:** the app is gone, no background process remains, and the documented
 paths are the ones actually used.
+
+## 17. Discord Rich Presence
+
+1. With Discord for macOS running and signed in, enable Settings → Integrations
+   → Discord Rich Presence.
+2. Play, pause, and change tracks; inspect the Discord profile activity.
+3. Quit Discord while Veyra runs, then start Discord again.
+
+**Pass:** the profile shows the current track without local file paths, updates
+on transport changes, shows "Waiting for Discord" while Discord is closed, and
+reconnects automatically when Discord returns.
+
+## 18. Menu bar icon and close to tray
+
+1. Confirm the Veyra icon appears in the menu bar; right-click it and use its
+   Show, Play / Pause, Next, and Previous menu items without quitting.
+2. Enable Settings → Integrations → Close to tray, close the window, then click
+   the menu bar icon and the Dock icon.
+3. Disable Close to tray and close the window again, and use Quit Veyra from the
+   menu bar icon.
+
+**Pass:** the icon and shortcuts work; closing with the preference on hides the
+window while playback continues; both the menu bar icon and the Dock icon
+restore it; Quit exits cleanly. If the menu bar icon is unavailable, the switch
+is disabled with an explanation.
 
 ---
 

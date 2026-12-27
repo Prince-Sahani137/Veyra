@@ -56,19 +56,21 @@ function QuickAccessTile({
   label,
   detail,
   icon: Icon,
+  artworkUrl,
 }: {
   to: string;
   label: string;
   detail: string;
   icon: LucideIcon;
+  artworkUrl?: string | null;
 }) {
   return (
     <Link
       to={to}
       className="quick-access-tile group flex min-w-0 items-center gap-3 rounded-[12px] border border-line bg-raised/80 px-3 py-3 transition-colors hover:border-line-strong hover:bg-panel"
     >
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[9px] bg-panel-2 text-accent">
-        <Icon size={17} strokeWidth={1.7} aria-hidden />
+      <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-[9px] bg-panel-2 text-accent">
+        {artworkUrl ? <Artwork src={artworkUrl} alt="" className="h-full w-full" /> : <Icon size={17} strokeWidth={1.7} aria-hidden />}
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[12.5px] font-semibold text-ink">{label}</span>
@@ -152,7 +154,9 @@ function ArtistSpotlight({
 }
 
 export function HomePage() {
-  const catalogue = useLocalCatalogue({ sort: "recent", pageSize: 10_000 });
+  const mobile = useMediaQuery("(max-width: 767px)");
+  // Phones only need recent signals for the mobile home; desktop keeps the full catalogue.
+  const catalogue = useLocalCatalogue({ sort: "recent", pageSize: mobile ? 500 : 10_000 });
   const albums = useQuery({
     queryKey: [...libraryKeys.albums(), "home"],
     queryFn: () => libraryService.albums({ sort: "recent", limit: 24 }),
@@ -168,24 +172,28 @@ export function HomePage() {
   });
 
   const userName = useUserName();
-  const mobile = useMediaQuery("(max-width: 767px)");
   const tracks = catalogue.data;
   const played = history.data ?? EMPTY_HISTORY;
-  const pool = useDiscoveryPool(tracks, played);
+  const pool = useDiscoveryPool(tracks, played, !catalogue.isPending);
   const likedTrackIds = useLibraryStore((state) => state.likedTrackIds);
   const onlineLikes = useOnlineLikesStore((state) => state.tracks);
 
   const recent = useMemo(() => playedRecommended(played, 8, localToRecommended), [played]);
-  const recentRefs = useMemo(() => refsOf(recent), [recent]);
-  const topArtist = useMemo(() => topArtists(tracks, played, 1)[0]?.artist ?? null, [tracks, played]);
+  const recentRefs = useMemo(() => (mobile ? [] : refsOf(recent)), [mobile, recent]);
+  const topArtist = useMemo(
+    () => (mobile ? null : topArtists(tracks, played, 1)[0]?.artist ?? null),
+    [mobile, tracks, played],
+  );
 
   const hero = useMemo<HeroPool | null>(() => {
+    if (mobile) return null;
     if (pool.hero) return pool.hero;
     const local = madeForYou(tracks, played, 8).map(localToRecommended);
     return local.length >= 2 ? { tracks: local, online: false, label: "For you · Made for you" } : null;
-  }, [pool.hero, tracks, played]);
+  }, [mobile, pool.hero, tracks, played]);
 
   const quickPickTracks = useMemo(() => {
+    if (mobile) return [];
     const excluded = new Set(
       played.map((entry) => entry.trackId).filter((id): id is string => typeof id === "string"),
     );
@@ -199,26 +207,37 @@ export function HomePage() {
       seen.add(key);
       return true;
     }).slice(0, 6);
-  }, [tracks, played, pool.shelves, pool.fresh]);
-  const quickPickRefs = useMemo(() => refsOf(quickPickTracks), [quickPickTracks]);
+  }, [mobile, tracks, played, pool.shelves, pool.fresh]);
+  const quickPickRefs = useMemo(
+    () => (mobile ? [] : refsOf(quickPickTracks)),
+    [mobile, quickPickTracks],
+  );
 
   const fresh = useMemo(() => {
+    if (mobile) return [];
     const online = pool.fresh.slice(0, 6);
     return online.length > 0 ? online : neverPlayed(tracks, 6).map(localToRecommended);
-  }, [pool.fresh, tracks]);
-  const freshRefs = useMemo(() => refsOf(fresh), [fresh]);
+  }, [mobile, pool.fresh, tracks]);
+  const freshRefs = useMemo(() => (mobile ? [] : refsOf(fresh)), [mobile, fresh]);
 
-  const because = useMemo(() => becauseYouListen(tracks, played, 6), [tracks, played]);
+  const because = useMemo(
+    () => (mobile ? null : becauseYouListen(tracks, played, 6)),
+    [mobile, tracks, played],
+  );
   const becauseTracks = useMemo(() => {
+    if (mobile) return [];
     if (because?.tracks.length) return because.tracks.map(localToRecommended);
     if (!topArtist) return [];
     return recent.filter((track) => track.artist.toLowerCase() === topArtist.toLowerCase()).slice(0, 4);
-  }, [because, topArtist, recent]);
-  const becauseRefs = useMemo(() => refsOf(becauseTracks), [becauseTracks]);
+  }, [mobile, because, topArtist, recent]);
+  const becauseRefs = useMemo(
+    () => (mobile ? [] : refsOf(becauseTracks)),
+    [mobile, becauseTracks],
+  );
 
   const forYouAlbums = useMemo(
-    () => recommendAlbums(albums.data ?? [], tracks, played, 6),
-    [albums.data, tracks, played],
+    () => (mobile ? [] : recommendAlbums(albums.data ?? [], tracks, played, 6)),
+    [mobile, albums.data, tracks, played],
   );
 
   const forYouArtists = useMemo(
@@ -228,16 +247,25 @@ export function HomePage() {
   const spotlightArtist = forYouArtists[0] ?? null;
 
   const localFavorites = useMemo(
-    () => tracks.filter((track) => likedTrackIds.includes(track.id)).map(localToRecommended),
-    [tracks, likedTrackIds],
+    () => (mobile ? [] : tracks.filter((track) => likedTrackIds.includes(track.id)).map(localToRecommended)),
+    [mobile, tracks, likedTrackIds],
   );
+  const likedCover = useMemo(() => {
+    if (mobile) return null;
+    const topId = likedTrackIds[0];
+    const localTop = topId ? tracks.find((track) => track.id === topId)?.artworkUrl : null;
+    return localTop ?? onlineLikes[0]?.artworkUrl ?? null;
+  }, [mobile, likedTrackIds, tracks, onlineLikes]);
   const favorites = useMemo(
-    () => [...onlineLikes.map(providerToRecommended), ...localFavorites].slice(0, 6),
-    [onlineLikes, localFavorites],
+    () => (mobile ? [] : [...onlineLikes.map(providerToRecommended), ...localFavorites].slice(0, 6)),
+    [mobile, onlineLikes, localFavorites],
   );
-  const favoriteRefs = useMemo(() => refsOf(favorites), [favorites]);
+  const favoriteRefs = useMemo(
+    () => (mobile ? [] : refsOf(favorites)),
+    [mobile, favorites],
+  );
 
-  const startRadio = useRadio(hero?.tracks, pool.ytConnected);
+  const startRadio = useRadio(mobile ? undefined : hero?.tracks ?? undefined, pool.ytConnected);
   const pending = catalogue.isPending || albums.isPending || artists.isPending || history.isPending;
   const error = catalogue.error ?? albums.error ?? artists.error ?? history.error;
   const nothing = !pending && tracks.length === 0 && pool.shelves.length === 0 && !pool.loading;
@@ -252,10 +280,10 @@ export function HomePage() {
       {!mobile && (
         <header className="home-heading flex flex-wrap items-end justify-between gap-3 pt-1">
           <div>
-            <h1 className="font-display text-[22px] font-semibold leading-[1.1] tracking-[-0.03em] text-ink">
+            <h1 className="font-display text-[26px] font-semibold leading-[1.1] tracking-[-0.03em] text-ink sm:text-[30px]">
               {homeGreeting()}{userName ? `, ${userName}` : ""}
             </h1>
-            <p className="mt-1.5 text-[12px] text-ink-3">{subtitle}</p>
+            <p className="mt-2 text-[13px] text-ink-3">{subtitle}</p>
           </div>
           <span className="hidden pb-1 text-[11px] text-ink-3 lg:block">Built from your library and listening history</span>
         </header>
@@ -315,7 +343,7 @@ export function HomePage() {
             <HomeSection title="Quick Access" count={5}>
               <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-5">
                 <QuickAccessTile to="/stats" label="Most Played" detail={`${tracks.filter((track) => track.playCount > 0).length} tracks`} icon={Flame} />
-                <QuickAccessTile to="/liked" label="Liked Songs" detail={`${likedTrackIds.length + onlineLikes.length} saved`} icon={Heart} />
+                <QuickAccessTile to="/liked" label="Liked Songs" detail={`${likedTrackIds.length + onlineLikes.length} saved`} icon={Heart} artworkUrl={likedCover} />
                 <QuickAccessTile to="/library" label="Library" detail={`${tracks.length} tracks`} icon={Library} />
                 <QuickAccessTile to="/albums" label="Albums" detail={`${albums.data?.length ?? 0} albums`} icon={Disc3} />
                 <QuickAccessTile to="/artists" label="Artists" detail={`${artists.data?.length ?? 0} artists`} icon={Users} />

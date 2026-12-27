@@ -11,6 +11,7 @@ import type { PlayStats, SongStat } from "@/types/library";
 import type { PlayRef } from "@/types/models";
 import { parsePlayRef } from "@/utils/online";
 import { PullToRefresh } from "@/components/mobile/PullToRefresh";
+import { parseTimestampMs } from "@/utils/format";
 
 function listeningLabel(ms: number): string {
   const minutes = Math.round(ms / 60_000);
@@ -54,8 +55,13 @@ export function MobileStatsScreen() {
   const days = useMemo(() => {
     const buckets = Array.from({ length: 7 }, () => 0);
     const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     for (const entry of history.data ?? []) {
-      const age = Math.floor((now.getTime() - new Date(entry.playedAt).getTime()) / 86_400_000);
+      const playedAt = parseTimestampMs(entry.playedAt);
+      if (!Number.isFinite(playedAt)) continue;
+      const playedDate = new Date(playedAt);
+      const playedStart = new Date(playedDate.getFullYear(), playedDate.getMonth(), playedDate.getDate()).getTime();
+      const age = Math.round((todayStart - playedStart) / 86_400_000);
       if (age >= 0 && age < 7) {
         const slot = 6 - age;
         buckets[slot] = (buckets[slot] ?? 0) + Math.max(1, Math.round((entry.msPlayed || 0) / 60_000));
@@ -63,7 +69,7 @@ export function MobileStatsScreen() {
     }
     const max = Math.max(1, ...buckets);
     return buckets.map((value, index) => {
-      const date = new Date(now.getTime() - (6 - index) * 86_400_000);
+      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - index));
       return { value, max, letter: DAY_LETTERS[date.getDay()]!, today: index === 6 };
     });
   }, [history.data]);
@@ -125,22 +131,24 @@ export function MobileStatsScreen() {
                 </span>
               </div>
               <div
-                className="grid h-28 grid-cols-7 items-end gap-2 pt-2"
+                className="grid h-32 grid-cols-7 gap-2"
                 role="img"
                 aria-label="Listening activity for the last seven days"
               >
                 {days.map((day, index) => (
-                  <div key={index} className="flex h-full flex-col items-center justify-end gap-1.5">
-                    <div
-                      className="w-full rounded-[4px]"
-                      style={{
-                        height: `${Math.max(8, Math.round((day.value / day.max) * 100))}%`,
-                        background:
-                          day.value === 0
-                            ? "var(--panel-2)"
-                            : `color-mix(in srgb, var(--accent) ${day.today ? 100 : 55}%, transparent)`,
-                      }}
-                    />
+                  <div key={index} className="flex h-full min-w-0 flex-col items-center justify-end gap-1.5">
+                    <div className="flex min-h-0 w-full flex-1 items-end">
+                      <div
+                        className="w-full rounded-[4px]"
+                        style={{
+                          height: `${Math.max(6, Math.round((day.value / day.max) * 100))}%`,
+                          background:
+                            day.value === 0
+                              ? "var(--panel-2)"
+                              : `color-mix(in srgb, var(--accent) ${day.today ? 100 : 55}%, transparent)`,
+                        }}
+                      />
+                    </div>
                     <span className={day.today ? "stitch-mono-sm text-accent" : "stitch-mono-sm"}>{day.letter}</span>
                   </div>
                 ))}

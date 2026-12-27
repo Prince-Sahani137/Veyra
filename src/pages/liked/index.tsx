@@ -1,7 +1,7 @@
 import { Heart } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
-import likedArtwork from "@/assets/artwork/liked-songs.webp";
+import defaultLikedArtwork from "@/assets/artwork/liked-songs.webp";
 import { CatalogueState } from "@/components/common/CatalogueState";
 import { EmptyState } from "@/components/common/EmptyState";
 import { CollectionHeader } from "@/components/track/CollectionHeader";
@@ -26,8 +26,9 @@ export function LikedPage() {
     [tracks, online],
   );
   const total = tracks.length + online.length;
+  const coverArtwork = tracks[0]?.artworkUrl ?? online[0]?.artworkUrl ?? defaultLikedArtwork;
   return <div>
-    <CollectionHeader kind="Playlist" title="Liked Songs" summary={`${total} ${total === 1 ? "track" : "tracks"}`} artworkUrl={likedArtwork} trackIds={tracks.map((track) => track.id)} refs={refs} />
+    <CollectionHeader kind="Playlist" title="Liked Songs" summary={`${total} ${total === 1 ? "track" : "tracks"}`} artworkUrl={coverArtwork} trackIds={tracks.map((track) => track.id)} refs={refs} />
     <CatalogueState pending={catalogue.isPending} error={catalogue.error} onRetry={() => void catalogue.refetch()} empty={false}>
       {total ? <>
         {tracks.length > 0 && <>{toolbar}<TrackList tracks={visible} showArtwork /></>}

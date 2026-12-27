@@ -8,7 +8,13 @@ use super::{Integrations, PlatformInfo};
 pub fn info() -> PlatformInfo {
     PlatformInfo {
         os: "windows",
-        integrations: Integrations::NONE,
+        integrations: Integrations {
+            mpris: false,
+            discord_ipc: true,
+            tray: true,
+            global_shortcuts: false,
+            secret_service: false,
+        },
     }
 }
 

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IntegrationSettings } from "@/components/settings/IntegrationSettings";
 import { call } from "@/services/ipc";
@@ -30,6 +30,10 @@ function renderSettings() {
 }
 
 describe("IntegrationSettings", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     useToastStore.setState({ message: null });
@@ -55,6 +59,7 @@ describe("IntegrationSettings", () => {
 
     expect(await screen.findByText("Connected")).toBeInTheDocument();
     expect(screen.getByText("Media controls")).toBeInTheDocument();
+    expect(screen.getByText(/Now Playing \/ Control Center on macOS/)).toBeInTheDocument();
     expect(screen.getByText("secret-service")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Discord Rich Presence" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("switch", { name: "Close to tray" })).toHaveAttribute("aria-checked", "true");
@@ -105,7 +110,29 @@ describe("IntegrationSettings", () => {
     expect(await screen.findByText(/local Discord Social SDK AAR/)).toBeInTheDocument();
     expect(screen.getByText("SDK missing")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Discord Rich Presence" })).toBeDisabled();
-    vi.unstubAllGlobals();
+  });
+
+  it("describes the macOS menu bar for close to tray", async () => {
+    vi.stubGlobal("navigator", {
+      userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    });
+    vi.mocked(call).mockImplementation(async (command) => {
+      if (command === "integrations_status") {
+        return {
+          ...STATUS,
+          trayAvailable: true,
+          closeToTray: false,
+          credentialBackend: "Apple Keychain",
+        };
+      }
+      throw new Error(`Unexpected ${command}`);
+    });
+
+    renderSettings();
+
+    expect(await screen.findByText(/keeps playback running in the menu bar/)).toBeInTheDocument();
+    expect(screen.getByText("Apple Keychain")).toBeInTheDocument();
   });
 
   it("disables controls the desktop cannot provide and explains why", async () => {

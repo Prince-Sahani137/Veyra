@@ -6,11 +6,15 @@
 //! YouTube's `player` endpoint the way the mobile apps do and picks an audio
 //! format that already has a plain HTTPS URL.
 //!
-//! Only clients that hand out unciphered URLs are used (`ANDROID_VR`, then
-//! `IOS`), so there is no JavaScript cipher or n-parameter code to maintain.
-//! If YouTube starts demanding a PO token from every one of them, `resolve`
-//! fails with a clear error rather than returning a URL that plays nothing; the
-//! next step then would be a BotGuard token provider.
+//! Only clients that hand out unciphered URLs are used (`IOS_PRODUCER`, then
+//! `ANDROID_VR`), so there is no JavaScript cipher or n-parameter code to maintain.
+//! The regular `IOS` client is deliberately not used: its CDN URLs only serve
+//! the first ~1 MiB of the file (any larger or later range answers 403), so a
+//! 3-minute song stalled about a minute in even after refreshing the URL.
+//! `IOS_PRODUCER` serves every range of the full track. If YouTube starts
+//! demanding a PO token from every client, `resolve` fails with a clear error
+//! rather than returning a URL that plays nothing; the next step then would be
+//! a BotGuard token provider.
 //!
 //! Android also downloads cached tracks from the same resolved URL instead of
 //! running yt-dlp's ffmpeg post-processing, which the APK does not ship.
@@ -20,6 +24,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -63,12 +68,13 @@ fn android_vr_context() -> Value {
     })
 }
 
-fn ios_context() -> Value {
+fn ios_producer_context() -> Value {
     json!({
-        "clientName": "IOS",
-        "clientVersion": "20.10.4",
+        "clientName": "IOS_PRODUCER",
+        "clientVersion": "0.147.945",
         "deviceMake": "Apple",
         "deviceModel": "iPhone16,2",
+        "userAgent": "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
         "osName": "iPhone",
         "osVersion": "18.3.2.22D82",
         "hl": "en",
@@ -77,19 +83,21 @@ fn ios_context() -> Value {
 }
 
 const CLIENTS: &[Client] = &[
+    // Plain AAC-LC/Opus URLs with the whole file readable. The regular IOS
+    // client's URLs are capped to roughly the first 1 MiB by the CDN.
+    Client {
+        name: "ios_producer",
+        id: "92",
+        version: "0.147.945",
+        user_agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        context: ios_producer_context,
+    },
     Client {
         name: "android_vr",
         id: "28",
         version: "1.60.19",
         user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
         context: android_vr_context,
-    },
-    Client {
-        name: "ios",
-        id: "5",
-        version: "20.10.4",
-        user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-        context: ios_context,
     },
 ];
 
@@ -119,10 +127,13 @@ fn is_media_host(url: &str) -> bool {
         .is_some_and(|host| host.ends_with(".googlevideo.com") || host.ends_with(".youtube.com"))
 }
 
-/// Symphonia only decodes AAC-LC. HE-AAC (`mp4a.40.5`) and HE-AACv2
-/// (`mp4a.40.29`) fail with "aac too complex", so they are never picked.
+/// Symphonia only decodes AAC-LC (and Opus). Accept only the containers and
+/// codecs the playback source handles; HE-AAC (`mp4a.40.5`/`40.29`) and unknown
+/// audio MIME types would otherwise be chosen and fail only at playback.
 fn is_decodable(mime: &str) -> bool {
-    !(mime.contains("mp4a.40.5") || mime.contains("mp4a.40.29"))
+    let mime = mime.to_ascii_lowercase();
+    (mime.starts_with("audio/mp4") && mime.contains("mp4a.40.2"))
+        || (mime.starts_with("audio/webm") && mime.contains("opus"))
 }
 
 /// Which codec family `pick_audio_with` tries first.
@@ -201,13 +212,16 @@ pub fn pick_audio_with(response: &Value, preference: Preference) -> Result<Picke
 /// Network trouble is not held against the URL.
 #[cfg(not(test))]
 fn url_is_served(url: &str, user_agent: &str) -> bool {
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(3)))
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .build(),
-    );
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(3)))
+                .http_status_as_error(false)
+                .max_redirects(0)
+                .build(),
+        )
+    });
     match agent
         .get(url)
         .header("User-Agent", user_agent)
@@ -271,7 +285,12 @@ fn resolve_media(
         let attempt = ask(client, video_id).and_then(|body| pick_audio_with(&body, preference));
         match attempt {
             Ok(picked) if url_is_served(&picked.url, client.user_agent) => {
-                tracing::debug!(client = client.name, mime = %picked.mime, "stream resolved");
+                tracing::debug!(
+                    client = client.name,
+                    mime = %picked.mime,
+                    bitrate = picked.bitrate,
+                    "stream resolved"
+                );
                 stream_headers::register(
                     &picked.url,
                     vec![("User-Agent".to_owned(), client.user_agent.to_owned())],
@@ -350,16 +369,20 @@ fn fetch_media(url: &str, user_agent: &str, destination: &Path) -> Result<(), Ap
         ));
     }
     // No global budget: a long transfer must not be cut off part-way (the same
-    // reason the streaming reader uses per-phase timeouts).
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
-            .timeout_recv_response(Some(DOWNLOAD_READ_TIMEOUT))
-            .timeout_per_read(Some(DOWNLOAD_READ_TIMEOUT))
-            .http_status_as_error(false)
-            .max_redirects(4)
-            .build(),
-    );
+    // reason the streaming reader uses per-phase timeouts). Reuse one pooled
+    // agent so downloads skip fresh DNS/TLS handshakes.
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
+                .timeout_recv_response(Some(DOWNLOAD_READ_TIMEOUT))
+                .timeout_per_read(Some(DOWNLOAD_READ_TIMEOUT))
+                .http_status_as_error(false)
+                .max_redirects(4)
+                .build(),
+        )
+    });
     let mut response = agent
         .get(url)
         .header("User-Agent", user_agent)
@@ -488,7 +511,19 @@ mod tests {
     fn request_body_names_the_client_and_video() {
         let body = request_body(&CLIENTS[0], "dQw4w9WgXcQ");
         assert_eq!(body["videoId"], "dQw4w9WgXcQ");
-        assert_eq!(body["context"]["client"]["clientName"], "ANDROID_VR");
+        assert_eq!(body["context"]["client"]["clientName"], "IOS_PRODUCER");
+    }
+
+    #[test]
+    fn rejects_unknown_audio_codecs_before_playback() {
+        let body = json!({
+            "playabilityStatus": { "status": "OK" },
+            "streamingData": { "adaptiveFormats": [
+                { "mimeType": "audio/mpeg", "bitrate": 128_000,
+                  "url": "https://rr1---sn-a.googlevideo.com/videoplayback?itag=140" },
+            ] },
+        });
+        assert!(pick_audio(&body).is_err());
     }
 
     #[test]

@@ -75,3 +75,15 @@ export interface AppPaths {
   logDir: string;
   downloadsDir: string;
 }
+
+/** Mirrors `commands::desktop::DesktopBackdrop`: the window's crop of the Lerp wallpaper. */
+export interface DesktopBackdrop {
+  /** Revisioned `veyra:` wallpaper URL, or null when Lerp has no readable wallpaper. */
+  url: string | null;
+  revision: string;
+  /** Window offset inside the monitor and monitor size, in CSS pixels. */
+  originX: number;
+  originY: number;
+  width: number;
+  height: number;
+}

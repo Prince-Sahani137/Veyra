@@ -27,7 +27,7 @@ pub struct AppState {
     /// Guards against two simultaneous import jobs.
     pub import_active: AtomicBool,
     /// Present only when a Discord application ID is configured (desktop only).
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     pub discord: Option<crate::discord::DiscordPresence>,
     /// OS media controls (MPRIS / SMTC); set once the window exists.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -41,7 +41,7 @@ pub const DISCORD_ENABLED_KEY: &str = "discord.enabled";
 pub const AUDIO_SETTINGS_KEY: &str = "audio.settings";
 pub const HISTORY_ENABLED_KEY: &str = "history.enabled";
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn start_discord(database: &Database) -> Option<crate::discord::DiscordPresence> {
     use crate::config::identity;
     use crate::discord::{ipc::SystemConnector, Config, DiscordPresence};
@@ -66,12 +66,12 @@ impl AppState {
     pub fn new(paths: AppPaths) -> Self {
         let database = Database::open(&paths.data_dir.join("library.sqlite3"))
             .expect("failed to open local library database");
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         let discord = start_discord(&database);
         Self {
             paths,
             player: PlayerHandle::new(),
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
             discord,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             media: OnceLock::new(),
@@ -91,19 +91,15 @@ impl AppState {
     /// this on state changes (not on position ticks) so Discord and the OS stay
     /// in sync with the authoritative engine.
     pub fn publish_player(&self, snapshot: &PlayerSnapshot) {
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
             if let Some(discord) = &self.discord {
                 discord.update(snapshot);
             }
             if let Some(media) = self.media.get() {
-                media.update(snapshot);
+                let snapshot = self.with_file_artwork(snapshot);
+                media.update(&snapshot);
             }
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(media) = self.media.get() {
-            let snapshot = self.with_file_artwork(snapshot);
-            media.update(&snapshot);
         }
         #[cfg(target_os = "android")]
         crate::platform::android_media::publish(snapshot);
@@ -117,8 +113,8 @@ impl AppState {
     }
 
     /// Resolves the cached artwork path after validating Veyra’s content hash.
-    #[cfg(target_os = "macos")]
-    fn artwork_file_for_now_playing(&self, hash: &str) -> std::path::PathBuf {
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    fn artwork_file_for_os_media(&self, hash: &str) -> std::path::PathBuf {
         self.database
             .artwork_path(hash)
             .ok()
@@ -137,14 +133,14 @@ impl AppState {
             })
     }
 
-    /// Replace Veyra’s custom artwork scheme with a file URL for macOS Now Playing.
-    #[cfg(target_os = "macos")]
+    /// Replace Veyra’s custom artwork scheme with a file URL for OS media controls.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     fn with_file_artwork(&self, snapshot: &PlayerSnapshot) -> PlayerSnapshot {
         let mut snapshot = snapshot.clone();
         if let Some(track) = &mut snapshot.track {
             track.artwork_url = track.artwork_url.as_deref().and_then(|url| {
-                crate::media::artwork_url_for_now_playing(url, |hash| {
-                    self.artwork_file_for_now_playing(hash)
+                crate::media::artwork_url_for_os_media(url, |hash| {
+                    self.artwork_file_for_os_media(hash)
                 })
             });
         }
@@ -153,7 +149,7 @@ impl AppState {
 
     /// Clears Discord presence and closes its socket (called on exit).
     pub fn shutdown_integrations(&self) {
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if let Some(discord) = &self.discord {
             discord.shutdown();
         }

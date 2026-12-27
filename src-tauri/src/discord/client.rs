@@ -151,6 +151,14 @@ struct Session {
     nonce: u64,
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Unblock the reader thread and release the cloned handle even when the
+        // session is discarded without an explicit close (failed update, EOF).
+        self.writer.shutdown();
+    }
+}
+
 impl Session {
     fn open(connector: &dyn Connector, application_id: &str) -> Result<Self, String> {
         let stream = connector.connect().map_err(|e| e.to_string())?;
@@ -168,18 +176,14 @@ impl Session {
             })
             .map_err(|e| e.to_string())?;
 
-        write_frame(
+        let handshake = write_frame(
             &mut writer,
             OP_HANDSHAKE,
             &json!({"v": 1, "client_id": application_id}),
         )
-        .map_err(|e| e.to_string())?;
-        match incoming.recv_timeout(Duration::from_secs(5)) {
-            Ok((OP_FRAME, frame)) if frame["evt"] == "READY" => Ok(Self {
-                writer,
-                incoming,
-                nonce: 0,
-            }),
+        .map_err(|e| e.to_string())
+        .and_then(|_| match incoming.recv_timeout(Duration::from_secs(5)) {
+            Ok((OP_FRAME, frame)) if frame["evt"] == "READY" => Ok(()),
             Ok((_, frame)) => Err(format!(
                 "handshake refused: {}",
                 frame["data"]["message"]
@@ -187,6 +191,21 @@ impl Session {
                     .unwrap_or("unexpected reply")
             )),
             Err(_) => Err("handshake timed out".into()),
+        });
+
+        match handshake {
+            Ok(()) => Ok(Self {
+                writer,
+                incoming,
+                nonce: 0,
+            }),
+            Err(error) => {
+                // The reader thread is blocked in `read_frame` on its cloned
+                // handle; shut the socket down so it exits instead of leaking
+                // a thread and descriptor on every failed reconnect attempt.
+                writer.shutdown();
+                Err(error)
+            }
         }
     }
 
@@ -327,6 +346,7 @@ fn run(
             } else {
                 session = None;
                 sent = None;
+                next_attempt = Instant::now() + config.reconnect_initial;
                 set_status(&status, Status::Disconnected);
             }
         }

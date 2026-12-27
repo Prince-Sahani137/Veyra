@@ -1,8 +1,10 @@
-//! System tray: show/hide, transport shortcuts and quit.
+//! System tray (Linux/Windows) and menu bar icon (macOS): show/hide, transport
+//! shortcuts and quit.
 //!
 //! On GNOME the tray icon needs the AppIndicator extension, so closing to the
 //! tray is opt-in (`tray.close_to_tray`, off by default). Otherwise a hidden
-//! window could become unreachable.
+//! window could become unreachable. On macOS the icon lives in the menu bar and
+//! the Dock icon also reopens the hidden window.
 
 use std::sync::Arc;
 
@@ -11,6 +13,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::AppHandle;
 
 use super::{show_main_window, MediaCommand, PlayerController};
+use crate::config::identity::APP_NAME;
 
 pub const CLOSE_TO_TRAY_KEY: &str = "tray.close_to_tray";
 
@@ -41,11 +44,11 @@ pub fn init(
         )));
     }
 
-    let show = MenuItem::with_id(app, "show", "Show Veyra", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", format!("Show {APP_NAME}"), true, None::<&str>)?;
     let play_pause = MenuItem::with_id(app, "play_pause", "Play / Pause", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "next", "Next", true, None::<&str>)?;
     let previous = MenuItem::with_id(app, "previous", "Previous", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Veyra", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", format!("Quit {APP_NAME}"), true, None::<&str>)?;
     let rule_a = PredefinedMenuItem::separator(app)?;
     let rule_b = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
@@ -62,7 +65,7 @@ pub fn init(
     )?;
 
     let mut builder = TrayIconBuilder::with_id("veyra")
-        .tooltip("Veyra")
+        .tooltip(APP_NAME)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| {

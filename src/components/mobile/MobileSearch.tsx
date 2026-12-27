@@ -10,7 +10,7 @@ import {
   SkeletonList,
   SymbolIcon,
 } from "@/components/mobile/MobileUI";
-import type { OnlineSearch } from "@/hooks/useOnlineSearch";
+import { useDebouncedValue, type OnlineSearch } from "@/hooks/useOnlineSearch";
 import { useLocalCatalogue } from "@/hooks/useLibraryData";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { providers } from "@/services/providers";
@@ -65,38 +65,51 @@ export function MobileSearchScreen({ query, onChange, onSubmit, onPickSearch, on
   const trimmed = query.trim();
   const needle = trimmed.toLowerCase();
   const searching = trimmed.length > 0;
+  const searchText = useDebouncedValue(trimmed, 150);
+  const localSearching = searching && searchText.length > 0;
   const connected = useOnlineStatus();
 
   const [category, setCategory] = useState<Category>("all");
   const [source, setSource] = useState<Source>("all");
 
-  const localTracks = useLocalCatalogue({ query: trimmed, pageSize: 60 });
+  const localTracks = useLocalCatalogue(
+    { query: searchText, pageSize: 60 },
+    { enabled: localSearching },
+  );
   const albumsQuery = useQuery({
-    queryKey: [...libraryKeys.albums(), "mobile-search"],
-    queryFn: () => libraryService.albums({ limit: 500, sort: "title" }),
-    enabled: searching,
+    queryKey: [...libraryKeys.albums(), "mobile-search", searchText],
+    queryFn: () => libraryService.albums({ query: searchText, limit: 12, sort: "title" }),
+    enabled: localSearching,
   });
   const artistsQuery = useQuery({
-    queryKey: [...libraryKeys.artists(), "mobile-search"],
-    queryFn: () => libraryService.artists({ limit: 500, sort: "name" }),
-    enabled: searching,
+    queryKey: [...libraryKeys.artists(), "mobile-search", searchText],
+    queryFn: () => libraryService.artists({ query: searchText, limit: 12, sort: "name" }),
+    enabled: localSearching,
   });
   const playlists = useLibraryStore((state) => state.userPlaylists);
 
   const localMatches = useMemo(() => {
     if (!searching) return { tracks: [] as LibraryTrack[], albums: [] as AlbumSummary[], artists: [] as ArtistSummary[], playlists: [] as typeof playlists };
     return {
-      tracks: localTracks.data,
-      albums: (albumsQuery.data ?? []).filter((album) => matches(album.title, needle) || matches(album.artist, needle)).slice(0, 12),
-      artists: (artistsQuery.data ?? []).filter((artist) => matches(artist.name, needle)).slice(0, 12),
+      tracks: localSearching ? localTracks.data : [],
+      albums: localSearching ? albumsQuery.data ?? [] : [],
+      artists: localSearching ? artistsQuery.data ?? [] : [],
       playlists: playlists.filter((playlist) => matches(playlist.name, needle)).slice(0, 12),
     };
-  }, [searching, localTracks.data, albumsQuery.data, artistsQuery.data, playlists, needle]);
+  }, [searching, localSearching, localTracks.data, albumsQuery.data, artistsQuery.data, playlists, needle]);
 
   const onlineEntry = online.entries[0] ?? null;
   const onlineTracks = useMemo(() => (source === "local" ? [] : onlineEntry?.tracks ?? []), [onlineEntry, source]);
   const onlineAlbums = useMemo(() => (source === "local" ? [] : onlineEntry?.albums ?? []), [onlineEntry, source]);
   const onlineArtists = useMemo(() => (source === "local" ? [] : onlineEntry?.artists ?? []), [onlineEntry, source]);
+  const localContext = useMemo(
+    () => localMatches.tracks.map((entry) => ({ kind: "local" as const, trackId: entry.id })),
+    [localMatches.tracks],
+  );
+  const onlineContext = useMemo(
+    () => onlineTracks.map((entry) => ({ kind: "provider" as const, track: entry })),
+    [onlineTracks],
+  );
 
   const showLocal = source !== "ytmusic";
   const showOnline = source !== "local" && category !== "local" && online.hasConnectedProviders;
@@ -105,7 +118,7 @@ export function MobileSearchScreen({ query, onChange, onSubmit, onPickSearch, on
   const artistCount = (showLocal ? localMatches.artists.length : 0) + (showOnline ? onlineArtists.length : 0);
   const playlistCount = showLocal ? localMatches.playlists.length : 0;
 
-  const loading = searching && (localTracks.isPending || (showOnline && online.isPending));
+  const loading = searching && (!localSearching || localTracks.isPending || (showOnline && online.isPending));
   const providerError = online.entries.find((entry) => entry.error)?.error ?? null;
   const nothing = searching && !loading && songs + albumCount + artistCount + playlistCount === 0;
 
@@ -262,7 +275,7 @@ export function MobileSearchScreen({ query, onChange, onSubmit, onPickSearch, on
                         <LocalSongRow
                           key={track.id}
                           track={track}
-                          context={localMatches.tracks.map((entry) => ({ kind: "local" as const, trackId: entry.id }))}
+                          context={localContext}
                           contextIndex={index}
                         />
                       ))}
@@ -272,7 +285,7 @@ export function MobileSearchScreen({ query, onChange, onSubmit, onPickSearch, on
                           key={`${track.provider}:${track.id}`}
                           track={track}
                           providerName={onlineEntry?.provider.name ?? track.provider}
-                          context={onlineTracks.map((entry) => ({ kind: "provider" as const, track: entry }))}
+                          context={onlineContext}
                           contextIndex={index}
                         />
                       ))}

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppInfo, AppPaths, AudioSettings, PlayerSnapshot, PlayRef } from "@/types/models";
+import type { AppInfo, AppPaths, AudioSettings, DesktopBackdrop, PlayerSnapshot, PlayRef } from "@/types/models";
 import type { AlbumSummary, ArtistSummary, LibraryFolder, LibraryStats, LibraryTrack, PlayHistoryEntry, PlayStats, Playlist, QueueSnapshot, SearchHistoryEntry, TrackQuery } from "@/types/library";
 import type { ErrorCode } from "@/types/errors";
 import type { DiscoverSeed, IntegrationsStatus, ProviderId, ProviderOverview, ProviderSearchResults, ProviderShelf, ProviderTrack, RemoteAction, RemoteState, YtdlpOptions } from "@/types/providers";
@@ -19,6 +19,7 @@ export type { TrackQuery } from "@/types/library";
 export interface CommandMap {
   app_info: { args: Record<string, never>; result: AppInfo };
   app_paths: { args: Record<string, never>; result: AppPaths };
+  desktop_backdrop: { args: Record<string, never>; result: DesktopBackdrop };
   app_user_name: { args: Record<string, never>; result: string | null };
   open_external: { args: { url: string }; result: null };
   ping: { args: { message: string }; result: string };

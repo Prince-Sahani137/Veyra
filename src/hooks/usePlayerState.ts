@@ -1,42 +1,33 @@
-import { useEffect } from "react";
+import { createElement, useEffect } from "react";
 
 import { onPlayerError, onPlayerPosition, onPlayerState } from "@/services/events";
 import { demoPlayer } from "@/services/demoPlayer";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { usePlayerStore } from "@/stores/playerStore";
 import { isDemoEnabled } from "@/utils/env";
 
 /**
- * Mounted once by the shell: fetches the initial snapshot and subscribes to
- * engine updates. Components read the store directly, so navigation never
- * re-subscribes or interrupts playback.
+ * Engine wiring for the shell. Reads the store imperatively so playback ticks
+ * never subscribe (and re-render) the entire routed app.
  */
-export function usePlayerState() {
-  const snapshot = usePlayerStore((state) => state.snapshot);
-  const status = usePlayerStore((state) => state.status);
-  const error = usePlayerStore((state) => state.error);
-  const connected = usePlayerStore((state) => state.connected);
-  const refresh = usePlayerStore((state) => state.refresh);
-  const apply = usePlayerStore((state) => state.apply);
-  const reportError = usePlayerStore((state) => state.reportError);
-  const setPosition = usePlayerStore((state) => state.setPosition);
-
+export function usePlayerEngine() {
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    void usePlayerStore.getState().refresh();
+  }, []);
 
   // Browser demo: the simulated engine owns track, status and position.
   useEffect(() => {
     if (!isDemoEnabled()) return;
-    const unsubscribe = demoPlayer.subscribe((next) => apply(next));
-    apply(demoPlayer.getSnapshot());
+    const unsubscribe = demoPlayer.subscribe((next) => usePlayerStore.getState().apply(next));
+    usePlayerStore.getState().apply(demoPlayer.getSnapshot());
     return unsubscribe;
-  }, [apply]);
+  }, []);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
 
-    void onPlayerState((next) => apply(next))
+    void onPlayerState((next) => usePlayerStore.getState().apply(next))
       .then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
@@ -50,13 +41,13 @@ export function usePlayerState() {
       cancelled = true;
       unlisten?.();
     };
-  }, [apply]);
+  }, []);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
 
-    void onPlayerError(reportError)
+    void onPlayerError((error) => usePlayerStore.getState().reportError(error))
       .then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
@@ -69,31 +60,72 @@ export function usePlayerState() {
       cancelled = true;
       unlisten?.();
     };
-  }, [reportError]);
-
-  useEffect(() => {
-    if (isDemoEnabled()) return;
-    if (snapshot.status !== "playing") return;
-    const started = performance.now();
-    const base = snapshot.positionMs;
-    const timer = window.setInterval(() => {
-      setPosition(Math.min(snapshot.durationMs, base + performance.now() - started), snapshot.durationMs);
-    }, 250);
-    return () => window.clearInterval(timer);
-  }, [snapshot.status, snapshot.positionMs, snapshot.durationMs, snapshot.track?.id, setPosition]);
+  }, []);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
-    void onPlayerPosition(({ positionMs, durationMs }) => setPosition(positionMs, durationMs))
+    void onPlayerPosition(({ positionMs, durationMs }) =>
+      usePlayerStore.getState().setPosition(positionMs, durationMs),
+    )
       .then((fn) => {
-        if (cancelled) fn(); else unlisten = fn;
+        if (cancelled) fn();
+        else unlisten = fn;
       })
       .catch(() => {
-        // The interval above keeps the position moving if the event bridge is unavailable.
+        // Desktop position interpolation below keeps the UI moving if events fail.
       });
-    return () => { cancelled = true; unlisten?.(); };
-  }, [setPosition]);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+}
 
+/**
+ * Isolated 4 Hz desktop interpolation. Android already receives throttled
+ * position events from the engine, so it skips the extra timer and subscribes
+ * to nothing at all on this path.
+ */
+export function PlayerPositionTicker() {
+  const mobile = useMediaQuery("(max-width: 767px)");
+  if (mobile || isDemoEnabled()) return null;
+  return createElement(DesktopPositionTicker);
+}
+
+function DesktopPositionTicker() {
+  const status = usePlayerStore((state) => state.snapshot.status);
+  const trackId = usePlayerStore((state) => state.snapshot.track?.id);
+  const setPosition = usePlayerStore((state) => state.setPosition);
+
+  useEffect(() => {
+    if (status !== "playing") return;
+    let last = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const elapsed = now - last;
+      last = now;
+      const snap = usePlayerStore.getState().snapshot;
+      if (!snap.track) return;
+      setPosition(Math.min(snap.durationMs, snap.positionMs + elapsed), snap.durationMs);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [status, trackId, setPosition]);
+
+  return null;
+}
+
+/**
+ * Reactive variant used by tests and callers that need the latest snapshot.
+ * The application shell uses `usePlayerEngine` plus `PlayerPositionTicker` so
+ * position updates stay out of the shell's render path.
+ */
+export function usePlayerState() {
+  const snapshot = usePlayerStore((state) => state.snapshot);
+  const status = usePlayerStore((state) => state.status);
+  const error = usePlayerStore((state) => state.error);
+  const connected = usePlayerStore((state) => state.connected);
+  const refresh = usePlayerStore((state) => state.refresh);
+  usePlayerEngine();
   return { snapshot, status, error, connected, refresh };
 }

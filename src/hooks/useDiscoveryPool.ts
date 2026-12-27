@@ -12,16 +12,19 @@ import {
   pickHeroPool,
 } from "@/utils/discovery";
 
+const EMPTY_HISTORY: readonly PlayHistoryEntry[] = [];
+
 /**
  * Everything the recommenders suggest, merged: YouTube Music radios seeded by
  * local and online listening, plus the native engine's shelves.
  */
 export function useDiscoveryPool(
   tracks: readonly LibraryTrack[],
-  history: readonly PlayHistoryEntry[] = [],
+  history: readonly PlayHistoryEntry[] = EMPTY_HISTORY,
+  catalogueReady = true,
 ) {
   const native = useShelves();
-  const yt = useYtDiscover(history);
+  const yt = useYtDiscover(history, catalogueReady ? tracks : null);
   const hidden = useDontRecommendStore((state) => state.ids);
 
   const shelves = useMemo<Shelf[]>(

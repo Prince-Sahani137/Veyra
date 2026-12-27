@@ -9,8 +9,10 @@
 //! YouTube Music provider notes in README.md.
 
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_os = "android"))]
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
@@ -28,17 +30,28 @@ use crate::util::error::AppError;
 
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(25);
 const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
+/// Hard ceiling for resolving and probing one stream, including every client
+/// retry. Long enough for the default client plus one fallback identity when
+/// YouTube makes a fresh URL answer 403 for a second before serving it.
+/// Windows gets extra headroom because Defender can cold-start the bundled
+/// yt-dlp and its Deno helper alongside the first stream request.
+#[cfg(windows)]
+const STREAM_RESOLVE_BUDGET: Duration = Duration::from_secs(24);
+#[cfg(not(windows))]
+const STREAM_RESOLVE_BUDGET: Duration = Duration::from_secs(18);
 /// Windows may spend several seconds cold-starting the bundled executable while
 /// Defender inspects it. A packaged install measured 8.27 seconds for `--version`,
 /// so give Windows a larger one-time detection window without slowing other OSes.
 #[cfg(windows)]
 const DETECT_TIMEOUT: Duration = Duration::from_secs(20);
-#[cfg(not(windows))]
+#[cfg(all(not(windows), any(not(target_os = "android"), test)))]
 const DETECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Downloads include the full transfer, so this is deliberately generous.
+#[cfg(not(target_os = "android"))]
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Background cache downloads are throttled so they cannot starve a stream the
 /// listener is playing at the same time.
+#[cfg(not(target_os = "android"))]
 const CACHE_DOWNLOAD_RATE: &str = "2M";
 /// YouTube Music's "Songs" search filter. This only exists on the Music site;
 /// regular `youtube.com/results` silently ignores it. Encoded once, because the
@@ -46,18 +59,21 @@ const CACHE_DOWNLOAD_RATE: &str = "2M";
 /// tests for `music.youtube.com/search`).
 const MUSIC_FILTER: &str = "EgWKAQIIAWoKEAoQAxAEEAkQBQ%3D%3D";
 /// Format fallback chain. AAC-LC in MP4 comes first (`140`, any m4a, any LC
-/// `mp4a`): it resolves and starts fastest and seeks cheaply. HE-AAC is skipped
-/// (Symphonia fails on it with "aac too complex"). Then progressive MP4 `18`,
-/// then WebM/Opus (Symphonia's `mkv` feature plus the libopus adapter play it).
-/// Only plain HTTPS files are accepted: HLS/DASH manifests have no byte stream
+/// `mp4a`): it resolves and starts fastest and seeks cheaply. WebM/Opus is the
+/// fallback (Symphonia's `mkv` feature plus the libopus adapter play it).
+/// HE-AAC is skipped (Symphonia fails on it with "aac too complex"), and so is
+/// progressive MP4 `18`: every client serving `18` hands out the same
+/// unplayable AAC stream despite what its yt-dlp codec label says. Only
+/// audio-only HTTPS files are accepted; HLS/DASH manifests have no byte stream
 /// for the decoder to probe.
-const AUDIO_FORMAT: &str = "140/bestaudio[ext=m4a][acodec!^=mp4a.40.5][acodec!^=mp4a.40.29][protocol=https]/bestaudio[acodec^=mp4a.40.2][protocol=https]/18/bestaudio[protocol=https]/best[protocol=https]";
+const AUDIO_FORMAT: &str = "140/bestaudio[ext=m4a][acodec!^=mp4a.40.5][acodec!^=mp4a.40.29][protocol=https]/bestaudio[acodec^=mp4a.40.2][protocol=https]/bestaudio[protocol=https]";
 /// Retry chain for a track whose AAC stream the decoder rejected ("aac too
 /// complex"): WebM/Opus first, then AAC-LC. Slower to start than AAC, so it is
 /// only used after a decode failure.
 const AUDIO_FORMAT_OPUS: &str = "bestaudio[acodec=opus][protocol=https]/bestaudio[ext=webm][protocol=https]/140/bestaudio[ext=m4a][acodec!^=mp4a.40.5][acodec!^=mp4a.40.29][protocol=https]/bestaudio[protocol=https]";
 /// Extra places to look when the process `PATH` is minimal (desktop launches).
 /// Covers distro packages, `pipx`/`pip --user`, snap and Homebrew installs.
+#[cfg(any(not(target_os = "android"), test))]
 const FALLBACK_BINARIES: &[&str] = &[
     "/usr/bin/yt-dlp",
     "/usr/local/bin/yt-dlp",
@@ -97,26 +113,28 @@ pub fn options() -> YtdlpOptions {
 }
 
 /// YouTube client identities tried, in order, after yt-dlp's own default hits
-/// the bot check. `android_vr` and `tv` need no PO token; yt-dlp skips clients
-/// that cannot use cookies, so the cookie list sticks to web clients.
-const CHAINS_ANONYMOUS: &[&str] = &["android_vr", "tv", "mweb", "web_safari"];
+/// the bot check. Each of these can serve an audio-only AAC-LC or Opus stream
+/// that Symphonia decodes; yt-dlp skips clients that cannot use cookies, so the
+/// cookie list sticks to web clients.
+const CHAINS_ANONYMOUS: &[&str] = &["tv_embedded", "android_music", "ios_music"];
 const CHAINS_WITH_COOKIES: &[&str] = &["web_safari", "mweb", "tv"];
 /// Slot 0 is yt-dlp's default; slot `n` is `chains[n - 1]`. The last slot that
 /// worked is tried first next time, so the bot check costs one request once.
 ///
-/// Slot 0 (yt-dlp's own client choice) has to solve a JavaScript challenge and
-/// takes 4-5 s per play, while `android_vr` answers in about a second and needs
-/// no PO token. Start on slot 1 and fall back to the rest only on a bot check.
-const DEFAULT_SLOT: usize = 1;
+/// Slot 0 is yt-dlp's own client choice (TVHTML5 today) and takes about 5 s to
+/// solve the JavaScript challenge, but it reliably offers AAC-LC `140` and
+/// WebM Opus. The fast `android_vr` client is deliberately not in the chain:
+/// it only serves MP4 `18`, which Symphonia rejects ("aac too complex"), so a
+/// play that started there always paid for a whole second resolution.
+const DEFAULT_SLOT: usize = 0;
 static PREFERRED_SLOT: AtomicUsize = AtomicUsize::new(DEFAULT_SLOT);
 /// Total time the client chain may keep trying after rejections. Each slow
 /// client (`tv`, `mweb`, `web_safari`) costs 4-9 s to say no, so without a cap a
 /// video YouTube refuses everywhere would keep the user waiting for minutes.
 const CHAIN_BUDGET: Duration = Duration::from_secs(20);
 
-/// Order in which client slots are tried: the remembered one first, then the
-/// two cheap, usually-working slots (0 = yt-dlp default, 1 = `android_vr`),
-/// then the slow web/TV clients.
+/// Order in which client slots are tried: the remembered one first, then
+/// yt-dlp's default (slot 0), then the remaining fallback identities.
 fn slot_order(first: usize, slots: usize) -> Vec<usize> {
     let mut order = vec![first];
     for slot in [0, 1].into_iter().chain(2..slots) {
@@ -131,6 +149,7 @@ fn slot_order(first: usize, slots: usize) -> Vec<usize> {
 /// `yt-dlp --version`, and the old code paid that once per search, per result
 /// row and per play. A miss is still retried, so installing yt-dlp later works
 /// without restarting the app.
+#[cfg(not(target_os = "android"))]
 static DETECTED_BINARY: OnceLock<PathBuf> = OnceLock::new();
 
 /// Search results are reused for a short window: the same query arrives again
@@ -370,11 +389,17 @@ const MAX_STREAM_REDIRECTS: usize = 4;
 /// Some YouTube clients hand out a URL that answers `403` for the first couple
 /// of seconds (yt-dlp itself "sleeps as required by the site" before it
 /// downloads). A probe fired the instant the URL is resolved would write off a
-/// perfectly good stream, so a `403` is retried a few times before it counts.
+/// perfectly good stream, so a `403` is retried with backoff before it counts.
+/// Keep the total wait near two seconds: a permanently forbidden client must
+/// not spend six seconds sleeping before the chain tries the next identity.
 #[cfg(not(test))]
-const FRESH_URL_RETRIES: usize = 6;
+const FRESH_URL_RETRIES: usize = 3;
 #[cfg(not(test))]
-const FRESH_URL_RETRY_DELAY: Duration = Duration::from_millis(1_000);
+const FRESH_URL_RETRY_DELAYS: [Duration; FRESH_URL_RETRIES] = [
+    Duration::from_millis(300),
+    Duration::from_millis(700),
+    Duration::from_millis(1_000),
+];
 
 /// Fetches the first bytes of a resolved URL and returns the URL that actually
 /// serves them (after any redirect).
@@ -385,19 +410,29 @@ const FRESH_URL_RETRY_DELAY: Duration = Duration::from_millis(1_000);
 /// hop can be checked with `validate_stream_url` (https only, no credentials).
 /// Network trouble here is not held against the URL.
 #[cfg(not(test))]
-fn verify_stream(url: &str, headers: &[(String, String)]) -> Result<String, AppError> {
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(3)))
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
-            .build(),
-    );
+fn verify_stream(
+    url: &str,
+    headers: &[(String, String)],
+    deadline: Instant,
+) -> Result<String, AppError> {
+    use std::io::Read;
+
     let mut current = url.to_owned();
     let mut redirects = 0;
     let mut forbidden = 0;
     loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(AppError::network(format!("{UNPLAYABLE} (timed out).")));
+        }
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(remaining.min(Duration::from_secs(3))))
+                .http_status_as_error(false)
+                .max_redirects(0)
+                .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
+                .build(),
+        );
         let mut request = agent
             .get(&current)
             .header("Range", "bytes=0-15")
@@ -405,9 +440,9 @@ fn verify_stream(url: &str, headers: &[(String, String)]) -> Result<String, AppE
         for (name, value) in headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        let Ok(mut response) = request.call() else {
-            return Ok(current);
-        };
+        let mut response = request.call().map_err(|error| {
+            AppError::network(format!("{UNPLAYABLE} (could not verify stream: {error})."))
+        })?;
         let status = response.status().as_u16();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             let next = response
@@ -429,9 +464,19 @@ fn verify_stream(url: &str, headers: &[(String, String)]) -> Result<String, AppE
             }
         }
         if status == 403 && forbidden < FRESH_URL_RETRIES {
+            let delay = FRESH_URL_RETRY_DELAYS[forbidden];
             forbidden += 1;
-            tracing::debug!(forbidden, "fresh YouTube stream answered 403, retrying");
-            std::thread::sleep(FRESH_URL_RETRY_DELAY);
+            if Instant::now() + delay >= deadline {
+                return Err(AppError::network(format!(
+                    "{UNPLAYABLE} (HTTP 403, timed out)."
+                )));
+            }
+            tracing::debug!(
+                forbidden,
+                ?delay,
+                "fresh YouTube stream answered 403, retrying"
+            );
+            std::thread::sleep(delay);
             continue;
         }
         let mut head = Vec::with_capacity(16);
@@ -453,7 +498,11 @@ fn verify_stream(url: &str, headers: &[(String, String)]) -> Result<String, AppE
 }
 
 #[cfg(test)]
-fn verify_stream(url: &str, _headers: &[(String, String)]) -> Result<String, AppError> {
+fn verify_stream(
+    url: &str,
+    _headers: &[(String, String)],
+    _deadline: Instant,
+) -> Result<String, AppError> {
     Ok(url.to_owned())
 }
 
@@ -567,9 +616,8 @@ impl YtMusicProvider {
 
     /// Runs `attempt` once per YouTube client identity until one works.
     ///
-    /// A bot check or a missing format means *this client* got a poor answer
-    /// (`android_vr` is sometimes served SABR-only streams with no URLs), so
-    /// the next client is tried. Anything else (network down, bad id) is
+    /// A bot check or a missing format means *this client* got a poor answer,
+    /// so the next client is tried. Anything else (network down, bad id) is
     /// returned straight away. If every client fails, the last real error is
     /// reported rather than a generic sign-in hint.
     fn with_clients<T>(
@@ -577,16 +625,33 @@ impl YtMusicProvider {
         mut attempt: impl FnMut(&[&str]) -> Result<T, AppError>,
         base: &[&str],
     ) -> Result<T, AppError> {
+        self.with_clients_until(CHAIN_BUDGET, |full, _| attempt(full), base)
+    }
+
+    /// Runs `attempt` across client slots until `budget` expires, handing each
+    /// attempt the absolute deadline so slow work can be cut off instead of
+    /// overrunning the chain cap by one whole attempt.
+    fn with_clients_until<T>(
+        &self,
+        budget: Duration,
+        mut attempt: impl FnMut(&[&str], Instant) -> Result<T, AppError>,
+        base: &[&str],
+    ) -> Result<T, AppError> {
         let options = options();
         let has_cookies = options.cookies_file.is_some();
         let slots = chains(has_cookies).len() + 1;
         let first = PREFERRED_SLOT.load(Ordering::Relaxed) % slots;
         let started = Instant::now();
+        let deadline = started + budget;
         let mut last_error = None;
         for slot in slot_order(first, slots) {
+            if Instant::now() >= deadline {
+                tracing::debug!("yt-dlp client chain budget used up");
+                break;
+            }
             let full = build_args(base, &options, slot);
             let refs: Vec<&str> = full.iter().map(String::as_str).collect();
-            match attempt(&refs) {
+            match attempt(&refs, deadline) {
                 Ok(output) => {
                     PREFERRED_SLOT.store(slot, Ordering::Relaxed);
                     return Ok(output);
@@ -599,7 +664,7 @@ impl YtMusicProvider {
                 {
                     tracing::debug!(slot, %error, "yt-dlp client rejected, trying the next");
                     last_error = Some(error);
-                    if started.elapsed() >= CHAIN_BUDGET {
+                    if started.elapsed() >= budget {
                         tracing::debug!("yt-dlp client chain budget used up");
                         break;
                     }
@@ -619,6 +684,7 @@ impl YtMusicProvider {
     }
 
     /// Streaming twin of `run_yt` for downloads.
+    #[cfg(not(target_os = "android"))]
     fn run_streaming_yt(
         &self,
         args: &[&str],
@@ -700,19 +766,18 @@ impl YtMusicProvider {
         directory: &Path,
         mut on_progress: impl FnMut(u8),
     ) -> Result<PathBuf, AppError> {
-        match self.download_with(video_id, directory, &mut on_progress, None) {
-            Ok(path) => Ok(path),
-            Err(error) => {
-                // The APK has no ffmpeg, so yt-dlp's post-processing cannot run.
-                // The native resolver can still save the same audio bytes.
-                #[cfg(target_os = "android")]
-                {
-                    tracing::debug!(%error, "yt-dlp download failed; using the native downloader");
-                    crate::providers::android_stream::download_audio(video_id, directory)
-                }
-                #[cfg(not(target_os = "android"))]
-                Err(error)
-            }
+        #[cfg(target_os = "android")]
+        {
+            // No ffmpeg in the APK, so yt-dlp's download post-processing cannot
+            // work. Save the native resolver's stream directly.
+            let _ = self;
+            let path = crate::providers::android_stream::download_audio(video_id, directory)?;
+            on_progress(100);
+            Ok(path)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.download_with(video_id, directory, &mut on_progress, None)
         }
     }
 
@@ -737,6 +802,7 @@ impl YtMusicProvider {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     fn download_with(
         &self,
         video_id: &str,
@@ -845,10 +911,15 @@ impl YtMusicProvider {
     }
 
     /// Resolves without reusing a cached URL. Used by the player's 403/410
-    /// refresh hook, where the cached URL is the one that just expired.
+    /// refresh hook, where the cached URL is the one that just expired. A
+    /// recent resolution failure is still reused so one failed refresh does
+    /// not trigger another full client/external retry chain on the next seek.
     pub fn stream_url_fresh(&self, video_id: &str) -> Result<String, AppError> {
         if !valid_video_id(video_id) {
             return Err(AppError::invalid_input("Invalid YouTube video id"));
+        }
+        if let Some(Err(error)) = cached_stream(video_id) {
+            return Err(AppError::network(error));
         }
         self.resolve_shared(video_id)
     }
@@ -860,6 +931,9 @@ impl YtMusicProvider {
     pub fn stream_url_opus(&self, video_id: &str) -> Result<String, AppError> {
         if !valid_video_id(video_id) {
             return Err(AppError::invalid_input("Invalid YouTube video id"));
+        }
+        if let Some(Err(error)) = cached_stream(video_id) {
+            return Err(AppError::network(error));
         }
         let result = self.resolve_stream_url_with(video_id, true);
         store_stream(
@@ -901,7 +975,7 @@ impl YtMusicProvider {
             return result.map_err(AppError::network);
         }
 
-        let deadline = Instant::now() + STREAM_TIMEOUT + Duration::from_secs(10);
+        let deadline = Instant::now() + STREAM_RESOLVE_BUDGET + Duration::from_secs(3);
         let mut state = lock(&slot.result);
         loop {
             if let Some(result) = state.as_ref() {
@@ -942,7 +1016,7 @@ impl YtMusicProvider {
             } else {
                 super::android_stream::Preference::AacFirst
             };
-            return match super::android_stream::resolve_with(video_id, preference) {
+            match super::android_stream::resolve_with(video_id, preference) {
                 Ok(url) => Ok(url),
                 Err(native_error) => {
                     tracing::debug!(%native_error, "native resolver failed; trying yt-dlp");
@@ -955,7 +1029,7 @@ impl YtMusicProvider {
                             }
                         })
                 }
-            };
+            }
         }
         #[cfg(not(target_os = "android"))]
         self.resolve_stream_url_ytdlp(video_id, opus_first)
@@ -990,16 +1064,21 @@ impl YtMusicProvider {
             "1",
             &watch,
         ];
-        self.with_clients(
-            |full| {
-                let stdout = run(&self.binary, full, STREAM_TIMEOUT)?;
+        self.with_clients_until(
+            STREAM_RESOLVE_BUDGET,
+            |full, deadline| {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(AppError::network(format!("{UNPLAYABLE} (timed out).")));
+                }
+                let stdout = run(&self.binary, full, remaining.min(STREAM_TIMEOUT))?;
                 let (candidate, headers) = parse_stream_output(&stdout).ok_or_else(|| {
                     AppError::unavailable("YouTube did not return an audio stream.")
                 })?;
                 crate::audio::source::validate_stream_url(&candidate)?;
                 // The probe may have followed a redirect; hand the player the
                 // URL that really serves the audio, with the headers it needs.
-                let playable = verify_stream(&candidate, &headers)?;
+                let playable = verify_stream(&candidate, &headers, deadline)?;
                 crate::providers::stream_headers::register(&playable, headers);
                 Ok(playable)
             },
@@ -1283,6 +1362,7 @@ fn merge_metadata(track: &ProviderTrack, value: &Value) -> ProviderTrack {
 }
 
 /// Parses yt-dlp's `[download]  42.3% of …` progress line.
+#[cfg(any(not(target_os = "android"), test))]
 fn parse_percent(line: &str) -> Option<u8> {
     let rest = line.strip_prefix("[download]")?.trim_start();
     let end = rest.find('%')?;
@@ -1294,6 +1374,7 @@ fn parse_percent(line: &str) -> Option<u8> {
 }
 
 /// Finds a completed download by its `[video_id]` suffix.
+#[cfg(not(target_os = "android"))]
 fn find_download(directory: &Path, video_id: &str) -> Option<PathBuf> {
     let suffix = format!("[{video_id}]");
     std::fs::read_dir(directory)
@@ -1315,14 +1396,13 @@ fn find_download(directory: &Path, video_id: &str) -> Option<PathBuf> {
 const INSTALL_HINT: &str =
     "Veyra's bundled yt-dlp could not be run. Reinstall Veyra, or install it with \
      `winget install yt-dlp.yt-dlp` and set VEYRA_YTDLP to its full path";
-#[cfg(target_os = "android")]
-const INSTALL_HINT: &str = "yt-dlp is not bundled in this Android build";
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 const INSTALL_HINT: &str =
     "Veyra's bundled yt-dlp could not be run. Reinstall Veyra, or install it with \
      `sudo apt install yt-dlp` or `pipx install yt-dlp` and set VEYRA_YTDLP to its full path";
 
 /// Binaries to probe, in order, with duplicates removed later.
+#[cfg(any(not(target_os = "android"), test))]
 fn candidate_binaries() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(custom) = std::env::var_os("VEYRA_YTDLP") {
@@ -1378,6 +1458,7 @@ fn candidate_binaries() -> Vec<PathBuf> {
 }
 
 /// Returns the first candidate that answers `--version`.
+#[cfg(any(not(target_os = "android"), test))]
 fn detect_from(candidates: impl IntoIterator<Item = PathBuf>) -> Option<YtMusicProvider> {
     let mut seen = HashSet::new();
     for binary in candidates {
@@ -1402,6 +1483,7 @@ fn valid_video_id(id: &str) -> bool {
 /// launches (such as ffmpeg) resolve programs shipped beside the app before
 /// system-wide installs. macOS apps launched from Finder inherit a minimal
 /// launchd `PATH`, so add the usual Homebrew and MacPorts locations there too.
+#[cfg(not(target_os = "android"))]
 fn with_sidecar_path(command: &mut Command, binary: &Path) {
     let mut paths = Vec::new();
     if let Some(binary_dir) = binary.parent() {
@@ -1476,6 +1558,7 @@ fn ffmpeg_available(binary: &Path) -> bool {
 /// `ETXTBSY` means the file is still open for writing elsewhere -- for example
 /// while a package manager replaces yt-dlp during an upgrade -- and it is
 /// transient. Tests that execute a freshly written script hit the same race.
+#[cfg(not(target_os = "android"))]
 fn spawn(binary: &Path, args: &[&str]) -> Result<std::process::Child, AppError> {
     let mut attempts = 0;
     loop {
@@ -1622,29 +1705,16 @@ fn run(binary: &Path, args: &[&str], timeout: Duration) -> Result<String, AppErr
 
 /// Runs yt-dlp while streaming stdout lines to a callback.
 ///
-/// Android executes yt-dlp inside its embedded Python bridge rather than
-/// spawning a sidecar process. Desktop streams process output incrementally.
+/// Desktop streams process output incrementally. Android downloads use the
+/// native resolver and never compile this path.
+#[cfg(not(target_os = "android"))]
 fn run_streaming(
     binary: &Path,
     args: &[&str],
     timeout: Duration,
     on_line: impl FnMut(&str),
 ) -> Result<Vec<String>, AppError> {
-    #[cfg(target_os = "android")]
-    {
-        let mut on_line = on_line;
-        let _ = binary;
-        let output = crate::platform::android_media::ytdlp_run(args, timeout)?;
-        let lines = output.lines().map(str::to_owned).collect::<Vec<_>>();
-        for line in &lines {
-            on_line(line);
-        }
-        Ok(lines)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        run_streaming_process(binary, args, timeout, on_line)
-    }
+    run_streaming_process(binary, args, timeout, on_line)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -1725,10 +1795,16 @@ mod detection_timeout_tests {
     #[test]
     fn timeout_allows_a_slow_windows_sidecar_cold_start() {
         #[cfg(windows)]
-        assert_eq!(DETECT_TIMEOUT, Duration::from_secs(20));
+        {
+            assert_eq!(DETECT_TIMEOUT, Duration::from_secs(20));
+            assert_eq!(STREAM_RESOLVE_BUDGET, Duration::from_secs(24));
+        }
 
         #[cfg(not(windows))]
-        assert_eq!(DETECT_TIMEOUT, Duration::from_secs(5));
+        {
+            assert_eq!(DETECT_TIMEOUT, Duration::from_secs(5));
+            assert_eq!(STREAM_RESOLVE_BUDGET, Duration::from_secs(18));
+        }
     }
 }
 
@@ -1958,6 +2034,26 @@ JSON
     }
 
     #[test]
+    fn a_fresh_resolution_reuses_a_recent_failure_without_running_yt_dlp() {
+        let _guard = options_guard();
+        let directory = tempfile::tempdir().expect("temp dir");
+        let marker = directory.path().join("ran");
+        let (_script_directory, binary) = script(&format!(
+            "#!/bin/sh\necho ran >> '{}'\necho https://example.invalid/should-not-run\n",
+            marker.display()
+        ));
+        let provider = YtMusicProvider::with_binary(binary);
+        store_stream("freshFAIL01", &Err("YouTube asked for a bot check.".into()));
+
+        let error = provider
+            .stream_url_fresh("freshFAIL01")
+            .expect_err("cached failure");
+        assert_eq!(error.code(), "NETWORK");
+        assert!(error.to_string().contains("bot check"));
+        assert!(!marker.exists(), "a cached failure must not spawn yt-dlp");
+    }
+
+    #[test]
     fn a_cached_failure_is_reported_without_another_yt_dlp_run() {
         let _guard = options_guard();
         let directory = tempfile::tempdir().expect("temp dir");
@@ -2114,6 +2210,7 @@ echo "$dir/Test [dQw4w9WgXcQ].m4a"
         assert!(!alive(), "child process {pid} survived the timeout");
     }
 
+    #[cfg(all(not(target_os = "android"), unix))]
     #[test]
     fn ffmpeg_is_found_beside_the_sidecar_only_when_it_works() {
         let directory = tempfile::tempdir().expect("temp dir");
@@ -2194,7 +2291,11 @@ echo "$dir/Test [dQw4w9WgXcQ].m4a"
         );
         assert_eq!(
             build_args(&["-g"], &YtdlpOptions::default(), 1),
-            vec!["--extractor-args", "youtube:player_client=android_vr", "-g"]
+            vec![
+                "--extractor-args",
+                "youtube:player_client=tv_embedded",
+                "-g"
+            ]
         );
     }
 
@@ -2209,7 +2310,7 @@ echo "$dir/Test [dQw4w9WgXcQ].m4a"
     fn bot_check_is_retried_with_another_client() {
         let _guard = options_guard();
         let (_dir, binary) = script(&format!(
-            "#!/bin/sh\ncase \"$*\" in *player_client=android_vr*) echo https://example.com/a.m4a ;; *) {BOT_CHECK} ;; esac"
+            "#!/bin/sh\ncase \"$*\" in *player_client=tv_embedded*) echo https://example.com/a.m4a ;; *) {BOT_CHECK} ;; esac"
         ));
         let provider = YtMusicProvider::with_binary(binary);
         let url = provider
@@ -2229,7 +2330,7 @@ echo "$dir/Test [dQw4w9WgXcQ].m4a"
     fn reload_needed_is_retried_with_another_client() {
         let _guard = options_guard();
         let (_dir, binary) = script(&format!(
-            "#!/bin/sh\ncase \"$*\" in *player_client=tv*) echo https://example.com/a.m4a ;; *) {RELOAD_NEEDED} ;; esac"
+            "#!/bin/sh\ncase \"$*\" in *player_client=tv_embedded*) echo https://example.com/a.m4a ;; *) {RELOAD_NEEDED} ;; esac"
         ));
         let provider = YtMusicProvider::with_binary(binary);
         let url = provider
@@ -2268,7 +2369,7 @@ echo "$dir/Test [dQw4w9WgXcQ].m4a"
     fn missing_format_is_retried_with_another_client() {
         let _guard = options_guard();
         let (_dir, binary) = script(
-            "#!/bin/sh\ncase \"$*\" in *player_client=android_vr*) echo 'ERROR: Requested format is not available' >&2; exit 1 ;; *) echo https://example.com/b.m4a ;; esac",
+            "#!/bin/sh\ncase \"$*\" in *player_client=tv_embedded*) echo https://example.com/b.m4a ;; *) echo 'ERROR: Requested format is not available' >&2; exit 1 ;; esac",
         );
         let provider = YtMusicProvider::with_binary(binary);
         let url = provider

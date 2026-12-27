@@ -69,7 +69,7 @@ object VeyraBridge {
         val context = appContext ?: return
         val info = PlaybackInfo.parse(json) ?: return
         DiscordPresenceBridge.update(info)
-        if (info.playing) askNotificationPermissionOnce()
+        if (info.playing || info.buffering) askNotificationPermissionOnce()
         if (info.idle) {
             PlaybackService.halt(context)
         } else {

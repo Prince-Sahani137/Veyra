@@ -22,6 +22,7 @@ import { cn } from "@/utils/cn";
 import { formatClock } from "@/utils/mobileFormat";
 import { shuffled } from "@/utils/discovery";
 import { summaryToProviderTrack } from "@/utils/online";
+import type { TrackSummary } from "@/types/models";
 
 type View = "player" | "lyrics" | "queue";
 
@@ -37,13 +38,16 @@ export function MobileNowPlaying() {
   const manualReduceMotion = useUiStore((state) => state.reduceMotion);
   const reduceMotion = useReducedMotion() || manualReduceMotion;
   const setOpen = useUiStore((state) => state.setNowPlayingOpen);
-  const snapshot = usePlayerStore((state) => state.snapshot);
+  // Select individual fields: position ticks update only SeekBar/Lyrics.
+  const track = usePlayerStore((state) => state.snapshot.track);
+  const source = usePlayerStore((state) => state.snapshot.source);
+  const status = usePlayerStore((state) => state.snapshot.status);
+  const queueLen = usePlayerStore((state) => state.snapshot.queueLen);
   const [view, setView] = useState<View>("player");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const pushToast = useToastStore((state) => state.push);
   const drag = useDragControls();
-  const track = snapshot.track;
   const lyricsOpen = view === "lyrics";
 
   // A stable callback, so the history entry is pushed exactly once per open.
@@ -162,7 +166,7 @@ export function MobileNowPlaying() {
               <div className="flex min-w-0 flex-col items-center text-center">
                 <span className="stitch-label-md uppercase tracking-[0.08em] text-ink-2">Playing From</span>
                 <span className="stitch-title-md max-w-[26ch] truncate">
-                  {snapshot.source ?? (track?.isLocal ? "Local library" : "Veyra")}
+                  {source ?? (track?.isLocal ? "Local library" : "Veyra")}
                 </span>
               </div>
               {view === "player" ? (
@@ -228,7 +232,7 @@ export function MobileNowPlaying() {
                   <span className="stitch-glass-chip max-w-[58%] truncate px-3.5 py-1.5">
                     <SymbolIcon name={track?.isLocal ? "album" : "podcasts"} className="text-[17px] text-accent" />
                     <span className="stitch-mono-sm truncate">
-                      {track ? (track.isLocal ? "Local file" : snapshot.source ?? "Streaming") : "Nothing playing"}
+                      {track ? (track.isLocal ? "Local file" : source ?? "Streaming") : "Nothing playing"}
                     </span>
                   </span>
                   <div className="flex items-center gap-1">
@@ -261,14 +265,14 @@ export function MobileNowPlaying() {
                     <p className="stitch-title-md truncate">{track?.title ?? "Nothing playing"}</p>
                     <p className="stitch-body-sm truncate">{track?.artist ?? ""}</p>
                   </div>
-                  {view === "lyrics" && <Equalizer paused={snapshot.status !== "playing"} />}
+                  {view === "lyrics" && <Equalizer paused={status !== "playing"} />}
                 </div>
                 <div
                   className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
                   style={view === "lyrics" ? { WebkitMaskImage: FADE_MASK, maskImage: FADE_MASK } : undefined}
                 >
                   {view === "lyrics" ? (
-                    <LyricsPanel stage track={track} positionMs={snapshot.positionMs} playing={snapshot.status === "playing"} />
+                    <LyricsView track={track} playing={status === "playing"} />
                   ) : (
                     <>
                       <div className="flex items-center justify-between mb-2">
@@ -276,7 +280,7 @@ export function MobileNowPlaying() {
                         <button
                           type="button"
                           onClick={handleShuffle}
-                          disabled={!track || snapshot.queueLen <= 1}
+                          disabled={!track || queueLen <= 1}
                           className="stitch-pill px-3 text-[12px] disabled:opacity-45"
                         >
                           <SymbolIcon name="shuffle" className="text-[16px]" />
@@ -350,16 +354,24 @@ function SeekBar() {
   );
 }
 
+function LyricsView({ track, playing }: { track: TrackSummary | null; playing: boolean }) {
+  const positionMs = usePlayerStore((state) => state.snapshot.positionMs);
+  return <LyricsPanel stage track={track} positionMs={positionMs} playing={playing} />;
+}
+
 function Transport() {
-  const snapshot = usePlayerStore((state) => state.snapshot);
+  const track = usePlayerStore((state) => state.snapshot.track);
+  const status = usePlayerStore((state) => state.snapshot.status);
+  const shuffle = usePlayerStore((state) => state.snapshot.shuffle);
+  const repeat = usePlayerStore((state) => state.snapshot.repeat);
   const pending = usePlayerStore((state) => state.pending);
   const toggle = usePlayerStore((state) => state.toggle);
   const next = usePlayerStore((state) => state.next);
   const previous = usePlayerStore((state) => state.previous);
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const cycleRepeat = usePlayerStore((state) => state.cycleRepeat);
-  const disabled = pending || !snapshot.track;
-  const playing = snapshot.status === "playing" || snapshot.status === "buffering";
+  const disabled = pending || !track;
+  const playing = status === "playing" || status === "buffering";
   const side = "grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink transition-transform active:scale-90 disabled:opacity-35";
   const idle = "text-ink-2";
 
@@ -367,11 +379,11 @@ function Transport() {
     <section aria-label="Playback controls" className="flex items-center justify-between px-1">
       <button
         type="button"
-        aria-label={snapshot.shuffle ? "Disable shuffle" : "Enable shuffle"}
-        aria-pressed={snapshot.shuffle}
+        aria-label={shuffle ? "Disable shuffle" : "Enable shuffle"}
+        aria-pressed={shuffle}
         disabled={pending}
         onClick={() => void toggleShuffle()}
-        className={cn(side, snapshot.shuffle ? "text-accent" : idle)}
+        className={cn(side, shuffle ? "text-accent" : idle)}
       >
         <SymbolIcon name="shuffle" className="text-[22px]" />
       </button>
@@ -392,12 +404,12 @@ function Transport() {
       </button>
       <button
         type="button"
-        aria-label={`Repeat ${snapshot.repeat}`}
+        aria-label={`Repeat ${repeat}`}
         disabled={pending}
         onClick={() => void cycleRepeat()}
-        className={cn(side, snapshot.repeat !== "off" ? "text-accent" : idle)}
+        className={cn(side, repeat !== "off" ? "text-accent" : idle)}
       >
-        <SymbolIcon name={snapshot.repeat === "one" ? "repeat_one" : "repeat"} className="text-[22px]" />
+        <SymbolIcon name={repeat === "one" ? "repeat_one" : "repeat"} className="text-[22px]" />
       </button>
     </section>
   );

@@ -174,7 +174,10 @@ export function IntegrationSettings() {
 
   const { discord, trayAvailable, closeToTray, mediaControlsActive, credentialBackend } = status.data;
   const discordReady = discord.supported && discord.configured;
-  const isAndroid = /android/i.test(navigator.userAgent);
+  const userAgent = navigator.userAgent;
+  const isAndroid = /android/i.test(userAgent);
+  const isMac = /macintosh|mac os x/i.test(userAgent);
+  const isWindows = /windows/i.test(userAgent);
 
   const discordDescription = !discord.supported
     ? isAndroid
@@ -216,7 +219,7 @@ export function IntegrationSettings() {
         labelId="discord-presence-label"
         description={discordDescription}
         status={!discord.supported ? (isAndroid ? "SDK missing" : "Desktop only") : !discord.configured ? "Not configured" : discord.enabled ? (discord.status === "connected" ? "Connected" : "Waiting for Discord") : "Off"}
-        tone={discord.status === "connected" ? "on" : discord.status === "disconnected" ? "idle" : "off"}
+        tone={!discord.enabled ? "off" : discord.status === "connected" ? "on" : "idle"}
         disabled={!discordReady}
         checked={discord.enabled}
         pending={pending === "discord"}
@@ -234,10 +237,14 @@ export function IntegrationSettings() {
         labelId="close-to-tray-label"
         description={
           trayAvailable
-            ? "Closing the window keeps playback running in the tray. Quit from the tray menu to stop Veyra."
-            : /windows/i.test(navigator.userAgent)
-              ? "The system tray could not be created, so close to tray is unavailable."
-              : "No tray is available. On GNOME, install the AppIndicator extension and restart the app."
+            ? isMac
+              ? "Closing the window keeps playback running in the menu bar. Quit from the Veyra menu bar icon to stop."
+              : "Closing the window keeps playback running in the tray. Quit from the tray menu to stop Veyra."
+            : isMac
+              ? "The menu bar icon could not be created, so close to tray is unavailable."
+              : isWindows
+                ? "The system tray could not be created, so close to tray is unavailable."
+                : "No tray is available. On GNOME, install the AppIndicator extension and restart the app."
         }
         status={trayAvailable ? (closeToTray ? "On" : "Off") : "No tray"}
         tone={closeToTray && trayAvailable ? "on" : "off"}
@@ -257,14 +264,14 @@ export function IntegrationSettings() {
         label="Media controls"
         value={mediaControlsActive ? "Active" : "Unavailable"}
         active={mediaControlsActive}
-        description="MPRIS on Linux and system media transport controls on Windows. Hardware media keys work whenever this is active."
+        description="MPRIS on Linux, system media transport controls on Windows and Now Playing / Control Center on macOS. Hardware media keys work whenever this is active."
       />
       <PassiveRow
         icon={ShieldCheck}
         label="Credential storage"
         value={credentialBackend}
         active={credentialBackend !== "unavailable"}
-        description="Provider tokens live in the operating system keyring. There is no plaintext fallback."
+        description="Provider tokens live in the operating-system keyring: Secret Service on Linux, Windows Credential Manager and Apple Keychain on macOS. There is no plaintext fallback."
       />
       <p className="mt-4 flex items-center gap-1.5 text-[11px] text-ink-3">
         <MonitorPlay size={12} strokeWidth={1.8} aria-hidden />

@@ -72,14 +72,14 @@ function WindowControls({ maximized }: { maximized: boolean }) {
     "grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink";
 
   return (
-    <div className="flex items-center gap-0.5 border-l border-line pl-2">
+    <div className="flex items-center gap-0.5">
       <button type="button" aria-label="Minimise window" title="Minimise" className={buttonClass} onClick={withWindow((win) => win.minimize())}>
         <Minus size={14} strokeWidth={2} aria-hidden />
       </button>
       <button type="button" aria-label={maximized ? "Restore window" : "Maximise window"} title={maximized ? "Restore" : "Maximise"} className={buttonClass} onClick={withWindow((win) => win.toggleMaximize())}>
         {maximized ? <Copy size={12} strokeWidth={2} aria-hidden /> : <Square size={11} strokeWidth={2} aria-hidden />}
       </button>
-      <button type="button" aria-label="Close window" title="Close" className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-[#b74d43] hover:text-white" onClick={withWindow((win) => win.close())}>
+      <button type="button" aria-label="Close window" title="Close" className="grid h-8 w-8 place-items-center rounded-full text-ink-3 transition-colors hover:bg-black hover:text-white" onClick={withWindow((win) => win.close())}>
         <X size={14} strokeWidth={2} aria-hidden />
       </button>
     </div>
@@ -114,7 +114,7 @@ export function TitleBar() {
   return (
     <header
       data-tauri-drag-region={isAndroid() ? undefined : true}
-      className="app-titlebar safe-top relative flex h-14 w-full shrink-0 items-center justify-between gap-4 border-b border-line px-5 md:px-6"
+      className="app-titlebar safe-top relative flex h-14 w-full shrink-0 items-center justify-between gap-4 px-5 md:px-6"
     >
       <div data-tauri-drag-region={isAndroid() ? undefined : true} className="flex min-w-0 select-none items-center gap-2.5">
         <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">{title}</span>

@@ -11,6 +11,7 @@ import { historyService } from "@/services/history";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { libraryKeys } from "@/stores/libraryStore";
 import type { PlayHistoryEntry, SongStat } from "@/types/library";
+import { parseTimestampMs } from "@/utils/format";
 import { parsePlayRef } from "@/utils/online";
 
 function hours(ms: number): string {
@@ -67,17 +68,21 @@ export function StatsPage() {
   const days = useMemo(() => {
     const buckets = Array.from({ length: 7 }, () => 0);
     const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     for (const entry of (history.data ?? []) as PlayHistoryEntry[]) {
-      const playedAt = new Date(entry.playedAt).getTime();
-      const age = Math.floor((now.getTime() - playedAt) / 86_400_000);
-      if (Number.isFinite(age) && age >= 0 && age < 7) {
+      const playedAt = parseTimestampMs(entry.playedAt);
+      if (!Number.isFinite(playedAt)) continue;
+      const playedDate = new Date(playedAt);
+      const playedStart = new Date(playedDate.getFullYear(), playedDate.getMonth(), playedDate.getDate()).getTime();
+      const age = Math.round((todayStart - playedStart) / 86_400_000);
+      if (age >= 0 && age < 7) {
         const slot = 6 - age;
         buckets[slot] = (buckets[slot] ?? 0) + Math.max(1, Math.round((entry.msPlayed || 0) / 60_000));
       }
     }
     const max = Math.max(1, ...buckets);
     return buckets.map((value, index) => {
-      const date = new Date(now.getTime() - (6 - index) * 86_400_000);
+      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - index));
       return { value, max, letter: date.toLocaleDateString(undefined, { weekday: "short" }), today: index === 6 };
     });
   }, [history.data]);
@@ -99,14 +104,14 @@ export function StatsPage() {
                 </div>
                 <span className="text-[11px] text-ink-3">Today</span>
               </div>
-              <div className="grid h-32 grid-cols-7 items-end gap-3" role="img" aria-label={`Listening minutes over the last seven days: ${days.map((day) => `${day.letter} ${day.value} minutes`).join(", ")}`}>
+              <div className="grid h-36 grid-cols-7 gap-3" role="img" aria-label={`Listening minutes over the last seven days: ${days.map((day) => `${day.letter} ${day.value} minutes`).join(", ")}`}>
                 {days.map((day, index) => (
-                  <div key={index} className="flex h-full min-w-0 flex-col items-center justify-end gap-2">
-                    <span className="text-[10px] tabular-nums text-ink-3">{day.value > 0 ? day.value : ""}</span>
-                    <div className="flex h-full w-full items-end">
-                      <div title={`${day.letter}: ${day.value} min`} className="w-full rounded-t-[5px]" style={{ height: `${Math.max(5, Math.round((day.value / day.max) * 100))}%`, background: day.value === 0 ? "var(--panel-2)" : `color-mix(in srgb, var(--accent) ${day.today ? 100 : 55}%, transparent)` }} />
+                  <div key={index} className="flex h-full min-w-0 flex-col items-center justify-end gap-1.5">
+                    <span className="h-3 text-[10px] leading-3 tabular-nums text-ink-3">{day.value > 0 ? day.value : ""}</span>
+                    <div className="flex min-h-0 w-full flex-1 items-end">
+                      <div title={`${day.letter}: ${day.value} min`} className="w-full rounded-t-[5px]" style={{ height: `${Math.max(4, Math.round((day.value / day.max) * 100))}%`, background: day.value === 0 ? "var(--panel-2)" : `color-mix(in srgb, var(--accent) ${day.today ? 100 : 55}%, transparent)` }} />
                     </div>
-                    <span className={`text-[10px] ${day.today ? "font-semibold text-accent" : "text-ink-3"}`}>{day.letter}</span>
+                    <span className={`h-3 text-[10px] leading-3 ${day.today ? "font-semibold text-accent" : "text-ink-3"}`}>{day.letter}</span>
                   </div>
                 ))}
               </div>

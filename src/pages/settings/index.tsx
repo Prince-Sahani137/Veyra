@@ -114,7 +114,7 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="max-w-[860px] pb-10">
+    <div className="settings-shell pb-10">
       <PageHeader
         eyebrow="Preferences"
         title="Settings"

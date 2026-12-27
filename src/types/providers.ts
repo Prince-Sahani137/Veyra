@@ -141,7 +141,7 @@ export interface IntegrationsStatus {
   discord: DiscordInfo;
   trayAvailable: boolean;
   closeToTray: boolean;
-  /** MPRIS on Linux, system media transport controls on Windows. */
+  /** MPRIS on Linux, system media transport controls on Windows and Now Playing on macOS. */
   mediaControlsActive: boolean;
   /** Keyring backend used for provider tokens, e.g. "secret-service". */
   credentialBackend: string;

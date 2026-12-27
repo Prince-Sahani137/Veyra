@@ -355,6 +355,14 @@ impl HttpRangeSource {
             let response = request.call().map_err(|error| {
                 io::Error::other(format!("the stream request could not be sent: {error}"))
             })?;
+            tracing::debug!(
+                start,
+                end,
+                status = response.status().as_u16(),
+                custom_headers = crate::providers::stream_headers::lookup(&self.url).len(),
+                target = %url_diag(&self.url),
+                "stream range response"
+            );
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 return Ok(response);
             }
@@ -380,8 +388,15 @@ impl HttpRangeSource {
             return Ok(false);
         };
         self.check_cancel()?;
+        let previous = self.url.clone();
         let url = resolve().map_err(|error| io::Error::other(error.to_string()))?;
         validate_stream_url(&url).map_err(|error| io::Error::other(error.to_string()))?;
+        tracing::debug!(
+            changed = previous != url,
+            previous = %url_diag(&previous),
+            refreshed = %url_diag(&url),
+            "remote stream URL refreshed"
+        );
         self.url = url;
         Ok(true)
     }
@@ -468,6 +483,18 @@ impl HttpRangeSource {
                         refreshed = true;
                         continue;
                     }
+                    let body = response
+                        .body_mut()
+                        .with_config()
+                        .limit(512)
+                        .read_to_string()
+                        .unwrap_or_default();
+                    tracing::debug!(
+                        status,
+                        refreshed,
+                        body = %body.trim(),
+                        "stream range refused"
+                    );
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,
                         "the stream URL has expired",
@@ -632,6 +659,33 @@ pub fn validate_stream_url(raw: &str) -> Result<(), AppError> {
         "http" if is_loopback(host) => Ok(()),
         _ => Err(AppError::invalid_input("Stream URLs must use https")),
     }
+}
+
+/// Non-secret URL diagnostics: host, query parameter names, and how soon
+/// `expire` is (when present). Never includes signatures or tokens.
+fn url_diag(raw: &str) -> String {
+    let Ok(url) = Url::parse(raw) else {
+        return "unparseable".into();
+    };
+    let mut keys: Vec<String> = url.query_pairs().map(|(key, _)| key.into_owned()).collect();
+    keys.sort();
+    keys.dedup();
+    let expire = url
+        .query_pairs()
+        .find(|(key, _)| key == "expire")
+        .and_then(|(_, value)| value.parse::<u64>().ok())
+        .map(|expire| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
+            i64::try_from(expire).unwrap_or(i64::MAX) - i64::try_from(now).unwrap_or(i64::MAX)
+        });
+    format!(
+        "{} keys=[{}] expire_in={:?}",
+        url.host_str().unwrap_or("?"),
+        keys.join(","),
+        expire
+    )
 }
 
 fn is_loopback(host: &str) -> bool {

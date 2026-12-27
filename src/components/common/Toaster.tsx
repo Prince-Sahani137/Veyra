@@ -35,7 +35,7 @@ export function Toaster() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: reduceMotion ? 1 : 0, y: reduceMotion ? 0 : 4 }}
             transition={{ duration: reduceMotion ? 0 : 0.16, ease: "easeOut" }}
-            className="flex max-w-full items-center gap-3 rounded-[10px] border border-line bg-[var(--canvas-deep)] px-4 py-2 text-[12px] text-ink shadow-menu"
+            className="toast-glass flex max-w-full items-center gap-3 px-4 py-2 text-[12px] text-ink"
           >
             <span className="min-w-0">{message}</span>
             {action && (

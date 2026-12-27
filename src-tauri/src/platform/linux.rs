@@ -10,7 +10,13 @@ use super::{Integrations, PlatformInfo};
 pub fn info() -> PlatformInfo {
     PlatformInfo {
         os: "linux",
-        integrations: Integrations::NONE,
+        integrations: Integrations {
+            mpris: true,
+            discord_ipc: true,
+            tray: true,
+            global_shortcuts: false,
+            secret_service: true,
+        },
     }
 }
 

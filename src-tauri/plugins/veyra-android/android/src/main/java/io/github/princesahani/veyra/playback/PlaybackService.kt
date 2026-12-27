@@ -48,6 +48,8 @@ class PlaybackService : Service() {
     private var artwork: Bitmap? = null
     private var artworkSource: String? = null
     private var inForeground = false
+    private var destroyed = false
+    private var notifiedKey: String? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var focusRequest: AudioFocusRequestCompat? = null
     private var resumeOnFocusGain = false
@@ -76,7 +78,7 @@ class PlaybackService : Service() {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 cancelFocusResume()
                 resumeOnFocusGain = false
-                focusRequest = null
+                abandonFocus()
                 VeyraBridge.send(VeyraBridge.CMD_PAUSE)
             }
             // Transient loss (call, navigation prompt): pause and resume afterwards.
@@ -95,7 +97,10 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
+        synchronized(stateLock) {
+            instance = this
+            starting = false
+        }
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         notifications = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         createChannel()
@@ -133,16 +138,23 @@ class PlaybackService : Service() {
             ACTION_PLAY_PAUSE -> {
                 cancelFocusResume()
                 resumeOnFocusGain = false
-                VeyraBridge.send(if (info?.playing == true) VeyraBridge.CMD_PAUSE else VeyraBridge.CMD_PLAY)
+                val active = info?.let { it.playing || it.buffering } == true
+                VeyraBridge.send(if (active) VeyraBridge.CMD_PAUSE else VeyraBridge.CMD_PLAY)
             }
             ACTION_NEXT -> VeyraBridge.send(VeyraBridge.CMD_NEXT)
             ACTION_PREVIOUS -> VeyraBridge.send(VeyraBridge.CMD_PREVIOUS)
-            else -> pending?.let {
-                pending = null
-                apply(it)
+            else -> {
+                val next = synchronized(stateLock) { pending.also { pending = null } }
+                if (next != null) apply(next)
             }
         }
         // startForegroundService() must be answered with startForeground() quickly.
+        if (info == null) {
+            // A halt arrived before the start completed; satisfy the contract, then stop.
+            if (!inForeground) enterForeground()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!inForeground && info?.idle != true) enterForeground()
         return START_NOT_STICKY
     }
@@ -150,7 +162,10 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        instance = null
+        destroyed = true
+        synchronized(stateLock) {
+            if (instance === this) instance = null
+        }
         cancelFocusResume()
         try {
             unregisterReceiver(noisyReceiver)
@@ -159,6 +174,9 @@ class PlaybackService : Service() {
         }
         releaseWakeLock()
         abandonFocus()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        notifications.cancel(NOTIFICATION_ID)
+        notifiedKey = null
         session.isActive = false
         session.release()
         worker.shutdownNow()
@@ -168,18 +186,33 @@ class PlaybackService : Service() {
     // ---- state ---------------------------------------------------------
 
     fun post(next: PlaybackInfo) {
-        main.post { apply(next) }
+        main.post { if (!destroyed) apply(next) }
     }
 
     private fun apply(next: PlaybackInfo) {
+        if (destroyed) return
+        val previous = info
+        if (previous == next) return
         info = next
         if (next.idle) {
             shutdown()
             return
         }
-        updateArtwork(next.artwork)
-        session.setMetadata(buildMetadata(next))
-        session.setPlaybackState(buildPlaybackState(next))
+        val metadataChanged = previous == null ||
+            previous.title != next.title ||
+            previous.artist != next.artist ||
+            previous.album != next.album ||
+            previous.durationMs != next.durationMs ||
+            previous.artwork != next.artwork
+        if (previous?.artwork != next.artwork) updateArtwork(next.artwork)
+        if (metadataChanged) session.setMetadata(buildMetadata(next))
+        if (previous == null ||
+            previous.status != next.status ||
+            previous.positionMs != next.positionMs ||
+            previous.durationMs != next.durationMs
+        ) {
+            session.setPlaybackState(buildPlaybackState(next))
+        }
 
         if (next.playing || next.buffering) {
             acquireWakeLock()
@@ -207,20 +240,28 @@ class PlaybackService : Service() {
         releaseWakeLock()
         abandonFocus()
         resumeOnFocusGain = false
+        notifiedKey = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         inForeground = false
+        notifications.cancel(NOTIFICATION_ID)
         stopSelf()
     }
 
     private fun enterForeground() {
+        if (inForeground) {
+            publishNotification()
+            return
+        }
         try {
+            val notification = buildNotification()
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                buildNotification(),
+                notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
             )
             inForeground = true
+            notifiedKey = notificationKey()
         } catch (e: Exception) {
             // Android 12+ can refuse a foreground start from the background.
             Log.w(TAG, "Could not enter foreground", e)
@@ -231,7 +272,31 @@ class PlaybackService : Service() {
         // Keep the notification so it can be swiped away, but stop being a foreground service.
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
         inForeground = false
-        notifications.notify(NOTIFICATION_ID, buildNotification())
+        publishNotification()
+    }
+
+    private fun notificationKey(): String? {
+        val i = info ?: return null
+        val active = i.playing || i.buffering
+        return listOf(
+            i.title,
+            i.artist,
+            i.album.orEmpty(),
+            active.toString(),
+            artworkSource.orEmpty(),
+            (artwork != null).toString(),
+        ).joinToString("\u0000")
+    }
+
+    private fun publishNotification() {
+        val key = notificationKey() ?: return
+        if (key == notifiedKey) return
+        try {
+            notifications.notify(NOTIFICATION_ID, buildNotification())
+            notifiedKey = key
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not update playback notification", e)
+        }
     }
 
     // ---- audio focus and wake lock ---------------------------------------
@@ -334,10 +399,10 @@ class PlaybackService : Service() {
         worker.execute {
             val bitmap = ArtworkLoader.load(source)
             main.post {
-                if (artworkSource != source) return@post // the track changed meanwhile
+                if (destroyed || artworkSource != source) return@post // stopped or track changed
                 artwork = bitmap
                 info?.let { session.setMetadata(buildMetadata(it)) }
-                notifications.notify(NOTIFICATION_ID, buildNotification())
+                publishNotification()
             }
         }
     }
@@ -414,30 +479,47 @@ class PlaybackService : Service() {
 
         @Volatile private var instance: PlaybackService? = null
         @Volatile private var pending: PlaybackInfo? = null
+        @Volatile private var starting = false
+        private val stateLock = Any()
 
         /** Delivers a new state; starts the service the first time playback begins. */
         fun submit(context: Context, info: PlaybackInfo) {
-            val running = instance
+            val running: PlaybackService?
+            synchronized(stateLock) {
+                running = instance
+                if (running == null) {
+                    // Only a play/buffering state may start the service; a stray pause must not.
+                    if (!(info.playing || info.buffering) || starting) {
+                        pending = info.takeIf { it.playing || it.buffering }
+                        return
+                    }
+                    pending = info
+                    starting = true
+                }
+            }
             if (running != null) {
                 running.post(info)
                 return
             }
-            // Only a play/buffering state may start the service; a stray pause must not.
-            if (!(info.playing || info.buffering)) return
-            pending = info
             try {
                 ContextCompat.startForegroundService(
                     context, Intent(context, PlaybackService::class.java),
                 )
             } catch (e: Exception) {
-                pending = null
+                synchronized(stateLock) {
+                    pending = null
+                    starting = false
+                }
                 Log.w(TAG, "Could not start the playback service", e)
             }
         }
 
         fun halt(context: Context) {
-            pending = null
-            if (instance != null) {
+            val running = synchronized(stateLock) {
+                pending = null
+                instance
+            }
+            if (running != null) {
                 context.stopService(Intent(context, PlaybackService::class.java))
             }
         }

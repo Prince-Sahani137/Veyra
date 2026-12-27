@@ -1,3 +1,19 @@
+/** Parses ISO timestamps and Unix epoch strings (seconds or ms) into milliseconds. */
+export function parseTimestampMs(value: string | number | null | undefined): number {
+  if (value == null) return Number.NaN;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return Number.NaN;
+    return Math.abs(value) < 1e12 ? value * 1000 : value;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return Number.NaN;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const numeric = Number(trimmed);
+    return Math.abs(numeric) < 1e12 ? numeric * 1000 : numeric;
+  }
+  return Date.parse(trimmed);
+}
+
 /** Formats milliseconds as `m:ss`, or `h:mm:ss` past an hour. */
 export function formatDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));

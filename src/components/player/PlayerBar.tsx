@@ -26,13 +26,13 @@ export function PlayerBar() {
 }
 
 function BarLayout({ parts }: { parts: PlayerActionParts | null }) {
-  const snapshot = usePlayerStore((state) => state.snapshot);
+  const track = usePlayerStore((state) => state.snapshot.track);
   const queueLength = useLibraryStore((state) => state.queue.length);
   const setNowPlayingOpen = useUiStore((state) => state.setNowPlayingOpen);
   const setNowPlayingTab = useUiStore((state) => state.setNowPlayingTab);
   const toggleQueue = useUiStore((state) => state.toggleQueue);
   const queueOpen = useUiStore((state) => state.queueOpen);
-  const idle = snapshot.track === null;
+  const idle = track === null;
 
   const openNowPlaying = (tab: "queue" | "lyrics" = "lyrics") => {
     setNowPlayingTab(tab);
@@ -40,8 +40,9 @@ function BarLayout({ parts }: { parts: PlayerActionParts | null }) {
   };
 
   return (
-    <footer className="dock relative z-30 shrink-0 border-t border-line">
-      <div className="relative z-10 grid h-16 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-3 md:h-[76px] md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] md:gap-4 md:px-5">
+    <footer className="dock app-dock relative z-30 shrink-0">
+      <div className="relative z-10 flex flex-col gap-1 px-3 py-2 md:px-5 md:py-2.5">
+        <div className="grid h-11 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 md:gap-4">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
@@ -50,14 +51,14 @@ function BarLayout({ parts }: { parts: PlayerActionParts | null }) {
             className="group flex min-w-0 items-center gap-3 rounded-[10px] text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-line-strong"
           >
             <span className="art-frame h-10 w-10 shrink-0 overflow-hidden rounded-[8px] md:h-11 md:w-11 md:rounded-[9px]">
-              {idle ? <ArtworkPlaceholder iconClassName="h-4 w-4" /> : <Artwork src={snapshot.track?.artworkUrl} alt="" className="h-full w-full" />}
+              {idle ? <ArtworkPlaceholder iconClassName="h-4 w-4" /> : <Artwork src={track?.artworkUrl} alt="" className="h-full w-full" />}
             </span>
             <span className="min-w-0">
               <span className={cn("block truncate text-[13px] font-medium tracking-[-0.005em]", idle ? "text-ink-2" : "text-ink")}>
-                {idle ? "Nothing playing" : snapshot.track?.title}
+                {idle ? "Nothing playing" : track?.title}
               </span>
               <span className="mt-0.5 block truncate text-[11.5px] text-ink-3">
-                {idle ? "Pick a track to begin" : snapshot.track?.artist}
+                {idle ? "Pick a track to begin" : track?.artist}
               </span>
             </span>
           </button>
@@ -69,9 +70,8 @@ function BarLayout({ parts }: { parts: PlayerActionParts | null }) {
           )}
         </div>
 
-        <div className="flex min-w-0 flex-col items-center gap-1">
+        <div className="flex items-center justify-center">
           <PlayerControls />
-          <div className="hidden w-full max-w-[560px] md:block"><ProgressBar /></div>
         </div>
 
         <div className="flex items-center justify-end gap-1">
@@ -89,6 +89,8 @@ function BarLayout({ parts }: { parts: PlayerActionParts | null }) {
           <div className="hidden xl:block"><VolumeControl /></div>
           <IconButton label="Expand Now Playing" icon={<ChevronUp size={16} strokeWidth={1.6} />} size="sm" onClick={() => openNowPlaying("lyrics")} />
         </div>
+        </div>
+        <div className="mx-auto w-full max-w-[520px] px-1"><ProgressBar /></div>
       </div>
     </footer>
   );

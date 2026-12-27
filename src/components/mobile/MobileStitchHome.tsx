@@ -272,10 +272,14 @@ export function MobileStitchHome({
 
 
   const topStat = stats.data?.songs?.[0] ?? null;
-  const localMostPlayed = useMemo(
-    () => [...tracks].filter((track) => track.playCount > 0).sort((a, b) => b.playCount - a.playCount)[0] ?? null,
-    [tracks],
-  );
+  const statSongs = stats.data?.songs;
+  const localMostPlayed = useMemo(() => {
+    let best: LibraryTrack | null = null;
+    for (const track of tracks) {
+      if (track.playCount > 0 && (!best || track.playCount > best.playCount)) best = track;
+    }
+    return best;
+  }, [tracks]);
   const featured: TrackPresentation | null = useMemo(() => {
     if (topStat) {
       const local = topStat.trackId ? tracks.find((track) => track.id === topStat.trackId) : null;
@@ -336,9 +340,8 @@ export function MobileStitchHome({
     return quickPicks(tracks, played, excluded, 8).map(localToRecommended);
   }, [pool.shelves, pool.hidden, tracks, played, recent]);
 
-  const statSongs = stats.data?.songs;
   const hasListeningData =
-    Boolean(currentTrack) || played.length > 0 || (stats.data?.totalPlays ?? 0) > 0 || tracks.some((track) => track.playCount > 0);
+    Boolean(currentTrack) || played.length > 0 || (stats.data?.totalPlays ?? 0) > 0 || localMostPlayed !== null;
 
   // The artist heard most, from all-time stats first, then history, then the local library.
   const heardArtist = useMemo(() => {
@@ -407,34 +410,37 @@ export function MobileStitchHome({
       .map(localToRecommended);
   }, [pool.fresh, heardKeys, played, tracks]);
 
-  const artistArt = (name: string | null): string | null => {
-    if (!name) return null;
-    const lower = name.toLowerCase();
-    return (
-      statSongs?.find((song) => song.artist.toLowerCase() === lower && song.artworkUrl)?.artworkUrl ??
-      played.find((entry) => entry.artist.toLowerCase() === lower && entry.artworkUrl)?.artworkUrl ??
-      tracks.find((track) => track.artist.toLowerCase() === lower && track.artworkUrl)?.artworkUrl ??
-      null
-    );
-  };
+  const artistArtIndex = useMemo(() => {
+    const index = new Map<string, string>();
+    const put = (artist: string, artworkUrl: string | null | undefined) => {
+      const key = artist.toLowerCase();
+      if (artworkUrl && !index.has(key)) index.set(key, artworkUrl);
+    };
+    for (const song of statSongs ?? []) put(song.artist, song.artworkUrl);
+    for (const entry of played) put(entry.artist, entry.artworkUrl);
+    for (const track of tracks) put(track.artist, track.artworkUrl);
+    return index;
+  }, [statSongs, played, tracks]);
+  const artistArt = (name: string | null): string | null =>
+    name ? artistArtIndex.get(name.toLowerCase()) ?? null : null;
   const spotlight = useMemo(() => {
     const lower = heardArtist?.toLowerCase();
     return (lower ? artists.find((artist) => artist.name.toLowerCase() === lower) : null) ?? artists[0] ?? null;
   }, [artists, heardArtist]);
   const spotlightName = spotlight?.name ?? heardArtist;
   const spotlightArt = spotlight?.imageUrl ?? artistArt(spotlightName);
-  const spotlightTopSong = playedSongs.find((track) => track.artist.toLowerCase() === spotlightName?.toLowerCase()) ?? playedSongs[0] ?? null;
+  const spotlightTopSong = useMemo(() => {
+    const lower = spotlightName?.toLowerCase();
+    return playedSongs.find((track) => track.artist.toLowerCase() === lower) ?? playedSongs[0] ?? null;
+  }, [playedSongs, spotlightName]);
   const onlineLikes = useOnlineLikesStore((state) => state.tracks);
   const favorites = useMemo(() => {
     const liked = new Set(likedTrackIds);
     const local = tracks
       .filter((track) => liked.has(track.id))
-      .sort((a, b) => {
-        const aDate = a.lastPlayedAt ? Date.parse(a.lastPlayedAt) : 0;
-        const bDate = b.lastPlayedAt ? Date.parse(b.lastPlayedAt) : 0;
-        return aDate - bDate || a.title.localeCompare(b.title);
-      })
-      .map(localToRecommended);
+      .map((track) => ({ track, at: track.lastPlayedAt ? Date.parse(track.lastPlayedAt) || 0 : 0 }))
+      .sort((a, b) => a.at - b.at || a.track.title.localeCompare(b.track.title))
+      .map(({ track }) => localToRecommended(track));
     const online = onlineLikes.map(providerToRecommended);
     const likedList = [...local, ...online];
     if (likedList.length > 0) return { items: likedList.slice(0, 5), liked: true };
@@ -451,26 +457,46 @@ export function MobileStitchHome({
     void playRefs(shuffle ? shuffled(refs) : refs);
   };
 
-  const anyArt =
-    tracks.find((track) => track.artworkUrl)?.artworkUrl ??
-    statSongs?.find((song) => song.artworkUrl)?.artworkUrl ??
-    played.find((entry) => entry.artworkUrl)?.artworkUrl ??
-    recent.find((track) => track.artworkUrl)?.artworkUrl ??
-    pool.shelves.flatMap((shelf) => shelf.tracks).find((track) => track.artworkUrl)?.artworkUrl ??
-    null;
+  const anyArt = useMemo(() => {
+    const trackArt = tracks.find((track) => track.artworkUrl)?.artworkUrl;
+    if (trackArt) return trackArt;
+    const statArt = statSongs?.find((song) => song.artworkUrl)?.artworkUrl;
+    if (statArt) return statArt;
+    const playedArt = played.find((entry) => entry.artworkUrl)?.artworkUrl;
+    if (playedArt) return playedArt;
+    const recentArt = recent.find((track) => track.artworkUrl)?.artworkUrl;
+    if (recentArt) return recentArt;
+    for (const shelf of pool.shelves) {
+      const shelfArt = shelf.tracks.find((track) => track.artworkUrl)?.artworkUrl;
+      if (shelfArt) return shelfArt;
+    }
+    return null;
+  }, [tracks, statSongs, played, recent, pool.shelves]);
   const firstLibraryArt = anyArt;
-  const firstAlbumArt =
-    albums.find((album) => album.artworkUrl)?.artworkUrl ??
-    pool.shelves.flatMap((shelf) => shelf.albums).find((album) => album.artworkUrl)?.artworkUrl ??
-    anyArt;
+  const firstAlbumArt = useMemo(() => {
+    const albumArt = albums.find((album) => album.artworkUrl)?.artworkUrl;
+    if (albumArt) return albumArt;
+    for (const shelf of pool.shelves) {
+      const shelfArt = shelf.albums.find((album) => album.artworkUrl)?.artworkUrl;
+      if (shelfArt) return shelfArt;
+    }
+    return anyArt;
+  }, [albums, pool.shelves, anyArt]);
   // The Artists tile shows the artist you favourited most recently.
   const favoriteArtists = useFavoriteArtistsStore((state) => state.artists);
-  const latestFavoriteArt =
-    [...favoriteArtists]
-      .sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt))
-      .find((artist) => artist.imageUrl)?.imageUrl ?? null;
-  const firstArtistArt =
-    latestFavoriteArt ?? artists.find((artist) => artist.imageUrl)?.imageUrl ?? spotlightArt ?? anyArt;
+  const latestFavoriteArt = useMemo(() => {
+    let best: { url: string; at: number } | null = null;
+    for (const artist of favoriteArtists) {
+      if (!artist.imageUrl) continue;
+      const at = Date.parse(artist.addedAt) || 0;
+      if (!best || at > best.at) best = { url: artist.imageUrl, at };
+    }
+    return best?.url ?? null;
+  }, [favoriteArtists]);
+  const firstArtistArt = useMemo(
+    () => latestFavoriteArt ?? artists.find((artist) => artist.imageUrl)?.imageUrl ?? spotlightArt ?? anyArt,
+    [latestFavoriteArt, artists, spotlightArt, anyArt],
+  );
   const greeting = hasListeningData ? (userName ? `Good evening, ${userName}` : "Good evening") : "Welcome";
 
   return (

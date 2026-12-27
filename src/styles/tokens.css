@@ -1,95 +1,167 @@
 /*
- * Veyra — obsidian / warm sand.
- * A calm music-first surface: charcoal depth, warm metallic accents, and
- * artwork as the primary source of colour. Glass is reserved for the shell.
+ * Veyra — Liquid Glass.
+ * Apple-style translucent materials: colour comes from the blurred artwork
+ * stage and wallpaper orbs behind the window; every surface is a low-alpha
+ * frosted pane with a specular top edge. Text stays crisp over the glass.
  */
 :root {
   color-scheme: dark;
-  --canvas: #090b0f;
-  --canvas-deep: #06080b;
-  --surface: #0e1117;
-  --raised: #11151b;
-  --panel: #181d25;
-  --panel-2: #202630;
-  --hover: rgba(244, 244, 242, 0.055);
-  --nav-active: rgba(209, 197, 180, 0.12);
-  --ink: #f4f4f2;
-  --ink-2: #c3c6cf;
-  --ink-3: #8e949e;
-  --line: rgba(195, 198, 207, 0.12);
-  --line-strong: rgba(195, 198, 207, 0.2);
-  --glass-1: rgba(17, 21, 27, 0.76);
-  --glass-2: rgba(24, 29, 37, 0.78);
-  --glass-3: rgba(32, 38, 48, 0.84);
-  --glass-highlight: rgba(244, 244, 242, 0.1);
-  --glass-border: rgba(244, 244, 242, 0.1);
-  --hero-wash: 0.18;
-  --accent: #d1c5b4;
-  --accent-hover: #e0d5c5;
-  --accent-soft: rgba(209, 197, 180, 0.16);
-  --on-accent: #211b10;
-  --lavender: #b5aa99;
-  --violet: #a99c89;
-  --teal: #a7abb2;
-  --iris-1: #d1c5b4;
-  --iris-2: #c3c6cf;
-  --iris-3: #8e949e;
-  --success: #8cc8a3;
-  --warning: #e0b46a;
-  --danger: #ed7f64;
-  --radius-xs: 6px;
-  --radius-sm: 8px;
+
+  --canvas: #0b0b13;
+  --canvas-deep: #07070d;
+  --surface: rgba(255, 255, 255, 0.07);
+  --raised: rgba(255, 255, 255, 0.085);
+  --panel: rgba(255, 255, 255, 0.11);
+  --panel-2: rgba(255, 255, 255, 0.15);
+  --hover: rgba(255, 255, 255, 0.11);
+  --nav-active: rgba(255, 255, 255, 0.17);
+
+  --ink: #ffffff;
+  --ink-2: rgba(244, 244, 252, 0.84);
+  --ink-3: rgba(240, 240, 250, 0.68);
+
+  --line: rgba(255, 255, 255, 0.14);
+  --line-strong: rgba(255, 255, 255, 0.28);
+
+  /* Lerp Liquid Glass configuration mirrored from ~/.config/lerp/config.json:
+     opacity 0.25, windowBlur 40, liquid 1.18, rim 0.61, grain 0.015. */
+  --glass-opacity: 0.25;
+  --glass-window-blur: 40px;
+  --glass-liquid: 1.18;
+  --glass-rim: 0.61;
+  --glass-grain: 0.015;
+
+  /* Frosted panes over the wallpaper crop. Low alpha so the colour shows through. */
+  --glass-1: rgba(20, 20, 34, var(--glass-opacity));
+  --glass-2: rgba(24, 24, 40, calc(var(--glass-opacity) * 1.28));
+  --glass-3: rgba(28, 28, 46, calc(var(--glass-opacity) * 1.76));
+  --glass-solid: #1a1a26;
+  --glass-border: rgba(255, 255, 255, calc(var(--glass-rim) * 0.23));
+  --glass-hairline: rgba(255, 255, 255, calc(var(--glass-rim) * 0.09));
+  --glass-highlight: rgba(255, 255, 255, calc(var(--glass-rim) * 0.43));
+  --glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.035) 42%,
+    rgba(255, 255, 255, 0) 72%
+  );
+  --hero-wash: 0.34;
+
+  /* Monochrome black accent/danger: no red text or buttons. */
+  --accent: #000000;
+  --accent-hover: #1f1f1f;
+  --accent-soft: rgba(0, 0, 0, 0.2);
+  --on-accent: #ffffff;
+
+  --brand: #000000;
+  --lavender: #c4b5fd;
+  --violet: #a78bfa;
+  --teal: #5eead4;
+  --iris-1: #ffffff;
+  --iris-2: rgba(235, 235, 245, 0.76);
+  --iris-3: rgba(235, 235, 245, 0.56);
+
+  --success: #32d583;
+  --warning: #ffb340;
+  --danger: #000000;
+
+  --scrim-top: rgba(5, 5, 6, 0.06);
+  --scrim-mid: rgba(5, 5, 6, 0.12);
+  --scrim-bottom: rgba(3, 3, 4, 0.32);
+
+  --radius-xs: 8px;
+  --radius-sm: 10px;
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-xl: 20px;
   --radius-2xl: 26px;
-  --radius-card: 16px;
-  --elev-1: 0 8px 24px -16px rgba(0, 0, 0, 0.72);
-  --elev-2: inset 0 1px 0 rgba(244, 244, 242, 0.035), 0 18px 44px -28px rgba(0, 0, 0, 0.78);
-  --elev-3: 0 28px 70px -32px rgba(0, 0, 0, 0.82);
-  --elev-menu: 0 18px 44px -18px rgba(0, 0, 0, 0.76);
-  --dur-fast: 120ms;
-  --dur-base: 180ms;
-  --dur-slow: 280ms;
-  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --radius-card: 14px;
+
+  --elev-1:
+    0 1px 2px rgba(0, 0, 0, 0.22),
+    0 12px 32px -14px rgba(0, 0, 0, 0.5);
+  --elev-2:
+    0 2px 8px rgba(0, 0, 0, 0.22),
+    0 22px 60px -20px rgba(0, 0, 0, 0.62);
+  --elev-3:
+    0 4px 16px rgba(0, 0, 0, 0.26),
+    0 34px 90px -24px rgba(0, 0, 0, 0.72);
+  --elev-menu:
+    0 2px 8px rgba(0, 0, 0, 0.24),
+    0 20px 50px -12px rgba(0, 0, 0, 0.6);
+
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 320ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --canvas: #f4f4f2;
-  --canvas-deep: #e9e8e4;
-  --surface: #faf9f6;
-  --raised: #ffffff;
-  --panel: #f0efeb;
-  --panel-2: #e7e5df;
-  --hover: rgba(22, 25, 32, 0.045);
-  --nav-active: rgba(166, 143, 112, 0.14);
-  --ink: #161920;
-  --ink-2: #525760;
-  --ink-3: #777d86;
-  --line: rgba(65, 69, 76, 0.11);
-  --line-strong: rgba(65, 69, 76, 0.18);
-  --glass-1: rgba(250, 249, 246, 0.84);
-  --glass-2: rgba(255, 255, 255, 0.9);
-  --glass-3: rgba(255, 255, 255, 0.94);
-  --glass-highlight: rgba(255, 255, 255, 0.9);
-  --glass-border: rgba(65, 69, 76, 0.1);
-  --hero-wash: 0.08;
-  --accent: #a58d6d;
-  --accent-hover: #8e7659;
-  --accent-soft: rgba(165, 141, 109, 0.14);
+
+  --canvas: #edf0f8;
+  --canvas-deep: #e4e8f3;
+  --surface: rgba(255, 255, 255, 0.46);
+  --raised: rgba(255, 255, 255, 0.52);
+  --panel: rgba(255, 255, 255, 0.62);
+  --panel-2: rgba(255, 255, 255, 0.72);
+  --hover: rgba(15, 23, 42, 0.06);
+  --nav-active: rgba(255, 255, 255, 0.74);
+
+  --ink: #101015;
+  --ink-2: #2c2c39;
+  --ink-3: #4b4b5a;
+
+  --line: rgba(15, 20, 40, 0.1);
+  --line-strong: rgba(15, 20, 40, 0.22);
+
+  --glass-1: rgba(255, 255, 255, 0.32);
+  --glass-2: rgba(255, 255, 255, 0.42);
+  --glass-3: rgba(255, 255, 255, 0.56);
+  --glass-solid: #f1f3f9;
+  --glass-border: rgba(255, 255, 255, 0.52);
+  --glass-hairline: rgba(15, 20, 40, 0.055);
+  --glass-highlight: rgba(255, 255, 255, 0.88);
+  --glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(255, 255, 255, 0.12) 42%,
+    rgba(255, 255, 255, 0.01) 72%
+  );
+  --hero-wash: 0.28;
+
+  /* Monochrome black accent/danger: no red text or buttons. */
+  --accent: #000000;
+  --accent-hover: #1f1f1f;
+  --accent-soft: rgba(0, 0, 0, 0.12);
   --on-accent: #ffffff;
-  --lavender: #8c7960;
-  --violet: #7c6a55;
-  --teal: #69737c;
-  --iris-1: #a58d6d;
-  --iris-2: #737982;
-  --iris-3: #525760;
-  --success: #287d4b;
-  --warning: #a66c22;
-  --danger: #bd4c39;
-  --elev-1: 0 8px 24px -16px rgba(36, 37, 39, 0.18);
-  --elev-2: inset 0 1px 0 rgba(255, 255, 255, 0.82), 0 18px 44px -28px rgba(36, 37, 39, 0.16);
-  --elev-3: 0 28px 70px -32px rgba(36, 37, 39, 0.18);
-  --elev-menu: 0 18px 44px -18px rgba(36, 37, 39, 0.16);
+
+  --brand: #000000;
+  --lavender: #7c6bd6;
+  --violet: #6b5bd0;
+  --teal: #1b8f8a;
+  --iris-1: #111117;
+  --iris-2: #2c2c39;
+  --iris-3: #4b4b5a;
+
+  --success: #12834a;
+  --warning: #a8640c;
+  --danger: #000000;
+
+  --scrim-top: rgba(250, 251, 255, 0.08);
+  --scrim-mid: rgba(250, 251, 255, 0.12);
+  --scrim-bottom: rgba(250, 251, 255, 0.26);
+
+  --elev-1:
+    0 1px 2px rgba(30, 41, 59, 0.06),
+    0 12px 32px -14px rgba(30, 41, 59, 0.24);
+  --elev-2:
+    0 2px 8px rgba(30, 41, 59, 0.06),
+    0 22px 60px -22px rgba(30, 41, 59, 0.3);
+  --elev-3:
+    0 4px 16px rgba(30, 41, 59, 0.08),
+    0 34px 90px -26px rgba(30, 41, 59, 0.34);
+  --elev-menu:
+    0 2px 8px rgba(30, 41, 59, 0.08),
+    0 20px 50px -14px rgba(30, 41, 59, 0.28);
 }

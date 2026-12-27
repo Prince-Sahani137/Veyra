@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::audio::listen::PlayReport;
@@ -18,6 +20,15 @@ impl Database {
         self.with_connection(|db| {
             repair_queue_index(db)?;
             read_queue(db)
+        })
+    }
+
+    /// Refs-only queue read for playback. Avoids joining every local track row
+    /// only for the caller to immediately resolve the same tracks again.
+    pub fn queue_refs(&self) -> Result<Vec<PlayRef>, AppError> {
+        self.with_connection(|db| {
+            repair_queue_index(db)?;
+            read_queue_refs(db)
         })
     }
 
@@ -104,6 +115,22 @@ impl Database {
         })
     }
 
+    /// Atomically replaces the queue with local track ids; duplicates are
+    /// intentional.
+    pub fn replace_queue_only(
+        &self,
+        track_ids: &[String],
+        current_index: Option<usize>,
+    ) -> Result<(), AppError> {
+        let refs = track_ids
+            .iter()
+            .map(|track_id| PlayRef::Local {
+                track_id: track_id.clone(),
+            })
+            .collect::<Vec<_>>();
+        self.replace_queue_refs_only(&refs, current_index)
+    }
+
     /// Atomically replaces the queue; duplicate track IDs are intentional.
     pub fn replace_queue(
         &self,
@@ -119,6 +146,18 @@ impl Database {
         self.replace_queue_refs(&refs, current_index)
     }
 
+    /// Replaces the queue without reading the joined snapshot back. Playback
+    /// owns the resolved engine queue and ignores this return value, so paying
+    /// for a full queue read/join on every seek-to-row only slows start.
+    pub fn replace_queue_refs_only(
+        &self,
+        references: &[PlayRef],
+        current_index: Option<usize>,
+    ) -> Result<(), AppError> {
+        self.replace_queue_refs_inner(references, current_index, false)?;
+        Ok(())
+    }
+
     /// Replaces the queue with mixed local and provider items. Provider stream
     /// URLs are not stored; each entry keeps the search payload instead.
     pub fn replace_queue_refs(
@@ -126,6 +165,16 @@ impl Database {
         references: &[PlayRef],
         current_index: Option<usize>,
     ) -> Result<PlaybackQueue, AppError> {
+        self.replace_queue_refs_inner(references, current_index, true)?
+            .ok_or_else(|| AppError::internal("The saved queue could not be read back"))
+    }
+
+    fn replace_queue_refs_inner(
+        &self,
+        references: &[PlayRef],
+        current_index: Option<usize>,
+        read_back: bool,
+    ) -> Result<Option<PlaybackQueue>, AppError> {
         if references.len() > 10_000 {
             return Err(AppError::invalid_input(
                 "Queue must contain at most 10000 tracks",
@@ -133,17 +182,23 @@ impl Database {
         }
         self.with_connection(|db| {
             let transaction = db.transaction()?;
-            let mut unique = std::collections::HashSet::new();
-            for reference in references {
-                if let PlayRef::Local { track_id } = reference {
-                    if unique.insert(track_id.clone()) && !track_exists(&transaction, track_id)? {
-                        return Err(AppError::not_found("Track not found"));
-                    }
-                }
-            }
+            let mut unique: HashSet<&str> = HashSet::new();
+            let local_ids: Vec<&str> = references
+                .iter()
+                .filter_map(|reference| match reference {
+                    PlayRef::Local { track_id } => Some(track_id.as_str()),
+                    PlayRef::Provider { .. } => None,
+                })
+                .filter(|track_id| unique.insert(track_id))
+                .collect();
+            ensure_tracks_exist(&transaction, &local_ids)?;
             let current = validate_queue_index(current_index, references.len())?;
             insert_queue_refs(&transaction, references, current)?;
-            let result = read_queue(&transaction)?;
+            let result = if read_back {
+                Some(read_queue(&transaction)?)
+            } else {
+                None
+            };
             transaction.commit()?;
             Ok(result)
         })
@@ -725,6 +780,26 @@ fn track_exists(db: &Connection, id: &str) -> Result<bool, AppError> {
     )?)
 }
 
+/// Validates local queue references in batched `IN` queries instead of one
+/// `EXISTS` round-trip per unique row.
+fn ensure_tracks_exist(db: &Connection, ids: &[&str]) -> Result<(), AppError> {
+    for chunk in ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut statement = db.prepare(&format!(
+            "SELECT id FROM tracks WHERE id IN ({placeholders})"
+        ))?;
+        let found: HashSet<String> = statement
+            .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |row| {
+                row.get(0)
+            })?
+            .collect::<Result<_, _>>()?;
+        if chunk.iter().any(|id| !found.contains(*id)) {
+            return Err(AppError::not_found("Track not found"));
+        }
+    }
+    Ok(())
+}
+
 fn history_by_id(db: &Connection, id: u64) -> Result<Option<PlayHistoryEntry>, AppError> {
     let mut statement = db.prepare(&format!("SELECT h.id, h.track_id, h.title, h.artist, h.album, h.played_at, h.ms_played, h.completed, {TRACK_COLUMNS}, h.source_id, h.play_ref, h.artwork_url, h.duration_ms FROM play_history h LEFT JOIN tracks t ON t.id = h.track_id WHERE h.id = ?1"))?;
     let mut rows = statement.query([i64::try_from(id).unwrap_or(i64::MAX)])?;
@@ -923,5 +998,42 @@ mod queue_tests {
             .save_queue_as_playlist("Empty", "")
             .expect_err("empty queue cannot become playlist");
         assert_eq!(error.code(), "INVALID_INPUT");
+    }
+
+    #[test]
+    fn queue_write_only_replacement_and_batched_track_lookup_work() {
+        let database = Database::in_memory().expect("database");
+        library_track(&database, "one", "First");
+        library_track(&database, "two", "Second");
+        let ids = vec!["one".to_owned(), "two".to_owned(), "one".to_owned()];
+        let tracks = database.tracks_by_ids(&ids).expect("batch tracks");
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks["one"].title, "First");
+        assert_eq!(tracks["two"].title, "Second");
+
+        database
+            .replace_queue_only(&ids, Some(1))
+            .expect("queue write without readback");
+        let queue = database.queue().expect("queue");
+        assert_eq!(queue.entries.len(), 3);
+        assert_eq!(queue.current_index, Some(1));
+        assert!(queue.entries.iter().all(|entry| entry.is_local));
+    }
+
+    #[test]
+    fn queue_write_only_rejects_a_missing_track_without_replacing() {
+        let database = Database::in_memory().expect("database");
+        library_track(&database, "keep", "Keep");
+        let original = database
+            .replace_queue(&["keep".to_owned()], Some(0))
+            .expect("initial queue");
+        assert_eq!(original.entries.len(), 1);
+        let error = database
+            .replace_queue_only(&["keep".to_owned(), "missing".to_owned()], Some(0))
+            .expect_err("missing tracks must be rejected");
+        assert_eq!(error.code(), "NOT_FOUND");
+        let queue = database.queue().expect("queue after failed replace");
+        assert_eq!(queue.entries.len(), 1);
+        assert_eq!(queue.entries[0].track_id, "keep");
     }
 }

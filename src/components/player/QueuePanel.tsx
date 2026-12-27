@@ -67,7 +67,7 @@ export function QueuePanel() {
           animate={{ x: 0, opacity: 1 }}
           exit={{ x: reduceMotion ? 0 : 28, opacity: reduceMotion ? 1 : 0 }}
           transition={{ duration: reduceMotion ? 0 : 0.2, ease: [0.22, 0.61, 0.36, 1] }}
-          className="glass-panel fixed bottom-[110px] right-3 top-[76px] z-40 flex w-[360px] max-w-[85vw] flex-col overflow-hidden rounded-[20px] outline-none"
+          className="glass-panel fixed bottom-[110px] right-3 top-[76px] z-40 flex w-[360px] max-w-[85vw] flex-col overflow-hidden rounded-[16px] outline-none"
         >
           <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5">
             <div className="flex items-center gap-2">

@@ -23,6 +23,7 @@ fn sync_engine(state: &AppState, queue: &PlaybackQueue) {
     let Ok(known) = engine.queued_ids() else {
         return;
     };
+    let known: std::collections::HashSet<String> = known.into_iter().collect();
     let mut entries: Vec<(String, Option<PlaybackTrack>)> = Vec::new();
     let mut current = None;
     for (position, entry) in queue.entries.iter().enumerate() {
@@ -30,7 +31,7 @@ fn sync_engine(state: &AppState, queue: &PlaybackQueue) {
             None
         } else {
             let resolved = match &entry.provider_track {
-                Some(track) => resolve_provider_playback(state, track),
+                Some(track) => resolve_provider_playback(state, track, false),
                 None => state.database.track(&entry.track_id).map(playback_track),
             };
             match resolved {

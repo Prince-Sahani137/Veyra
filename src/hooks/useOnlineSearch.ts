@@ -104,9 +104,12 @@ export function useOnlineSearch(rawQuery: string) {
 
   // YouTube Music's flat search is fast but title-only. Enrich in a second
   // request so rows appear immediately instead of waiting for artist/duration.
+  // Direct InnerTube results are already complete, so skip the extra call.
   const enrichments = useQueries({
     queries: available.map((provider, index) => {
       const tracks = searches[index]?.data.tracks ?? [];
+      const incomplete = tracks.length > 0
+        && tracks.some((track) => track.durationMs <= 0 || track.artist === "YouTube");
       return {
         queryKey: [
           "provider-enrich",
@@ -115,7 +118,7 @@ export function useOnlineSearch(rawQuery: string) {
           tracks.map((track) => track.id).join(","),
         ],
         queryFn: () => providers.enrichTracks(provider.id, tracks),
-        enabled: ready && provider.id === "ytmusic" && tracks.length > 0,
+        enabled: ready && provider.id === "ytmusic" && incomplete,
         retry: false,
         staleTime: 5 * 60_000,
         gcTime: 10 * 60_000,

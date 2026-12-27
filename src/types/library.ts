@@ -6,7 +6,7 @@ export interface LibraryTrack {
   durationMs: number; path: string; artworkUrl: string | null; addedAt: string; updatedAt: string;
   playCount: number; lastPlayedAt: string | null;
 }
-export interface TrackFilter { artist?: string; album?: string; albumArtist?: string; genre?: string; year?: number; liked?: boolean; queueOnly?: boolean; }
+export interface TrackFilter { artist?: string; album?: string; albumArtist?: string; genre?: string; year?: number; liked?: boolean; queueOnly?: boolean; ids?: string[]; }
 export interface TrackQuery { query?: string; sort?: "title" | "artist" | "album" | "duration" | "recent" | "plays" | "last_played" | "year"; page?: number; pageSize?: number; filter?: TrackFilter; }
 export interface AlbumSummary { id: string; title: string; artistId: string; artist: string; year: number | null; genre: string | null; artworkUrl: string | null; addedAt: string; trackCount: number; durationMs: number; }
 export interface ArtistSummary { id: string; name: string; imageUrl: string | null; genres: string[]; trackCount: number; albumCount: number; }

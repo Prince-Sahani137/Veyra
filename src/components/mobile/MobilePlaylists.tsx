@@ -16,7 +16,8 @@ export function MobilePlaylistsScreen() {
   const likedIds = useLibraryStore((state) => state.likedTrackIds);
   const ready = useLibraryStore((state) => state.socialReady);
   const error = useLibraryStore((state) => state.socialError);
-  const catalogue = useLocalCatalogue({ pageSize: 10_000 });
+  // Shares the mobile home's recent-catalogue cache instead of refetching 10k rows.
+  const catalogue = useLocalCatalogue({ sort: "recent", pageSize: 500 });
   const [sort, setSort] = useState<Sort>("recent");
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
