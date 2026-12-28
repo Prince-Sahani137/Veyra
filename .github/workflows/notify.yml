@@ -1,0 +1,166 @@
+name: Send in-app notification
+
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Stable notification id (leave blank to generate one; reuse an id to replace it)
+        required: false
+        type: string
+      title:
+        description: Notification title
+        required: true
+        type: string
+      message:
+        description: Notification message (line breaks are preserved)
+        required: true
+        type: string
+      level:
+        description: Notification severity
+        required: true
+        type: choice
+        default: info
+        options:
+          - info
+          - warning
+          - critical
+      link:
+        description: Optional http(s) link shown as an "Open link" button
+        required: false
+        type: string
+      expires:
+        description: Optional expiry as ISO 8601 (for example 2027-01-31T00:00:00Z)
+        required: false
+        type: string
+      remove:
+        description: Remove the notification with the supplied id instead of publishing
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: in-app-notifications
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish notification manifest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Update notifications branch
+        shell: bash
+        env:
+          NOTIFICATION_ID: ${{ inputs.id }}
+          NOTIFICATION_TITLE: ${{ inputs.title }}
+          NOTIFICATION_MESSAGE: ${{ inputs.message }}
+          NOTIFICATION_LEVEL: ${{ inputs.level }}
+          NOTIFICATION_LINK: ${{ inputs.link }}
+          NOTIFICATION_EXPIRES: ${{ inputs.expires }}
+          NOTIFICATION_REMOVE: ${{ inputs.remove }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin notifications >/dev/null 2>&1; then
+            git fetch origin notifications
+            git checkout -B notifications origin/notifications
+          else
+            git checkout --orphan notifications
+            git rm -rf . >/dev/null 2>&1 || true
+            find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          fi
+
+          if [[ ! -f notifications.json ]]; then
+            printf '{"notifications":[]}\n' > notifications.json
+          fi
+
+          python3 - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          path = Path("notifications.json")
+          try:
+              data = json.loads(path.read_text())
+          except json.JSONDecodeError:
+              data = {}
+          if not isinstance(data, dict) or not isinstance(data.get("notifications"), list):
+              data = {"notifications": []}
+          items = data["notifications"]
+
+          now = datetime.now(timezone.utc)
+          raw_id = os.environ.get("NOTIFICATION_ID", "").strip()
+          remove = os.environ.get("NOTIFICATION_REMOVE", "").strip().lower() in (
+              "true",
+              "1",
+              "yes",
+          )
+
+          if remove:
+              if not raw_id:
+                  raise SystemExit("An id is required to remove a notification.")
+              items = [
+                  item
+                  for item in items
+                  if not (isinstance(item, dict) and item.get("id") == raw_id)
+              ]
+          else:
+              title = os.environ.get("NOTIFICATION_TITLE", "").strip()
+              message = os.environ.get("NOTIFICATION_MESSAGE", "").strip()
+              if not title or not message:
+                  raise SystemExit("Title and message are required.")
+              link = os.environ.get("NOTIFICATION_LINK", "").strip()
+              if link and not (link.startswith("https://") or link.startswith("http://")):
+                  raise SystemExit("Link must start with http:// or https://")
+              expires = os.environ.get("NOTIFICATION_EXPIRES", "").strip()
+              if expires:
+                  try:
+                      datetime.fromisoformat(expires.replace("Z", "+00:00"))
+                  except ValueError as exc:
+                      raise SystemExit(f"Invalid expires timestamp: {expires}") from exc
+              level = os.environ.get("NOTIFICATION_LEVEL", "info").strip() or "info"
+              if level not in ("info", "warning", "critical"):
+                  raise SystemExit(f"Invalid level: {level}")
+              item_id = raw_id or now.strftime("notify-%Y%m%d-%H%M%S")
+              entry = {
+                  "id": item_id,
+                  "title": title,
+                  "message": message,
+                  "level": level,
+                  "createdAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+              }
+              if link:
+                  entry["link"] = link
+              if expires:
+                  entry["expiresAt"] = expires
+              items = [
+                  item
+                  for item in items
+                  if not (isinstance(item, dict) and item.get("id") == item_id)
+              ]
+              items.insert(0, entry)
+              items = items[:50]
+
+          data["notifications"] = items
+          path.write_text(json.dumps(data, indent=2) + "\n")
+          PY
+
+          git add notifications.json
+          if git diff --cached --quiet; then
+            echo "No notification changes to publish."
+            exit 0
+          fi
+
+          git commit -m "Publish in-app notification"
+          git push origin HEAD:notifications

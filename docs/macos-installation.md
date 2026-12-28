@@ -143,7 +143,7 @@ rm -f ~/Library/Preferences/io.github.prince-sahani.veyra.plist
 - No telemetry, analytics, or network requests except for:
   - Playing music from your chosen sources (YouTube, local files, etc.)
   - Fetching artwork/metadata for the currently playing track
-  - Checking GitHub Releases for signed in-app updates on launch and periodically (or when you press **Check for updates**)
+  - Checking GitHub Releases for signed in-app updates and custom announcements on launch and periodically (or when you press **Check for updates**)
 - In-app updates are verified against Veyra's updater public key before installation; you can also update manually from GitHub Releases.
 - No data leaves your Mac without your action.
 

@@ -6,7 +6,7 @@ import { DataState } from "@/components/common/DataState";
 import { ErrorBoundary } from "@/app/ErrorBoundary";
 import { LoadingState } from "@/components/common/LoadingState";
 import { Toaster } from "@/components/common/Toaster";
-import { UpdateNotifier } from "@/components/update/UpdateNotifier";
+import { NotificationStack } from "@/components/notifications/NotificationStack";
 import { MobileChrome } from "@/components/mobile/MobileChrome";
 import { KeyboardShortcuts } from "@/components/layout/KeyboardShortcuts";
 import { AmbientStage } from "@/components/layout/AmbientStage";
@@ -122,7 +122,7 @@ export function AppShell() {
         </>
       )}
         <Toaster />
-        <UpdateNotifier />
+        <NotificationStack />
       </div>
     </MotionConfig>
   );

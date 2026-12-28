@@ -77,6 +77,32 @@ To stage notes ahead of time, draft the GitHub Release without publishing it;
 publishing the release (or pushing its tag) is what triggers the build and
 publish workflow.
 
+## Custom in-app notifications
+
+Send a broadcast without making a release from **Actions → Send in-app
+notification → Run workflow**. The workflow updates `notifications.json` on the
+dedicated `notifications` branch, which every desktop, Android, and browser dev
+build reads on launch and every 30 minutes:
+
+`https://raw.githubusercontent.com/Prince-Sahani137/Veyra/notifications/notifications.json`
+
+Inputs:
+
+- `title` and `message` (required; line breaks in the message are preserved).
+- `level`: `info`, `warning`, or `critical`.
+- `id`: optional stable ID. Reuse an ID to replace an existing notification;
+  leave it blank to generate a timestamped ID.
+- `link`: optional `http://` or `https://` URL shown as an "Open link" button.
+- `expires`: optional ISO 8601 timestamp after which the app ignores it.
+- `remove`: set to true with an `id` to delete a notification.
+
+The manifest format is a JSON object with a `notifications` array; entries
+without an ID, title, message, or with an invalid/expired timestamp are ignored.
+Users dismiss notifications individually, and dismissed IDs are stored locally so
+a broadcast is not shown again. Malformed or unreachable manifests fail silently
+and never block the app. Existing installs only receive custom broadcasts after
+they install a build that includes this notifier.
+
 ## Release assets
 
 Expected assets include:

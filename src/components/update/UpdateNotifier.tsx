@@ -74,11 +74,7 @@ export function UpdateNotifier() {
           : "Preparing download…";
 
   return (
-    <aside
-      aria-label="Software update"
-      aria-live="polite"
-      className="fixed right-4 top-[calc(env(safe-area-inset-top,0px)+12px)] z-[80] w-[min(360px,calc(100vw-2rem))] md:top-[64px]"
-    >
+    <section aria-label="Software update" aria-live="polite" className="pointer-events-auto">
       <div className="glass-panel rounded-[14px] p-4 shadow-float">
         <div className="flex items-start gap-3">
           <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-soft text-accent">
@@ -171,6 +167,6 @@ export function UpdateNotifier() {
           )}
         </div>
       </div>
-    </aside>
+    </section>
   );
 }
