@@ -4,7 +4,7 @@
   "description": "Install, update, and launch the Veyra cross-platform desktop music player.",
   "type": "module",
   "bin": {
-    "veyra-music": "./bin/veyra-music.js"
+    "veyra-music": "bin/veyra-music.js"
   },
   "files": [
     "bin/",
@@ -29,7 +29,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/Prince-Sahani137/Veyra.git",
+    "url": "git+https://github.com/Prince-Sahani137/Veyra.git",
     "directory": "npm-package"
   },
   "homepage": "https://github.com/Prince-Sahani137/Veyra#readme",
