@@ -3948,7 +3948,15 @@ mod tests {
                 duration_ms: if long { 11_000 } else { 12_000 },
             }))
         });
-        let handle = AudioEngine::start_test(Arc::new(Events::default()), factory).expect("engine");
+        let backend = super::super::backend::SyntheticBackend::new().with_playback_speed(8.0);
+        let handle = AudioEngine::start_test_with_device(
+            Box::new(backend),
+            Arc::new(Events::default()),
+            factory,
+            None,
+            None,
+        )
+        .expect("engine");
         let summary = |id: &str, duration_ms: u64| TrackSummary {
             id: id.into(),
             duration_ms,

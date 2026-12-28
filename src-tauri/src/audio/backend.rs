@@ -4,7 +4,7 @@ use crossbeam_queue::ArrayQueue;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 #[cfg(any(test, feature = "test-utils"))]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rtrb::Consumer;
@@ -740,6 +740,7 @@ pub struct SyntheticBackend {
     available_devices: Vec<AudioDeviceInfo>,
     active_device: Option<AudioDeviceInfo>,
     startup_delay: Duration,
+    playback_speed: f64,
 }
 
 #[cfg(any(test, feature = "test-utils"))]
@@ -759,12 +760,21 @@ impl SyntheticBackend {
             }],
             active_device: None,
             startup_delay: Duration::ZERO,
+            playback_speed: 8.0 / 3.0,
         }
     }
 
     /// Delay the synthetic callback to reproduce OS scheduling jitter in tests.
     pub fn with_startup_delay(mut self, delay: Duration) -> Self {
         self.startup_delay = delay;
+        self
+    }
+
+    /// Sets the synthetic playback rate relative to real time. The callback
+    /// renders by elapsed time so playback speed does not depend on the host's
+    /// sleep granularity (which is especially coarse on Windows and macOS).
+    pub fn with_playback_speed(mut self, speed: f64) -> Self {
+        self.playback_speed = speed.max(0.0);
         self
     }
 
@@ -843,6 +853,7 @@ impl AudioBackend for SyntheticBackend {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
         let startup_delay = self.startup_delay;
+        let playback_speed = self.playback_speed;
         self.worker = Some(std::thread::spawn(move || {
             if !startup_delay.is_zero() {
                 std::thread::sleep(startup_delay);
@@ -855,13 +866,34 @@ impl AudioBackend for SyntheticBackend {
                 pending_frame: None,
             };
             let mut output = [0.0_f32; 128];
+            let channels = usize::from(config.channels);
+            let frames_per_render = output.len() / channels;
+            let rate = f64::from(config.sample_rate) * playback_speed;
+            let max_frames_per_wake = usize::try_from(config.sample_rate).unwrap_or(48_000);
+            let mut last = Instant::now();
+            let mut credit = 0.0_f64;
             while !worker_stop.load(Ordering::Relaxed) {
-                consumer.render(
-                    &mut output,
-                    usize::from(config.channels),
-                    &shared,
-                    &mut state,
-                );
+                let now = Instant::now();
+                let elapsed = now.saturating_duration_since(last).as_secs_f64();
+                last = now;
+                if rate > 0.0 && shared.playing.load(Ordering::Acquire) {
+                    credit = (credit + elapsed * rate).min(max_frames_per_wake as f64);
+                    let mut frames = credit.floor() as usize;
+                    credit -= frames as f64;
+                    while frames > 0 && !worker_stop.load(Ordering::Relaxed) {
+                        let chunk = frames.min(frames_per_render);
+                        consumer.render(
+                            &mut output[..chunk * channels],
+                            channels,
+                            &shared,
+                            &mut state,
+                        );
+                        frames -= chunk;
+                    }
+                } else {
+                    credit = 0.0;
+                    consumer.render(&mut output, channels, &shared, &mut state);
+                }
                 std::thread::sleep(Duration::from_micros(500));
             }
         }));
