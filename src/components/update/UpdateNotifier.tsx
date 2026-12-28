@@ -75,7 +75,7 @@ export function UpdateNotifier() {
 
   return (
     <section aria-label="Software update" aria-live="polite" className="pointer-events-auto">
-      <div className="glass-panel rounded-[14px] p-4 shadow-float">
+      <div className="notification-card rounded-[14px] p-4">
         <div className="flex items-start gap-3">
           <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-soft text-accent">
             {status === "ready" ? (

@@ -6,7 +6,7 @@
   <a href="https://tauri.app"><img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-171717?logo=tauri&logoColor=white"></a>
   <a href="https://react.dev"><img alt="React 19" src="https://img.shields.io/badge/React-19-171717?logo=react&logoColor=white"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 1.90+" src="https://img.shields.io/badge/Rust-1.90%2B-171717?logo=rust&logoColor=white"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-0.2.0-c8b99f">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.2.1-c8b99f">
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-171717">
 </p>
 
@@ -122,9 +122,10 @@ For YouTube Music, a browser-exported `cookies.txt` may be needed if YouTube blo
 Desktop builds check for signed updates on launch and every six hours. When an update is ready, Veyra shows release notes, download progress, and a one-click update-and-restart action.
 
 - Supported: Linux AppImage, Windows NSIS installer, and macOS `.app` builds.
-- Installs from `0.1.3` or older need one manual install of `0.2.0`; after that, updates are in-app.
+- Installs from `0.1.3` or older need one manual install of `0.2.0` or newer; after that, updates are in-app.
 - Android APKs update manually. Linux DEB installs update through APT or a newer DEB.
-- The maintainer can send in-app announcements from **Actions → Send in-app notification** without publishing a new release.
+- New broadcasts also appear as native system notifications, once per broadcast; the in-app card keeps the full message and link.
+- The maintainer can send announcements from **Actions → Send in-app notification** without publishing a new release.
 
 See [docs/releasing.md](docs/releasing.md) for the release process and signing setup.
 
@@ -194,6 +195,11 @@ cargo test --locked
 More build guides: [Linux](docs/linux-build.md) · [Windows](docs/windows-build.md) · [macOS](docs/macos-build.md) · [APT repository](docs/apt-repository.md).
 
 ## Release notes
+
+### 0.2.1
+
+- Broadcasts now also arrive as native system notifications (desktop and Android).
+- Made notification cards solid and higher-contrast so messages and links stay readable over page content.
 
 ### 0.2.0
 

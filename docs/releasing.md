@@ -99,9 +99,11 @@ Inputs:
 The manifest format is a JSON object with a `notifications` array; entries
 without an ID, title, message, or with an invalid/expired timestamp are ignored.
 Users dismiss notifications individually, and dismissed IDs are stored locally so
-a broadcast is not shown again. Malformed or unreachable manifests fail silently
-and never block the app. Existing installs only receive custom broadcasts after
-they install a build that includes this notifier.
+a broadcast is not shown again. New broadcasts are also mirrored to the native
+system notification center once per broadcast version (desktop and Android).
+Malformed or unreachable manifests fail silently and never block the app.
+Existing installs only receive custom broadcasts after they install a build
+that includes this notifier (0.2.0+; native system notifications require 0.2.1+).
 
 ## Release assets
 

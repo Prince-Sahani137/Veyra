@@ -2,15 +2,16 @@ import { ExternalLink, Info, ShieldAlert, TriangleAlert, X } from "lucide-react"
 import { useEffect } from "react";
 
 import { IconButton } from "@/components/common/IconButton";
+import { sendDesktopNotification } from "@/services/desktopNotifications";
 import type { AppNotification, NotificationLevel } from "@/services/notifications";
 import { useNotificationStore } from "@/stores/notificationStore";
 
 const REFRESH_INTERVAL_MS = 30 * 60 * 1000;
 
 const LEVEL_TONE: Record<NotificationLevel, string> = {
-  info: "bg-accent-soft text-accent",
+  info: "bg-hover text-ink",
   warning: "bg-warning/15 text-warning",
-  critical: "bg-danger/15 text-danger",
+  critical: "bg-ink/10 text-ink",
 };
 
 const LEVEL_ICON = {
@@ -26,7 +27,7 @@ function NotificationCard({ item }: { item: AppNotification }) {
   return (
     <section
       aria-label={`Notification: ${item.title}`}
-      className="glass-panel pointer-events-auto rounded-[14px] p-4 shadow-float"
+      className="notification-card pointer-events-auto rounded-[14px] p-4"
     >
       <div className="flex items-start gap-3">
         <span
@@ -36,7 +37,7 @@ function NotificationCard({ item }: { item: AppNotification }) {
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium text-ink">{item.title}</p>
-          <p className="mt-1 whitespace-pre-line break-words text-[11.5px] leading-relaxed text-ink-2">
+          <p className="mt-1 whitespace-pre-line break-words text-[12px] leading-relaxed text-ink-2">
             {item.message}
           </p>
           {item.link && (
@@ -44,7 +45,7 @@ function NotificationCard({ item }: { item: AppNotification }) {
               href={item.link}
               target="_blank"
               rel="noreferrer"
-              className="mt-2 inline-flex items-center gap-1.5 text-[11.5px] font-medium text-accent hover:underline"
+              className="mt-2 inline-flex items-center gap-1.5 text-[12px] font-medium text-ink underline decoration-ink-3 underline-offset-2 hover:decoration-ink"
             >
               Open link
               <ExternalLink size={12} aria-hidden />
@@ -73,6 +74,12 @@ export function AnnouncementNotifier() {
     }, REFRESH_INTERVAL_MS);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    for (const item of notifications) {
+      void sendDesktopNotification(item);
+    }
+  }, [notifications]);
 
   return (
     <>

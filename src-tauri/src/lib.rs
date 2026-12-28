@@ -54,6 +54,7 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol("veyra", |context, request, responder| {
             if request.uri().path() == commands::DESKTOP_WALLPAPER_PATH {
                 responder.respond(commands::desktop_wallpaper_response());

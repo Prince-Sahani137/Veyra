@@ -313,6 +313,17 @@ body {
   opacity: 1;
 }
 
+/* Floating notices sit over arbitrary page content; use an opaque surface so
+   the message and links stay readable over artwork and text behind them. */
+.notification-card {
+  border: 1px solid var(--line-strong);
+  background: var(--glass-solid);
+  color: var(--ink);
+  box-shadow: var(--elev-3);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* Accessibility: reduce decoration, keep contrast. */
 @media (prefers-reduced-transparency: reduce) {
   .glass-1,

@@ -1,6 +1,6 @@
 [package]
 name = "veyra"
-version = "0.2.0"
+version = "0.2.1"
 description = "A premium desktop music player"
 authors = ["Prince Sahani"]
 edition = "2021"
@@ -33,6 +33,7 @@ serde_json = "1"
 tauri = { version = "2.12", features = ["tray-icon", "macos-private-api"] }
 # Keep the plugin on the same minor version as the frontend package.
 tauri-plugin-dialog = "2.8"
+tauri-plugin-notification = "2.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 thiserror = "2.0"
