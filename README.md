@@ -17,20 +17,6 @@
 
 ---
 
-## Contents
-
-- [Overview](#overview)
-- [Screens](#screens)
-- [Features](#features)
-- [Music providers](#music-providers)
-- [Updates and announcements](#updates-and-announcements)
-- [Platforms and downloads](#platforms-and-downloads)
-- [Build from source](#build-from-source)
-- [Quality checks](#quality-checks)
-- [Project structure](#project-structure)
-- [Release notes](#release-notes)
-- [Legal and licence](#legal-and-licence)
-
 ## Overview
 
 **Veyra** is a cross-platform music player built with **Tauri 2, React 19, TypeScript, and Rust**. It combines a native audio engine with a local music library, discovery tools, online music providers, and a responsive interface for desktop and Android.
