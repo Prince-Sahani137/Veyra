@@ -81,5 +81,16 @@
       "binaries/veyra-yt-dlp",
       "binaries/deno"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJDOTc3Q0MxM0JEMTI5NUQKUldSZEtkRTd3WHlYTEpCaU0rNTJjQlpORktZZ09LMExrR1lLcTIvNVRVNTY4azJrc1JYMGpUcnkK",
+      "endpoints": [
+        "https://github.com/Prince-Sahani137/Veyra/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

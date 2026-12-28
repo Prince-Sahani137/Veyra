@@ -184,7 +184,7 @@ Windows (from a Windows environment with the Rust MSVC toolchain and Visual Stud
 
     npm run tauri build -- --bundles nsis
 
-The release workflow builds the Linux and Windows installers and publishes them when a matching version tag is pushed. See [docs/releasing.md](docs/releasing.md).
+The release workflow builds the desktop installers, signs the in-app updater bundles, publishes `latest.json`, and attaches everything to the GitHub Release when a matching version tag is pushed. Desktop builds check for updates on launch and offer a one-click update and restart; Android updates still come from the APK. See [docs/releasing.md](docs/releasing.md).
 
 ### Android build
 

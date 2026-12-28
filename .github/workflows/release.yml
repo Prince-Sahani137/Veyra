@@ -112,7 +112,9 @@ jobs:
             --locked
 
       - name: Build Linux packages
-        run: npm run tauri build -- --features ytmusic --bundles deb,appimage
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: npm run tauri build -- --features ytmusic --bundles deb,appimage --config src-tauri/tauri.updater.conf.json
 
       # Collect packages into a single predictable directory.
       - name: Collect and verify Linux packages
@@ -127,6 +129,7 @@ jobs:
 
           APPIMAGE=$(find src-tauri/target/release/bundle \
             -type f -iname '*.appimage' -print -quit)
+          APPIMAGE_SIG="${APPIMAGE}.sig"
 
           if [[ -z "$DEB" ]]; then
             echo "::error::DEB package was not generated"
@@ -140,11 +143,19 @@ jobs:
             exit 1
           fi
 
+          if [[ ! -s "$APPIMAGE_SIG" ]]; then
+            echo "::error::AppImage updater signature was not generated"
+            find src-tauri/target/release/bundle -type f
+            exit 1
+          fi
+
           test -s "$DEB"
           test -s "$APPIMAGE"
+          test -s "$APPIMAGE_SIG"
 
           cp "$DEB" release-assets/
           cp "$APPIMAGE" release-assets/
+          cp "$APPIMAGE_SIG" release-assets/
 
           echo "Linux packages collected:"
           ls -lh release-assets/
@@ -264,7 +275,9 @@ jobs:
             --locked
 
       - name: Build macOS app bundle and DMG
-        run: npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg --config src-tauri/tauri.updater.conf.json
 
       # Downloading the sidecars proves nothing about the installed app: the
       # bundle must carry both executables beside the main binary, with the
@@ -398,6 +411,16 @@ jobs:
           mkdir -p release-assets
           cp src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/Veyra-macOS-Apple-Silicon.dmg release-assets/
           cp src-tauri/target/aarch64-apple-darwin/release/bundle/Veyra-macOS-Apple-Silicon.zip release-assets/
+
+          UPDATER_TAR="$(find src-tauri/target/aarch64-apple-darwin/release/bundle/macos -maxdepth 1 -type f -name '*.app.tar.gz' -print -quit)"
+          if [[ -z "$UPDATER_TAR" || ! -s "$UPDATER_TAR" || ! -s "${UPDATER_TAR}.sig" ]]; then
+            echo "::error::macOS Apple Silicon updater artifact or signature was not generated"
+            find src-tauri/target/aarch64-apple-darwin/release/bundle -maxdepth 3 -type f
+            exit 1
+          fi
+          cp "$UPDATER_TAR" release-assets/Veyra-macOS-Apple-Silicon.app.tar.gz
+          cp "${UPDATER_TAR}.sig" release-assets/Veyra-macOS-Apple-Silicon.app.tar.gz.sig
+
           echo "macOS Apple Silicon artifacts:"
           ls -lh release-assets/
 
@@ -516,7 +539,9 @@ jobs:
             --locked
 
       - name: Build macOS app bundle and DMG
-        run: npm run tauri build -- --target x86_64-apple-darwin --bundles app,dmg
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: npm run tauri build -- --target x86_64-apple-darwin --bundles app,dmg --config src-tauri/tauri.updater.conf.json
 
       # Downloading the sidecars proves nothing about the installed app: the
       # bundle must carry both executables beside the main binary, with the
@@ -650,6 +675,16 @@ jobs:
           mkdir -p release-assets
           cp src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/Veyra-macOS-Intel.dmg release-assets/
           cp src-tauri/target/x86_64-apple-darwin/release/bundle/Veyra-macOS-Intel.zip release-assets/
+
+          UPDATER_TAR="$(find src-tauri/target/x86_64-apple-darwin/release/bundle/macos -maxdepth 1 -type f -name '*.app.tar.gz' -print -quit)"
+          if [[ -z "$UPDATER_TAR" || ! -s "$UPDATER_TAR" || ! -s "${UPDATER_TAR}.sig" ]]; then
+            echo "::error::macOS Intel updater artifact or signature was not generated"
+            find src-tauri/target/x86_64-apple-darwin/release/bundle -maxdepth 3 -type f
+            exit 1
+          fi
+          cp "$UPDATER_TAR" release-assets/Veyra-macOS-Intel.app.tar.gz
+          cp "${UPDATER_TAR}.sig" release-assets/Veyra-macOS-Intel.app.tar.gz.sig
+
           echo "macOS Intel artifacts:"
           ls -lh release-assets/
 
@@ -750,7 +785,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed' }
 
       - name: Build Windows installer
-        run: npm run tauri build -- --features ytmusic --bundles nsis
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: npm run tauri build -- --features ytmusic --bundles nsis --config src-tauri/tauri.updater.conf.json
 
       - name: Collect and verify Windows installer
         shell: pwsh
@@ -767,9 +804,20 @@ jobs:
             throw 'Windows NSIS installer was not generated'
           }
 
+          $signature = Get-ChildItem `
+            -Path "src-tauri/target/release/bundle/nsis" `
+            -Filter "*.exe.sig" `
+            -File |
+            Select-Object -First 1
+
+          if (-not $signature) {
+            throw 'Windows updater signature was not generated'
+          }
+
           New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
 
           Copy-Item $installer.FullName "release-assets/"
+          Copy-Item $signature.FullName "release-assets/"
 
           Get-ChildItem release-assets | Format-Table Name, Length
 
@@ -790,6 +838,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - name: Download all platform packages
         uses: actions/download-artifact@v8
         with:
@@ -812,6 +865,8 @@ jobs:
           DMG_X64=$(find release-assets -maxdepth 1 -type f -iname '*Intel*.dmg' -print -quit)
           ZIP_ARM=$(find release-assets -maxdepth 1 -type f -iname '*Apple-Silicon*.zip' -print -quit)
           ZIP_X64=$(find release-assets -maxdepth 1 -type f -iname '*Intel*.zip' -print -quit)
+          TAR_ARM=$(find release-assets -maxdepth 1 -type f -iname '*Apple-Silicon*.app.tar.gz' -print -quit)
+          TAR_X64=$(find release-assets -maxdepth 1 -type f -iname '*Intel*.app.tar.gz' -print -quit)
 
           [[ -n "$DEB" ]] || { echo "::error::DEB installer missing"; exit 1; }
           [[ -n "$APPIMAGE" ]] || { echo "::error::AppImage missing"; exit 1; }
@@ -820,8 +875,95 @@ jobs:
           [[ -n "$DMG_X64" ]] || { echo "::error::macOS Intel DMG missing"; exit 1; }
           [[ -n "$ZIP_ARM" ]] || { echo "::error::macOS Apple Silicon ZIP missing"; exit 1; }
           [[ -n "$ZIP_X64" ]] || { echo "::error::macOS Intel ZIP missing"; exit 1; }
+          [[ -n "$TAR_ARM" ]] || { echo "::error::macOS Apple Silicon updater archive missing"; exit 1; }
+          [[ -n "$TAR_X64" ]] || { echo "::error::macOS Intel updater archive missing"; exit 1; }
 
-          echo "All seven release artifacts verified."
+          for sig in \
+            "${APPIMAGE}.sig" \
+            "${EXE}.sig" \
+            "${TAR_ARM}.sig" \
+            "${TAR_X64}.sig"; do
+            [[ -s "$sig" ]] || { echo "::error::Updater signature missing: $sig"; exit 1; }
+          done
+
+          echo "All release artifacts and updater signatures verified."
+
+      - name: Generate updater manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
+          export VERSION
+          export RELEASE_TAG="v${VERSION}"
+          export PUB_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          assets = Path("release-assets")
+          version = os.environ["VERSION"]
+          base = (
+              "https://github.com/Prince-Sahani137/Veyra/releases/download/"
+              f"{os.environ['RELEASE_TAG']}"
+          )
+
+          notes = f"Veyra {version} is available."
+          try:
+              previous = subprocess.check_output(
+                  ["git", "describe", "--tags", "--abbrev=0", "HEAD^"],
+                  text=True,
+                  stderr=subprocess.DEVNULL,
+              ).strip()
+              commits = subprocess.check_output(
+                  ["git", "log", "--pretty=format:- %s", f"{previous}..HEAD"],
+                  text=True,
+              ).strip()
+              if commits:
+                  notes = commits[:4000]
+          except Exception:
+              pass
+
+          def find_one(suffix: str) -> Path:
+              matches = sorted(
+                  path
+                  for path in assets.iterdir()
+                  if path.is_file() and path.name.lower().endswith(suffix)
+              )
+              if len(matches) != 1:
+                  found = [path.name for path in matches]
+                  raise SystemExit(
+                      f"expected exactly one asset ending in {suffix!r}, found {found}"
+                  )
+              return matches[0]
+
+          def platform_entry(suffix: str) -> dict[str, str]:
+              bundle = find_one(suffix)
+              signature = assets / f"{bundle.name}.sig"
+              if not signature.is_file() or not signature.read_text().strip():
+                  raise SystemExit(f"missing updater signature for {bundle.name}")
+              return {
+                  "url": f"{base}/{bundle.name}",
+                  "signature": signature.read_text().strip(),
+              }
+
+          manifest = {
+              "version": version,
+              "notes": notes,
+              "pub_date": os.environ["PUB_DATE"],
+              "platforms": {
+                  "linux-x86_64": platform_entry(".appimage"),
+                  "windows-x86_64": platform_entry("-setup.exe"),
+                  "darwin-aarch64": platform_entry("apple-silicon.app.tar.gz"),
+                  "darwin-x86_64": platform_entry("intel.app.tar.gz"),
+              },
+          }
+          (assets / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print((assets / "latest.json").read_text())
+          PY
 
       - name: Generate SHA-256 checksums
         shell: bash

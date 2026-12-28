@@ -83,6 +83,9 @@ souvlaki = { version = "0.9", default-features = false }
 [target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
 # Opens the Spotify sign-in page in the default browser.
 open = "5"
+# Self-update support. Tauri's updater only targets desktop platforms.
+tauri-plugin-process = "2.4"
+tauri-plugin-updater = "2.14"
 
 # MPRIS on Linux (pure-Rust D-Bus) and System Media Transport Controls on Windows.
 # This also receives hardware media keys through the desktop / Windows.

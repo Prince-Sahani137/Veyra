@@ -12,6 +12,7 @@ import { ProviderSettings } from "@/components/settings/ProviderSettings";
 import { RecommendationSettings } from "@/components/settings/RecommendationSettings";
 import { HistoryPrivacySettings } from "@/components/settings/HistoryPrivacySettings";
 import { StoragePathsSettings } from "@/components/settings/StoragePathsSettings";
+import { UpdateSettings } from "@/components/settings/UpdateSettings";
 import { APP_IDENTITY } from "@/config/app";
 import { call } from "@/services/ipc";
 import { useUiStore, type ThemeMode } from "@/stores/uiStore";
@@ -314,6 +315,7 @@ export function MobileSettingsScreen() {
                 </div>
               ))}
             </dl>
+            <UpdateSettings currentVersion={info?.version ?? APP_IDENTITY.version} compact />
           </div>
         </SettingsTile>
       </section>

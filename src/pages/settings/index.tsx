@@ -12,6 +12,7 @@ import { EqualizerSettings } from "@/components/settings/EqualizerSettings";
 import { PlaybackSettings } from "@/components/settings/PlaybackSettings";
 import { ProviderSettings } from "@/components/settings/ProviderSettings";
 import { RecommendationSettings } from "@/components/settings/RecommendationSettings";
+import { UpdateSettings } from "@/components/settings/UpdateSettings";
 import { APP_IDENTITY } from "@/config/app";
 import { call, IpcError } from "@/services/ipc";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -231,6 +232,10 @@ export function SettingsPage() {
         </dl>
       </Section>
 
+      <Section title="Updates" description="Signed in-app updates from GitHub releases.">
+        <UpdateSettings currentVersion={version} />
+      </Section>
+
       <Section title="About" description="Read from the Rust side over the typed IPC bridge.">
         <div className="mb-3 flex items-center gap-3">
           <img src={appIcon} alt="" aria-hidden draggable={false} className="h-10 w-10 rounded-[11px]" />
@@ -304,7 +309,7 @@ export function SettingsPage() {
       <Section title="Coming later" description="Not stubbed with dead controls on purpose.">
         <ul className="space-y-2 text-[12.5px] text-ink-3">
           <li>Folder watching, artwork cache eviction and crash-safe database backups.</li>
-          <li>RPM bundles, first-run onboarding and auto-update.</li>
+          <li>RPM bundles and first-run onboarding.</li>
         </ul>
       </Section>
     </div>

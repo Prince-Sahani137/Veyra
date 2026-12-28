@@ -121,6 +121,12 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_veyra_android::init());
 
+    // Signed in-app updates and post-install relaunch, desktop only.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    let builder = builder
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+
     builder
         .setup(|app| {
             #[cfg(target_os = "android")]
