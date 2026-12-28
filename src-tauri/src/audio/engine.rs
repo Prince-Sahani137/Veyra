@@ -1944,7 +1944,10 @@ impl EngineWorker {
     }
 
     fn refresh_position(&mut self) {
-        if self.snapshot.track.is_none() {
+        // Until the callback acknowledges the current generation it may still
+        // be reporting counters from the previous stream, so a newly started
+        // track or seek must report its requested position instead.
+        if self.snapshot.track.is_none() || self.pending {
             return;
         }
         self.snapshot.position_ms = self
