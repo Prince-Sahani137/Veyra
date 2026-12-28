@@ -14,7 +14,7 @@ pub(crate) fn timestamp() -> String {
 
 impl Database {
     pub fn setting(&self, key: &str) -> Result<Option<String>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
                 row.get(0)
             })
@@ -58,16 +58,16 @@ impl Database {
     }
 
     pub fn folders(&self) -> Result<Vec<LibraryFolder>, AppError> {
-        self.with_connection(|db| {
-            let mut statement = db.prepare("SELECT f.path, COUNT(t.id), f.last_scan_at, f.status FROM folders f LEFT JOIN tracks t ON t.folder_path = f.path GROUP BY f.path ORDER BY f.path")?;
+        self.with_read_connection(|db| {
+            let mut statement = db.prepare("SELECT f.path, COUNT(t.id), f.last_scan_at, f.status FROM folders f LEFT JOIN tracks t ON t.folder_path = f.path AND t.missing_since IS NULL GROUP BY f.path ORDER BY f.path")?;
             let rows = statement.query_map([], |row| Ok(LibraryFolder { path: row.get(0)?, track_count: row_u64(row, 1)?, last_scan_at: row.get(2)?, status: row.get(3)? }))?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
 
     pub fn stats(&self) -> Result<LibraryStats, AppError> {
-        self.with_connection(|db| {
-            Ok(db.query_row("SELECT COUNT(*), COUNT(DISTINCT album_artist || char(31) || album), COUNT(DISTINCT artist), COALESCE(SUM(duration_ms), 0) FROM tracks", [], |row| Ok(LibraryStats { tracks: row_u64(row, 0)?, albums: row_u64(row, 1)?, artists: row_u64(row, 2)?, duration_ms: row_u64(row, 3)?, folders: 0 })).map(|mut stats| { stats.folders = db.query_row("SELECT COUNT(*) FROM folders", [], |row| row_u64(row, 0)).unwrap_or(0); stats })?)
+        self.with_read_connection(|db| {
+            Ok(db.query_row("SELECT COUNT(*), COUNT(DISTINCT album_artist || char(31) || album), COUNT(DISTINCT artist), COALESCE(SUM(duration_ms), 0) FROM tracks WHERE missing_since IS NULL", [], |row| Ok(LibraryStats { tracks: row_u64(row, 0)?, albums: row_u64(row, 1)?, artists: row_u64(row, 2)?, duration_ms: row_u64(row, 3)?, folders: 0 })).map(|mut stats| { stats.folders = db.query_row("SELECT COUNT(*) FROM folders", [], |row| row_u64(row, 0)).unwrap_or(0); stats })?)
         })
     }
 
@@ -102,7 +102,7 @@ impl Database {
             "year" => "t.year IS NULL, t.year DESC, t.title COLLATE NOCASE, t.id",
             _ => "t.title COLLATE NOCASE, t.artist COLLATE NOCASE, t.id",
         };
-        let mut predicates: Vec<String> = Vec::new();
+        let mut predicates: Vec<String> = vec!["t.missing_since IS NULL".into()];
         let mut values = Vec::new();
         let mut sql = format!("SELECT {TRACK_COLUMNS} FROM tracks t");
         let query = query.and_then(|query| {
@@ -145,14 +145,12 @@ impl Database {
                 values.extend(ids.iter().cloned().map(rusqlite::types::Value::Text));
             }
         }
-        if !predicates.is_empty() {
-            sql.push_str(" WHERE ");
-            sql.push_str(&predicates.join(" AND "));
-        }
+        sql.push_str(" WHERE ");
+        sql.push_str(&predicates.join(" AND "));
         sql.push_str(&format!(" ORDER BY {order} LIMIT ? OFFSET ?"));
         values.push(rusqlite::types::Value::Integer(i64::from(page_size)));
         values.push(rusqlite::types::Value::Integer(i64::from(offset)));
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let mut statement = db.prepare(&sql)?;
             let tracks = statement
                 .query_map(rusqlite::params_from_iter(values), map_track)?
@@ -162,7 +160,7 @@ impl Database {
     }
 
     pub fn track(&self, track_id: &str) -> Result<LibraryTrack, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             db.query_row(
                 &format!("SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.id = ?1"),
                 [track_id],
@@ -192,7 +190,7 @@ impl Database {
         if ids.is_empty() {
             return Ok(tracks);
         }
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             for chunk in ids.chunks(500) {
                 let placeholders = vec!["?"; chunk.len()].join(",");
                 let mut statement = db.prepare(&format!(

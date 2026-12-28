@@ -14,7 +14,7 @@ const QUICK_PICKS_KEY: &str = "quick-picks";
 
 impl Database {
     pub fn recommendation_cache_get(&self) -> Result<Option<(i64, Shelves)>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let row: Option<(i64, String)> = db
                 .query_row(
                     "SELECT generated_at, payload_json FROM recommendation_cache WHERE shelf_key = ?1",
@@ -33,7 +33,7 @@ impl Database {
     }
 
     pub fn recommendation_cache_generated_at(&self) -> Result<Option<i64>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let value = db
                 .query_row(
                     "SELECT generated_at FROM recommendation_cache WHERE shelf_key = ?1",
@@ -69,7 +69,7 @@ impl Database {
 
     /// Tracks shown on a previous day, so Quick picks never repeats them.
     pub fn previous_quick_picks(&self, today: i64) -> Result<HashSet<String>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let payload: Option<String> = db
                 .query_row(
                     "SELECT payload_json FROM recommendation_cache WHERE shelf_key = ?1",
@@ -115,7 +115,7 @@ impl Database {
         let now = crate::database::timestamp()
             .parse::<i64>()
             .unwrap_or_default();
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let row: Option<(i64, String)> = db
                 .query_row(
                     "SELECT generated_at, payload_json FROM similar_cache WHERE artist_key = ?1 AND source = ?2",
@@ -155,7 +155,7 @@ impl Database {
         let now = crate::database::timestamp()
             .parse::<i64>()
             .unwrap_or_default();
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let row: Option<(String, i64, String)> = db
                 .query_row(
                     "SELECT kind, generated_at, ref_json FROM resolve_cache WHERE query_key = ?1",

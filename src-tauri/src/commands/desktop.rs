@@ -306,24 +306,28 @@ fn centred_crop(window: &tauri::WebviewWindow) -> Option<BackdropRect> {
 
 /// Returns the current Lerp wallpaper crop for this window.
 #[tauri::command]
-pub fn desktop_backdrop(window: tauri::WebviewWindow) -> DesktopBackdrop {
-    let Some(source) = wallpaper_source() else {
-        return DesktopBackdrop::empty();
-    };
-    let Some(rect) = hyprland_crop()
-        .or_else(|| native_crop(&window))
-        .or_else(|| centred_crop(&window))
-    else {
-        return DesktopBackdrop::empty();
-    };
-    DesktopBackdrop {
-        url: Some(wallpaper_url(&source.revision)),
-        revision: source.revision,
-        origin_x: rect.origin_x,
-        origin_y: rect.origin_y,
-        width: rect.width,
-        height: rect.height,
-    }
+pub async fn desktop_backdrop(window: tauri::WebviewWindow) -> DesktopBackdrop {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(source) = wallpaper_source() else {
+            return DesktopBackdrop::empty();
+        };
+        let Some(rect) = hyprland_crop()
+            .or_else(|| native_crop(&window))
+            .or_else(|| centred_crop(&window))
+        else {
+            return DesktopBackdrop::empty();
+        };
+        DesktopBackdrop {
+            url: Some(wallpaper_url(&source.revision)),
+            revision: source.revision,
+            origin_x: rect.origin_x,
+            origin_y: rect.origin_y,
+            width: rect.width,
+            height: rect.height,
+        }
+    })
+    .await
+    .unwrap_or_else(|_| DesktopBackdrop::empty())
 }
 
 #[cfg(test)]

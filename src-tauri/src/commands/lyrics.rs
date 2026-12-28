@@ -1,5 +1,7 @@
 use tauri::{AppHandle, Manager};
 
+use crate::commands::player::blocking;
+
 use crate::lyrics;
 use crate::models::lyrics::Lyrics;
 use crate::state::AppState;
@@ -77,20 +79,20 @@ pub async fn lyrics_get(app: AppHandle, query: LyricsQuery) -> Result<Lyrics, Ap
 }
 
 #[tauri::command]
-pub fn lyrics_online(state: tauri::State<'_, AppState>) -> Result<bool, AppError> {
-    lyrics::online_enabled(&state.database)
+pub async fn lyrics_online(app: AppHandle) -> Result<bool, AppError> {
+    blocking(move || lyrics::online_enabled(&app.state::<AppState>().database)).await
 }
 
 #[tauri::command]
-pub fn lyrics_set_online(
-    state: tauri::State<'_, AppState>,
-    enabled: bool,
-) -> Result<bool, AppError> {
-    state.database.set_setting(
-        lyrics::ONLINE_SETTING,
-        if enabled { "true" } else { "false" },
-    )?;
-    Ok(enabled)
+pub async fn lyrics_set_online(app: AppHandle, enabled: bool) -> Result<bool, AppError> {
+    blocking(move || {
+        app.state::<AppState>().database.set_setting(
+            lyrics::ONLINE_SETTING,
+            if enabled { "true" } else { "false" },
+        )?;
+        Ok(enabled)
+    })
+    .await
 }
 
 #[cfg(test)]

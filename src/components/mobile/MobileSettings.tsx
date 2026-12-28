@@ -15,6 +15,7 @@ import { StoragePathsSettings } from "@/components/settings/StoragePathsSettings
 import { APP_IDENTITY } from "@/config/app";
 import { call } from "@/services/ipc";
 import { useUiStore, type ThemeMode } from "@/stores/uiStore";
+import { isAndroid } from "@/utils/env";
 
 type Panel = "appearance" | "playback" | "equalizer" | "library" | "providers" | "integrations" | "recommendations" | "storage" | "privacy" | "about" | null;
 
@@ -192,7 +193,7 @@ export function MobileSettingsScreen() {
         <SettingsTile
           id="library"
           title="Music folders"
-          caption="Scan local files on this device"
+          caption={isAndroid() ? "Not available on Android yet" : "Scan local files on this device"}
           icon="folder_open"
           open={open}
           onToggle={toggle}

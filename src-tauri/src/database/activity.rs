@@ -17,7 +17,7 @@ use crate::util::error::AppError;
 
 impl Database {
     pub fn queue(&self) -> Result<PlaybackQueue, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             repair_queue_index(db)?;
             read_queue(db)
         })
@@ -26,7 +26,7 @@ impl Database {
     /// Refs-only queue read for playback. Avoids joining every local track row
     /// only for the caller to immediately resolve the same tracks again.
     pub fn queue_refs(&self) -> Result<Vec<PlayRef>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             repair_queue_index(db)?;
             read_queue_refs(db)
         })
@@ -313,7 +313,7 @@ impl Database {
     }
 
     pub fn search_history(&self, limit: u32) -> Result<Vec<SearchHistoryEntry>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let mut statement = db.prepare("SELECT query, created_at, last_used_at, use_count FROM search_history ORDER BY last_used_at DESC, query COLLATE NOCASE LIMIT ?1")?;
             let entries = statement.query_map([limit.clamp(1, 100)], |row| Ok(SearchHistoryEntry { query: row.get(0)?, created_at: row.get(1)?, last_used_at: row.get(2)?, use_count: row_u64(row, 3)? }))?.collect::<Result<Vec<_>, _>>()?;
             Ok(entries)
@@ -444,7 +444,7 @@ impl Database {
     /// Fair listening stats: only counted plays, grouped per song.
     pub fn play_stats(&self, limit: u32) -> Result<PlayStats, AppError> {
         const KEY: &str = "COALESCE(track_id, source_id, lower(title || '|' || artist))";
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let (total_plays, total_listened_ms, unique_songs): (i64, i64, i64) = db.query_row(
                 &format!("SELECT COUNT(*), COALESCE(SUM(ms_played), 0), COUNT(DISTINCT {KEY}) FROM play_history WHERE completed = 1"),
                 [],
@@ -492,7 +492,7 @@ impl Database {
     }
 
     pub fn play_history(&self, limit: u32, offset: u32) -> Result<Vec<PlayHistoryEntry>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let mut statement = db.prepare(
                 "SELECT id FROM play_history ORDER BY played_at DESC, id DESC LIMIT ?1 OFFSET ?2",
             )?;
@@ -526,7 +526,7 @@ impl Database {
         if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(AppError::invalid_input("Invalid artwork identifier"));
         }
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let path = db
                 .query_row(
                     "SELECT path FROM artwork_cache WHERE hash = ?1",

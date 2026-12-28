@@ -23,7 +23,9 @@ pub use player::*;
 pub use providers::*;
 pub use recommend::*;
 
-use tauri::State;
+use tauri::{AppHandle, Manager};
+
+use crate::commands::player::blocking;
 
 use crate::models::app::{AppInfo, AppPathsInfo};
 use crate::models::player::PlayerSnapshot;
@@ -51,20 +53,23 @@ pub fn app_user_name() -> Option<String> {
 /// The webview's own `target="_blank"` handling differs per OS (WebView2 opens
 /// a bare in-app window), so the frontend routes external links through here.
 #[tauri::command]
-pub fn open_external(url: String) -> Result<(), AppError> {
-    let url = url.trim();
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err(AppError::invalid_input(
-            "Only http and https links can be opened",
-        ));
-    }
-    crate::util::browser::open_url(url)
+pub async fn open_external(url: String) -> Result<(), AppError> {
+    blocking(move || {
+        let url = url.trim();
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err(AppError::invalid_input(
+                "Only http and https links can be opened",
+            ));
+        }
+        crate::util::browser::open_url(url)
+    })
+    .await
 }
 
 /// Filesystem locations used by the application.
 #[tauri::command]
-pub fn app_paths(state: State<'_, AppState>) -> AppPathsInfo {
-    AppPathsInfo::from(&state.paths)
+pub fn app_paths(app: AppHandle) -> AppPathsInfo {
+    AppPathsInfo::from(&app.state::<AppState>().paths)
 }
 
 /// Round-trip probe used by Settings → Diagnostics.
@@ -79,8 +84,10 @@ pub fn ping(message: String) -> Result<String, AppError> {
 
 /// Authoritative playback state. Idle until the audio engine lands.
 #[tauri::command]
-pub fn player_get_state(state: State<'_, AppState>) -> PlayerSnapshot {
-    state.player.snapshot()
+pub async fn player_get_state(app: AppHandle) -> PlayerSnapshot {
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().player.snapshot())
+        .await
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

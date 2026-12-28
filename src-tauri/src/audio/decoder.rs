@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use rubato::{FftFixedIn, Resampler};
 use symphonia::core::codecs::audio::{
@@ -104,6 +105,7 @@ impl SymphoniaDecoder {
 
         let label = source.label().to_owned();
         let extension = source.hint().map(str::to_owned);
+        let seekability = source.seekability();
         let media = MediaSourceStream::new(Box::new(source), MediaSourceStreamOptions::default());
         let mut hint = Hint::new();
         if let Some(extension) = extension.as_deref() {
@@ -117,6 +119,9 @@ impl SymphoniaDecoder {
                 MetadataOptions::default(),
             )
             .map_err(|error| decode_error(&label, error))?;
+        // Remote sources are non-seekable only while the container is probed;
+        // seeking is restored before the player can seek or read packets.
+        seekability.store(true, Ordering::Release);
         let track = reader
             .default_track(TrackType::Audio)
             .cloned()

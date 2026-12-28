@@ -488,7 +488,7 @@ fn reconcile(database: &Database, cache_dir: &Path) -> Result<(), AppError> {
             }
             Err(error) => {
                 tracing::debug!(%video_id, %error, "top-ten cache download skipped");
-                index.failed.insert(video_id.clone(), now_secs());
+                record_download_failure(&mut index, &video_id, &error);
             }
         }
         let _ = std::fs::remove_dir_all(&staging);
@@ -498,6 +498,16 @@ fn reconcile(database: &Database, cache_dir: &Path) -> Result<(), AppError> {
         .entries
         .retain(|_, entry| root.join(&entry.file).is_file());
     save_index(&root, &index)
+}
+
+/// Records a failed download so it is skipped for [`RETRY_AFTER_SECS`].
+/// A busy yt-dlp worker means "not now", not "this track cannot be cached":
+/// leave it unrecorded so the next pass retries immediately.
+fn record_download_failure(index: &mut CacheIndex, video_id: &str, error: &AppError) {
+    if crate::providers::ytmusic::is_transient_busy_error(&error.to_string()) {
+        return;
+    }
+    index.failed.insert(video_id.to_owned(), now_secs());
 }
 
 fn cache_extension(path: &Path) -> &'static str {
@@ -803,5 +813,20 @@ mod tests {
         assert_eq!(cache_extension(Path::new("x/abcdefghijk.webm")), "webm");
         assert_eq!(cache_extension(Path::new("x/abcdefghijk.m4a")), "m4a");
         assert_eq!(cache_extension(Path::new("x/abcdefghijk")), "m4a");
+    }
+
+    #[test]
+    fn a_busy_ytdlp_worker_is_not_recorded_as_a_failed_download() {
+        let mut index = CacheIndex::fresh();
+        let busy = AppError::network("yt-dlp is still busy with the previous request.");
+        record_download_failure(&mut index, "abcdefghijk", &busy);
+        assert!(
+            !recently_failed(&index, "abcdefghijk"),
+            "a busy worker must be retried on the next cache pass"
+        );
+
+        let real = AppError::network("yt-dlp failed: Video unavailable");
+        record_download_failure(&mut index, "lmnopqrstuv", &real);
+        assert!(recently_failed(&index, "lmnopqrstuv"));
     }
 }

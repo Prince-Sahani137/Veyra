@@ -4,7 +4,7 @@ import type { TrackQuery } from "@/types/library";
 export const libraryService = {
   stats: () => call("library_stats"),
   folders: () => call("library_folders"),
-  tracks: (query: TrackQuery = {}) => call("library_tracks", { page: 1, pageSize: 10_000, ...query }),
+  tracks: (query: TrackQuery = {}) => call("library_tracks", { page: 1, pageSize: 100, ...query }),
   albums: (query: { query?: string; sort?: string; limit?: number; offset?: number } = {}) => call("library_albums", query),
   album: (id: string) => call("library_album", { id }),
   artists: (query: { query?: string; sort?: string; limit?: number; offset?: number } = {}) => call("library_artists", query),

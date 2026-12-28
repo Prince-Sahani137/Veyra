@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::commands::player::blocking;
 use crate::models::library::{
     AlbumDetails, AlbumSummary, ArtistDetails, ArtistSummary, LibraryFolder, LibraryStats,
     LibraryTrack, Playlist, ScanProgress, TrackFilter,
@@ -11,128 +12,161 @@ use crate::state::AppState;
 use crate::util::error::AppError;
 
 #[tauri::command]
-pub fn liked_list(state: State<'_, AppState>) -> Result<Vec<LibraryTrack>, AppError> {
-    state.database.liked_tracks()
+pub async fn liked_list(app: AppHandle) -> Result<Vec<LibraryTrack>, AppError> {
+    blocking(move || app.state::<AppState>().database.liked_tracks()).await
 }
 
 #[tauri::command]
-pub fn liked_toggle(state: State<'_, AppState>, track_id: String) -> Result<bool, AppError> {
-    let track_id = track_id.trim();
-    if track_id.is_empty() {
-        return Err(AppError::invalid_input(
-            "Track identifier must not be empty",
-        ));
-    }
-    state.database.toggle_liked_track(track_id)
+pub async fn liked_toggle(app: AppHandle, track_id: String) -> Result<bool, AppError> {
+    blocking(move || {
+        let track_id = track_id.trim();
+        if track_id.is_empty() {
+            return Err(AppError::invalid_input(
+                "Track identifier must not be empty",
+            ));
+        }
+        app.state::<AppState>()
+            .database
+            .toggle_liked_track(track_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn playlist_list(state: State<'_, AppState>) -> Result<Vec<Playlist>, AppError> {
-    state.database.playlists()
+pub async fn playlist_list(app: AppHandle) -> Result<Vec<Playlist>, AppError> {
+    blocking(move || app.state::<AppState>().database.playlists()).await
 }
 
 #[tauri::command]
-pub fn playlist_create(
-    state: State<'_, AppState>,
+pub async fn playlist_create(
+    app: AppHandle,
     name: String,
     description: Option<String>,
 ) -> Result<Playlist, AppError> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(AppError::invalid_input("Playlist name must not be empty"));
-    }
-    if name.chars().count() > 200 {
-        return Err(AppError::invalid_input(
-            "Playlist name must be at most 200 characters",
-        ));
-    }
-    let description = description.unwrap_or_default();
-    let description = description.trim();
-    if description.chars().count() > 2_000 {
-        return Err(AppError::invalid_input(
-            "Playlist description must be at most 2000 characters",
-        ));
-    }
-    state.database.create_playlist(name, description)
+    blocking(move || {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(AppError::invalid_input("Playlist name must not be empty"));
+        }
+        if name.chars().count() > 200 {
+            return Err(AppError::invalid_input(
+                "Playlist name must be at most 200 characters",
+            ));
+        }
+        let description = description.unwrap_or_default();
+        let description = description.trim();
+        if description.chars().count() > 2_000 {
+            return Err(AppError::invalid_input(
+                "Playlist description must be at most 2000 characters",
+            ));
+        }
+        app.state::<AppState>()
+            .database
+            .create_playlist(name, description)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn playlist_delete(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
-    let id = id.trim();
-    if id.is_empty() {
-        return Err(AppError::invalid_input(
-            "Playlist identifier must not be empty",
-        ));
-    }
-    state.database.delete_playlist(id)
+pub async fn playlist_delete(app: AppHandle, id: String) -> Result<(), AppError> {
+    blocking(move || {
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(AppError::invalid_input(
+                "Playlist identifier must not be empty",
+            ));
+        }
+        app.state::<AppState>().database.delete_playlist(id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn playlist_add_track(
-    state: State<'_, AppState>,
+pub async fn playlist_add_track(
+    app: AppHandle,
     playlist_id: String,
     track_id: String,
 ) -> Result<Playlist, AppError> {
-    let (playlist_id, track_id) = validate_membership_ids(&playlist_id, &track_id)?;
-    state.database.add_playlist_track(playlist_id, track_id)
+    blocking(move || {
+        let (playlist_id, track_id) = validate_membership_ids(&playlist_id, &track_id)?;
+        app.state::<AppState>()
+            .database
+            .add_playlist_track(playlist_id, track_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn playlist_remove_track(
-    state: State<'_, AppState>,
+pub async fn playlist_remove_track(
+    app: AppHandle,
     playlist_id: String,
     track_id: String,
 ) -> Result<Playlist, AppError> {
-    let (playlist_id, track_id) = validate_membership_ids(&playlist_id, &track_id)?;
-    state.database.remove_playlist_track(playlist_id, track_id)
+    blocking(move || {
+        let (playlist_id, track_id) = validate_membership_ids(&playlist_id, &track_id)?;
+        app.state::<AppState>()
+            .database
+            .remove_playlist_track(playlist_id, track_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn playlist_reorder(
-    state: State<'_, AppState>,
+pub async fn playlist_reorder(
+    app: AppHandle,
     playlist_id: String,
     from: usize,
     to: usize,
 ) -> Result<Playlist, AppError> {
-    let playlist_id = playlist_id.trim();
-    if playlist_id.is_empty() {
-        return Err(AppError::invalid_input(
-            "Playlist identifier must not be empty",
-        ));
-    }
-    state.database.reorder_playlist_track(playlist_id, from, to)
+    blocking(move || {
+        let playlist_id = playlist_id.trim();
+        if playlist_id.is_empty() {
+            return Err(AppError::invalid_input(
+                "Playlist identifier must not be empty",
+            ));
+        }
+        app.state::<AppState>()
+            .database
+            .reorder_playlist_track(playlist_id, from, to)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn playlist_update(
-    state: State<'_, AppState>,
+pub async fn playlist_update(
+    app: AppHandle,
     id: String,
     name: String,
     description: Option<String>,
 ) -> Result<Playlist, AppError> {
-    let id = id.trim();
-    if id.is_empty() {
-        return Err(AppError::invalid_input(
-            "Playlist identifier must not be empty",
-        ));
-    }
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(AppError::invalid_input("Playlist name must not be empty"));
-    }
-    if name.chars().count() > 200 {
-        return Err(AppError::invalid_input(
-            "Playlist name must be at most 200 characters",
-        ));
-    }
-    let description = description.unwrap_or_default();
-    let description = description.trim();
-    if description.chars().count() > 2_000 {
-        return Err(AppError::invalid_input(
-            "Playlist description must be at most 2000 characters",
-        ));
-    }
-    state.database.update_playlist(id, name, description)
+    blocking(move || {
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(AppError::invalid_input(
+                "Playlist identifier must not be empty",
+            ));
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(AppError::invalid_input("Playlist name must not be empty"));
+        }
+        if name.chars().count() > 200 {
+            return Err(AppError::invalid_input(
+                "Playlist name must be at most 200 characters",
+            ));
+        }
+        let description = description.unwrap_or_default();
+        let description = description.trim();
+        if description.chars().count() > 2_000 {
+            return Err(AppError::invalid_input(
+                "Playlist description must be at most 2000 characters",
+            ));
+        }
+        app.state::<AppState>()
+            .database
+            .update_playlist(id, name, description)
+    })
+    .await
 }
 
 fn validate_membership_ids<'a>(
@@ -155,105 +189,122 @@ fn validate_membership_ids<'a>(
 }
 
 #[tauri::command]
-pub fn library_stats(state: State<'_, AppState>) -> Result<LibraryStats, AppError> {
-    state.database.stats()
+pub async fn library_stats(app: AppHandle) -> Result<LibraryStats, AppError> {
+    blocking(move || app.state::<AppState>().database.stats()).await
 }
 
 #[tauri::command]
-pub fn library_folders(state: State<'_, AppState>) -> Result<Vec<LibraryFolder>, AppError> {
-    state.database.folders()
+pub async fn library_folders(app: AppHandle) -> Result<Vec<LibraryFolder>, AppError> {
+    blocking(move || app.state::<AppState>().database.folders()).await
 }
 
 #[tauri::command]
-pub fn library_tracks(
-    state: State<'_, AppState>,
+pub async fn library_tracks(
+    app: AppHandle,
     query: Option<String>,
     sort: Option<String>,
     page: Option<u32>,
     page_size: Option<u32>,
     filter: Option<TrackFilter>,
 ) -> Result<Vec<LibraryTrack>, AppError> {
-    let query = query.and_then(|query| {
-        let query = query.trim().to_string();
-        (!query.is_empty()).then_some(query)
-    });
-    state.database.search_tracks(
-        query.as_deref(),
-        filter.as_ref(),
-        sort.as_deref().unwrap_or("title"),
-        page.unwrap_or(1),
-        page_size.unwrap_or(100),
-    )
+    blocking(move || {
+        let query = query.and_then(|query| {
+            let query = query.trim().to_string();
+            (!query.is_empty()).then_some(query)
+        });
+        app.state::<AppState>().database.search_tracks(
+            query.as_deref(),
+            filter.as_ref(),
+            sort.as_deref().unwrap_or("title"),
+            page.unwrap_or(1),
+            page_size.unwrap_or(100),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn library_albums(
-    state: State<'_, AppState>,
+pub async fn library_albums(
+    app: AppHandle,
     query: Option<String>,
     sort: Option<String>,
     limit: Option<u32>,
     offset: Option<u32>,
 ) -> Result<Vec<AlbumSummary>, AppError> {
-    state.database.albums(
-        query.as_deref(),
-        sort.as_deref().unwrap_or("title"),
-        limit.unwrap_or(1_000),
-        offset.unwrap_or(0),
-    )
+    blocking(move || {
+        app.state::<AppState>().database.albums(
+            query.as_deref(),
+            sort.as_deref().unwrap_or("title"),
+            limit.unwrap_or(1_000),
+            offset.unwrap_or(0),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn library_album(state: State<'_, AppState>, id: String) -> Result<AlbumDetails, AppError> {
-    state.database.album(&id)
+pub async fn library_album(app: AppHandle, id: String) -> Result<AlbumDetails, AppError> {
+    blocking(move || app.state::<AppState>().database.album(&id)).await
 }
 
 #[tauri::command]
-pub fn library_artists(
-    state: State<'_, AppState>,
+pub async fn library_artists(
+    app: AppHandle,
     query: Option<String>,
     sort: Option<String>,
     limit: Option<u32>,
     offset: Option<u32>,
 ) -> Result<Vec<ArtistSummary>, AppError> {
-    state.database.artists(
-        query.as_deref(),
-        sort.as_deref().unwrap_or("name"),
-        limit.unwrap_or(1_000),
-        offset.unwrap_or(0),
-    )
+    blocking(move || {
+        app.state::<AppState>().database.artists(
+            query.as_deref(),
+            sort.as_deref().unwrap_or("name"),
+            limit.unwrap_or(1_000),
+            offset.unwrap_or(0),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn library_artist(state: State<'_, AppState>, id: String) -> Result<ArtistDetails, AppError> {
-    state.database.artist(&id)
+pub async fn library_artist(app: AppHandle, id: String) -> Result<ArtistDetails, AppError> {
+    blocking(move || app.state::<AppState>().database.artist(&id)).await
 }
 
 #[tauri::command]
-pub fn library_add_folder(
-    state: State<'_, AppState>,
+pub async fn library_add_folder(
+    app: AppHandle,
     path: String,
 ) -> Result<Vec<LibraryFolder>, AppError> {
-    let path = PathBuf::from(path.trim());
-    if !path.is_absolute() {
-        return Err(AppError::invalid_input("Choose an absolute folder path"));
-    }
-    let path = crate::util::fs::simplify(path.canonicalize()?);
-    if !path.is_dir() {
-        return Err(AppError::invalid_input(
-            "The selected library path is not a folder",
-        ));
-    }
-    state.database.add_folder(&path.to_string_lossy())?;
-    state.database.folders()
+    blocking(move || {
+        let path = PathBuf::from(path.trim());
+        if !path.is_absolute() {
+            return Err(AppError::invalid_input("Choose an absolute folder path"));
+        }
+        let path = crate::util::fs::simplify(path.canonicalize()?);
+        if !path.is_dir() {
+            return Err(AppError::invalid_input(
+                "The selected library path is not a folder",
+            ));
+        }
+        let state = app.state::<AppState>();
+        state.database.add_folder(&path.to_string_lossy())?;
+        state.database.folders()
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn library_remove_folder(
-    state: State<'_, AppState>,
+pub async fn library_remove_folder(
+    app: AppHandle,
     path: String,
 ) -> Result<Vec<LibraryFolder>, AppError> {
-    state.database.remove_folder(path.trim())?;
-    state.database.folders()
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.database.remove_folder(path.trim())?;
+        state.database.folders()
+    })
+    .await
 }
 
 #[tauri::command]
@@ -314,15 +365,19 @@ pub fn library_scan_cancel(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn library_artwork(state: State<'_, AppState>, hash: String) -> Result<Vec<u8>, AppError> {
-    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(AppError::invalid_input("Invalid artwork identifier"));
-    }
-    Ok(std::fs::read(
-        state
-            .paths
-            .cache_dir
-            .join("artwork")
-            .join(format!("{hash}.webp")),
-    )?)
+pub async fn library_artwork(app: AppHandle, hash: String) -> Result<Vec<u8>, AppError> {
+    blocking(move || {
+        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(AppError::invalid_input("Invalid artwork identifier"));
+        }
+        let state = app.state::<AppState>();
+        Ok(std::fs::read(
+            state
+                .paths
+                .cache_dir
+                .join("artwork")
+                .join(format!("{hash}.webp")),
+        )?)
+    })
+    .await
 }

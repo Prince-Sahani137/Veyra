@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::player::blocking;
 use crate::events::PROVIDER_SPOTIFY_AUTH;
@@ -79,35 +79,39 @@ fn ytmusic_status(enabled: bool) -> ProviderStatus {
 /// Turns the bundled YouTube Music provider on or off. Other providers are enabled by
 /// saving a client ID, so they reject this command.
 #[tauri::command]
-pub fn provider_set_enabled(
-    state: State<'_, AppState>,
+pub async fn provider_set_enabled(
+    app: AppHandle,
     provider: String,
     enabled: bool,
 ) -> Result<(), AppError> {
-    let id = ProviderId::parse(&provider)?;
-    if id != ProviderId::YtMusic {
-        return Err(AppError::unsupported(
-            "Only YouTube Music uses an enable switch; other providers are enabled by adding a client ID.",
-        ));
-    }
-
-    #[cfg(feature = "ytmusic")]
-    {
-        if enabled && !crate::providers::ytmusic::YtMusicProvider::is_available() {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let id = ProviderId::parse(&provider)?;
+        if id != ProviderId::YtMusic {
             return Err(AppError::unsupported(
-                "The bundled yt-dlp executable is unavailable. Reinstall Veyra or install yt-dlp separately, then retry.",
+                "Only YouTube Music uses an enable switch; other providers are enabled by adding a client ID.",
             ));
         }
-        ProviderRegistry::new(state.database.clone()).set_enabled(id, enabled)
-    }
 
-    #[cfg(not(feature = "ytmusic"))]
-    {
-        let _ = (state, enabled);
-        Err(AppError::unsupported(
-            "This build does not include the YouTube Music provider.",
-        ))
-    }
+        #[cfg(feature = "ytmusic")]
+        {
+            if enabled && !crate::providers::ytmusic::YtMusicProvider::is_available() {
+                return Err(AppError::unsupported(
+                    "The bundled yt-dlp executable is unavailable. Reinstall Veyra or install yt-dlp separately, then retry.",
+                ));
+            }
+            ProviderRegistry::new(state.database.clone()).set_enabled(id, enabled)
+        }
+
+        #[cfg(not(feature = "ytmusic"))]
+        {
+            let _ = (state, enabled);
+            Err(AppError::unsupported(
+                "This build does not include the YouTube Music provider.",
+            ))
+        }
+    })
+    .await
 }
 
 /// List enabled providers from the registry, with their capabilities and connection status.
@@ -168,32 +172,36 @@ pub async fn provider_list(app: AppHandle) -> Result<ProviderOverview, AppError>
 
 /// Saves (or, when empty, clears) the user's own client ID.
 #[tauri::command]
-pub fn provider_set_client_id(
-    state: State<'_, AppState>,
+pub async fn provider_set_client_id(
+    app: AppHandle,
     provider: String,
     client_id: String,
 ) -> Result<(), AppError> {
-    let id = ProviderId::parse(&provider)?;
-    match id {
-        ProviderId::Jamendo => {
-            if client_id.is_empty() {
-                state.database.delete_setting(id.as_str())?;
-            } else {
-                crate::providers::jamendo::validate_client_id(&client_id)?;
-                state.database.set_setting(id.as_str(), &client_id)?;
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let id = ProviderId::parse(&provider)?;
+        match id {
+            ProviderId::Jamendo => {
+                if client_id.is_empty() {
+                    state.database.delete_setting(id.as_str())?;
+                } else {
+                    crate::providers::jamendo::validate_client_id(&client_id)?;
+                    state.database.set_setting(id.as_str(), &client_id)?;
+                }
             }
-        }
-        ProviderId::Spotify => {
-            if client_id.is_empty() {
-                state.database.delete_setting(id.as_str())?;
-            } else {
-                crate::providers::spotify::validate_client_id(&client_id)?;
-                state.database.set_setting(id.as_str(), &client_id)?;
+            ProviderId::Spotify => {
+                if client_id.is_empty() {
+                    state.database.delete_setting(id.as_str())?;
+                } else {
+                    crate::providers::spotify::validate_client_id(&client_id)?;
+                    state.database.set_setting(id.as_str(), &client_id)?;
+                }
             }
+            ProviderId::YtMusic => {}
         }
-        ProviderId::YtMusic => {}
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// Search one provider. Jamendo streams licensed audio; Spotify is metadata
@@ -260,15 +268,19 @@ struct DownloadProgressPayload {
 /// Starts resolving a YouTube Music stream in the background (row hover), so
 /// the click that follows plays without the multi-second wait. Never fails.
 #[tauri::command]
-pub fn provider_prefetch_stream(provider: String, id: String) {
-    #[cfg(feature = "ytmusic")]
-    if ProviderId::parse(&provider).is_ok_and(|parsed| parsed == ProviderId::YtMusic) {
-        if let Some(yt) = crate::providers::ytmusic::YtMusicProvider::detect() {
-            yt.prefetch_stream(&id);
+pub async fn provider_prefetch_stream(provider: String, id: String) {
+    let _ = blocking(move || {
+        #[cfg(feature = "ytmusic")]
+        if ProviderId::parse(&provider).is_ok_and(|parsed| parsed == ProviderId::YtMusic) {
+            if let Some(yt) = crate::providers::ytmusic::YtMusicProvider::detect() {
+                yt.prefetch_stream(&id);
+            }
         }
-    }
-    #[cfg(not(feature = "ytmusic"))]
-    let _ = (provider, id);
+        #[cfg(not(feature = "ytmusic"))]
+        let _ = (provider, id);
+        Ok(())
+    })
+    .await;
 }
 
 /// Fills artist and duration for the fast YouTube Music search rows.
@@ -465,6 +477,8 @@ pub struct YtdlpOptionsView {
     pub cookies_path: Option<String>,
     /// False in builds without the YouTube Music provider.
     pub supported: bool,
+    /// True when the in-app yt-dlp updater can replace the bundled copy.
+    pub updatable: bool,
 }
 
 /// One song the listener plays a lot; used to seed YouTube Music radios.
@@ -528,37 +542,79 @@ fn validate_cookies_file(raw: &str) -> Result<std::path::PathBuf, AppError> {
 }
 
 #[tauri::command]
-pub fn provider_ytdlp_options(state: State<'_, AppState>) -> Result<YtdlpOptionsView, AppError> {
-    Ok(YtdlpOptionsView {
-        cookies_path: state
-            .database
-            .setting(YTDLP_COOKIES_KEY)?
-            .filter(|path| !path.is_empty()),
-        supported: cfg!(feature = "ytmusic"),
+pub async fn provider_ytdlp_options(app: AppHandle) -> Result<YtdlpOptionsView, AppError> {
+    blocking(move || {
+        Ok(YtdlpOptionsView {
+            cookies_path: app
+                .state::<AppState>()
+                .database
+                .setting(YTDLP_COOKIES_KEY)?
+                .filter(|path| !path.is_empty()),
+            supported: cfg!(feature = "ytmusic"),
+            updatable: cfg!(all(feature = "ytmusic", not(target_os = "android"))),
+        })
     })
+    .await
+}
+
+/// Downloads the latest official yt-dlp release, checks its SHA-256 against the
+/// release's checksum file, and stores it in the user data directory where it
+/// takes priority over the bundled sidecar. Returns the installed version.
+#[tauri::command]
+pub async fn provider_ytdlp_update() -> Result<String, AppError> {
+    blocking(|| {
+        #[cfg(all(feature = "ytmusic", not(target_os = "android")))]
+        {
+            crate::providers::ytmusic::update_ytdlp()
+        }
+        #[cfg(all(feature = "ytmusic", target_os = "android"))]
+        {
+            Err(AppError::unsupported(
+                "Android updates yt-dlp with the app.",
+            ))
+        }
+        #[cfg(not(feature = "ytmusic"))]
+        {
+            Err(AppError::unsupported(
+                "This build does not include the YouTube Music provider.",
+            ))
+        }
+    })
+    .await
 }
 
 /// Saves (or clears, when `None`) the cookies file yt-dlp should use.
 #[tauri::command]
-pub fn provider_set_ytdlp_options(
-    state: State<'_, AppState>,
+pub async fn provider_set_ytdlp_options(
+    app: AppHandle,
     cookies_path: Option<String>,
 ) -> Result<YtdlpOptionsView, AppError> {
-    let path = cookies_path
-        .map(|path| path.trim().to_owned())
-        .filter(|path| !path.is_empty());
-    match path {
-        Some(path) => {
-            let valid = validate_cookies_file(&path)?;
-            state
-                .database
-                .set_setting(YTDLP_COOKIES_KEY, &valid.to_string_lossy())?;
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let path = cookies_path
+            .map(|path| path.trim().to_owned())
+            .filter(|path| !path.is_empty());
+        match path {
+            Some(path) => {
+                let valid = validate_cookies_file(&path)?;
+                state
+                    .database
+                    .set_setting(YTDLP_COOKIES_KEY, &valid.to_string_lossy())?;
+            }
+            None => state.database.delete_setting(YTDLP_COOKIES_KEY)?,
         }
-        None => state.database.delete_setting(YTDLP_COOKIES_KEY)?,
-    }
-    #[cfg(feature = "ytmusic")]
-    load_ytdlp_options(&state);
-    provider_ytdlp_options(state)
+        #[cfg(feature = "ytmusic")]
+        load_ytdlp_options(&state);
+        Ok(YtdlpOptionsView {
+            cookies_path: state
+                .database
+                .setting(YTDLP_COOKIES_KEY)?
+                .filter(|path| !path.is_empty()),
+            supported: cfg!(feature = "ytmusic"),
+            updatable: cfg!(all(feature = "ytmusic", not(target_os = "android"))),
+        })
+    })
+    .await
 }
 
 /// "Made for you" rows from YouTube Music: a song radio for each seed plus the

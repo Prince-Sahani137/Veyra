@@ -26,10 +26,10 @@ impl Database {
             (!pattern.is_empty()).then_some(pattern)
         }) {
             Some(pattern) => (
-                "JOIN tracks_fts ON tracks_fts.rowid = t.rowid WHERE tracks_fts MATCH ?1",
+                "JOIN tracks_fts ON tracks_fts.rowid = t.rowid WHERE tracks_fts MATCH ?1 AND t.missing_since IS NULL",
                 Some(pattern),
             ),
-            None => ("", None),
+            None => ("WHERE t.missing_since IS NULL", None),
         };
         let order = match sort {
             "year" => {
@@ -40,7 +40,7 @@ impl Database {
             _ => "t.album COLLATE NOCASE, t.album_artist COLLATE NOCASE",
         };
         let sql = format!("SELECT {ALBUM_COLUMNS} FROM tracks t {predicate} GROUP BY t.album_artist, t.album ORDER BY {order} LIMIT ?2 OFFSET ?3");
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let mut statement = db.prepare(&sql)?;
             let mut rows = if let Some(pattern) = pattern {
                 statement.query(params![pattern, limit.min(10_000), offset])?
@@ -60,14 +60,14 @@ impl Database {
     }
 
     pub fn album(&self, id: &str) -> Result<AlbumDetails, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let (artist, album) = decode_album_id(id)?;
-            let mut statement = db.prepare(&format!("SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.album_artist = ?1 AND t.album = ?2 ORDER BY t.disc_number, t.track_number, t.title COLLATE NOCASE, t.id"))?;
+            let mut statement = db.prepare(&format!("SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.album_artist = ?1 AND t.album = ?2 AND t.missing_since IS NULL ORDER BY t.disc_number, t.track_number, t.title COLLATE NOCASE, t.id"))?;
             let tracks = statement.query_map(params![artist, album], map_track)?.collect::<Result<Vec<_>, _>>()?;
             if tracks.is_empty() {
                 return Err(AppError::not_found("Album not found"));
             }
-            let summary = db.query_row(&format!("SELECT {ALBUM_COLUMNS} FROM tracks t WHERE t.album_artist = ?1 AND t.album = ?2 GROUP BY t.album_artist, t.album"), params![artist, album], map_album)?;
+            let summary = db.query_row(&format!("SELECT {ALBUM_COLUMNS} FROM tracks t WHERE t.album_artist = ?1 AND t.album = ?2 AND t.missing_since IS NULL GROUP BY t.album_artist, t.album"), params![artist, album], map_album)?;
             Ok(AlbumDetails { album: summary, tracks })
         })
     }
@@ -84,18 +84,18 @@ impl Database {
             (!pattern.is_empty()).then_some(pattern)
         }) {
             Some(pattern) => (
-                "JOIN tracks_fts ON tracks_fts.rowid = t.rowid WHERE tracks_fts MATCH ?1",
+                "JOIN tracks_fts ON tracks_fts.rowid = t.rowid WHERE tracks_fts MATCH ?1 AND t.missing_since IS NULL",
                 Some(pattern),
             ),
-            None => ("", None),
+            None => ("WHERE t.missing_since IS NULL", None),
         };
         let order = match sort {
             "recent" => "added_at DESC, t.artist COLLATE NOCASE",
             "albums" => "album_count DESC, t.artist COLLATE NOCASE",
             _ => "t.artist COLLATE NOCASE",
         };
-        let sql = format!("SELECT t.artist, (SELECT artwork_hash FROM tracks art WHERE art.artist = t.artist AND art.artwork_hash IS NOT NULL ORDER BY art.added_at, art.id LIMIT 1), COUNT(*), COUNT(DISTINCT t.album_artist || char(31) || t.album), MIN(t.added_at) AS added_at FROM tracks t {predicate} GROUP BY t.artist ORDER BY {order} LIMIT ?2 OFFSET ?3");
-        self.with_connection(|db| {
+        let sql = format!("SELECT t.artist, (SELECT artwork_hash FROM tracks art WHERE art.artist = t.artist AND art.artwork_hash IS NOT NULL AND art.missing_since IS NULL ORDER BY art.added_at, art.id LIMIT 1), COUNT(*), COUNT(DISTINCT t.album_artist || char(31) || t.album), MIN(t.added_at) AS added_at FROM tracks t {predicate} GROUP BY t.artist ORDER BY {order} LIMIT ?2 OFFSET ?3");
+        self.with_read_connection(|db| {
             let mut statement = db.prepare(&sql)?;
             let mut rows = if let Some(pattern) = pattern {
                 statement.query(params![pattern, limit.min(10_000), offset])?
@@ -125,8 +125,8 @@ impl Database {
 
     pub fn artist(&self, id: &str) -> Result<ArtistDetails, AppError> {
         let name = decode_artist_id(id)?;
-        self.with_connection(|db| {
-            let summary = db.query_row("SELECT t.artist, (SELECT artwork_hash FROM tracks art WHERE art.artist = t.artist AND art.artwork_hash IS NOT NULL ORDER BY art.added_at, art.id LIMIT 1), COUNT(*), COUNT(DISTINCT t.album_artist || char(31) || t.album) FROM tracks t WHERE t.artist = ?1 GROUP BY t.artist", [name], |row| {
+        self.with_read_connection(|db| {
+            let summary = db.query_row("SELECT t.artist, (SELECT artwork_hash FROM tracks art WHERE art.artist = t.artist AND art.artwork_hash IS NOT NULL AND art.missing_since IS NULL ORDER BY art.added_at, art.id LIMIT 1), COUNT(*), COUNT(DISTINCT t.album_artist || char(31) || t.album) FROM tracks t WHERE t.artist = ?1 AND t.missing_since IS NULL GROUP BY t.artist", [name], |row| {
                 let artwork: Option<String> = row.get(1)?;
                 Ok(ArtistSummary {
                     id: artist_id(name),
@@ -141,16 +141,16 @@ impl Database {
                 error => error.into(),
             })?;
             let summary = ArtistSummary { genres: artist_genres(db, name)?, ..summary };
-            let mut statement = db.prepare(&format!("SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.artist = ?1 ORDER BY t.album COLLATE NOCASE, t.disc_number, t.track_number, t.title COLLATE NOCASE, t.id"))?;
+            let mut statement = db.prepare(&format!("SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.artist = ?1 AND t.missing_since IS NULL ORDER BY t.album COLLATE NOCASE, t.disc_number, t.track_number, t.title COLLATE NOCASE, t.id"))?;
             let tracks = statement.query_map([name], map_track)?.collect::<Result<Vec<_>, _>>()?;
-            let mut albums = db.prepare(&format!("SELECT {ALBUM_COLUMNS} FROM tracks t WHERE t.artist = ?1 GROUP BY t.album_artist, t.album ORDER BY t.album COLLATE NOCASE"))?;
+            let mut albums = db.prepare(&format!("SELECT {ALBUM_COLUMNS} FROM tracks t WHERE t.artist = ?1 AND t.missing_since IS NULL GROUP BY t.album_artist, t.album ORDER BY t.album COLLATE NOCASE"))?;
             let albums = albums.query_map([name], map_album)?.collect::<Result<Vec<_>, _>>()?;
             Ok(ArtistDetails { artist: summary, tracks, albums })
         })
     }
 }
 
-const ALBUM_COLUMNS: &str = "t.album, t.album_artist, MIN(t.year) AS year, MIN(t.genre) AS genre, (SELECT artwork_hash FROM tracks art WHERE art.album_artist = t.album_artist AND art.album = t.album AND art.artwork_hash IS NOT NULL ORDER BY art.added_at, art.id LIMIT 1), MIN(t.added_at) AS added_at, COUNT(*), COALESCE(SUM(t.duration_ms), 0)";
+const ALBUM_COLUMNS: &str = "t.album, t.album_artist, MIN(t.year) AS year, MIN(t.genre) AS genre, (SELECT artwork_hash FROM tracks art WHERE art.album_artist = t.album_artist AND art.album = t.album AND art.artwork_hash IS NOT NULL AND art.missing_since IS NULL ORDER BY art.added_at, art.id LIMIT 1), MIN(t.added_at) AS added_at, COUNT(*), COALESCE(SUM(t.duration_ms), 0)";
 
 fn map_album(row: &rusqlite::Row<'_>) -> rusqlite::Result<AlbumSummary> {
     let title: String = row.get(0)?;
@@ -171,7 +171,7 @@ fn map_album(row: &rusqlite::Row<'_>) -> rusqlite::Result<AlbumSummary> {
 }
 
 fn artist_genres(db: &Connection, name: &str) -> rusqlite::Result<Vec<String>> {
-    let mut statement = db.prepare("SELECT DISTINCT genre FROM tracks WHERE artist = ?1 AND genre IS NOT NULL AND genre != '' ORDER BY genre COLLATE NOCASE")?;
+    let mut statement = db.prepare("SELECT DISTINCT genre FROM tracks WHERE artist = ?1 AND missing_since IS NULL AND genre IS NOT NULL AND genre != '' ORDER BY genre COLLATE NOCASE")?;
     let rows = statement.query_map([name], |row| row.get(0))?;
     rows.collect()
 }

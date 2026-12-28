@@ -24,6 +24,8 @@ export const providers = {
   /** yt-dlp settings (cookies file for the "confirm you're not a bot" check). */
   ytdlpOptions: () => call("provider_ytdlp_options"),
   setYtdlpOptions: (cookiesPath: string | null) => call("provider_set_ytdlp_options", { cookiesPath }),
+  /** Downloads the latest official yt-dlp, verifies its SHA-256 and installs it for this user. */
+  updateYtdlp: () => call("provider_ytdlp_update"),
   /** YouTube Music radios for the given songs plus its home carousels. */
   discover: (seeds: DiscoverSeed[]) => call("provider_discover", { seeds }),
   spotify: {

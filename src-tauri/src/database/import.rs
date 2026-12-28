@@ -108,7 +108,7 @@ impl Database {
 
     /// Rows for a playlist, matched and unmatched, in import order.
     pub fn imported_items(&self, playlist_id: &str) -> Result<Vec<ImportedItem>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let mut statement = db.prepare(
                 "SELECT id, playlist_id, position, source, source_ref, title, artist, album, isrc, duration_ms, resolved_kind, resolved_ref
                  FROM imported_items WHERE playlist_id = ?1 ORDER BY position, id",
@@ -180,7 +180,7 @@ impl Database {
         &self,
         playlist_id: &str,
     ) -> Result<Option<(String, String, Option<String>)>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             Ok(db
                 .query_row(
                     "SELECT source, source_ref, snapshot_id FROM playlists WHERE id = ?1 AND source_ref IS NOT NULL",

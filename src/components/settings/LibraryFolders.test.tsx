@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +18,7 @@ vi.mock("@/services/library", () => ({
     folders: vi.fn(),
     addFolder: vi.fn(),
     scanStart: vi.fn(),
+    removeFolder: vi.fn(),
   },
 }));
 vi.mock("@/services/events", () => ({
@@ -41,6 +42,7 @@ describe("LibraryFolders folder picker", () => {
     vi.mocked(libraryService.folders).mockResolvedValue([]);
     vi.mocked(libraryService.addFolder).mockResolvedValue([]);
     vi.mocked(libraryService.scanStart).mockResolvedValue(null);
+    vi.mocked(libraryService.removeFolder).mockReset();
     useToastStore.setState({ message: null });
   });
 
@@ -110,6 +112,28 @@ describe("LibraryFolders folder picker", () => {
     expect(libraryService.scanStart).toHaveBeenCalledWith("/srv/music");
   });
 
+  it("asks for confirmation before removing a folder and its tracks", async () => {
+    const user = userEvent.setup();
+    vi.mocked(libraryService.folders).mockResolvedValue([
+      { path: "/music", trackCount: 12, lastScanAt: "1", status: "ready" },
+    ]);
+    renderFolders();
+
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+
+    expect(screen.getByRole("dialog", { name: "Remove this folder?" })).toBeInTheDocument();
+    expect(screen.getByText(/12 tracks from this folder will be removed from Veyra, including likes and playlist entries/)).toBeInTheDocument();
+    expect(libraryService.removeFolder).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Remove this folder?" })).not.toBeInTheDocument());
+    expect(libraryService.removeFolder).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Remove folder" }));
+    expect(libraryService.removeFolder).toHaveBeenCalledWith("/music");
+  });
+
   it("does not expose native scanning controls in the browser demo", () => {
     vi.unstubAllGlobals();
     vi.stubEnv("VITE_DEMO_MODE", "true");
@@ -152,5 +176,14 @@ describe("LibraryFolders folder picker", () => {
 
     expect(screen.getByText("Scan complete: 176 tracks")).toBeInTheDocument();
     expect(screen.queryByText(/No playable audio files were found/)).not.toBeInTheDocument();
+  });
+
+  it("explains Android unsupported folders instead of showing broken controls", () => {
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 15) Mobile" });
+    renderFolders();
+
+    expect(screen.getByText(/Local music folders are not available on Android yet/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Choose music folder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Music folder absolute path" })).not.toBeInTheDocument();
   });
 });

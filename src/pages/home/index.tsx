@@ -155,8 +155,12 @@ function ArtistSpotlight({
 
 export function HomePage() {
   const mobile = useMediaQuery("(max-width: 767px)");
-  // Phones only need recent signals for the mobile home; desktop keeps the full catalogue.
-  const catalogue = useLocalCatalogue({ sort: "recent", pageSize: mobile ? 500 : 10_000 });
+  // Home only needs a recent sample for its shelves; full counts come from stats.
+  const catalogue = useLocalCatalogue({ sort: "recent", pageSize: mobile ? 300 : 500 });
+  const stats = useQuery({
+    queryKey: libraryKeys.stats(),
+    queryFn: () => libraryService.stats(),
+  });
   const albums = useQuery({
     queryKey: [...libraryKeys.albums(), "home"],
     queryFn: () => libraryService.albums({ sort: "recent", limit: 24 }),
@@ -344,9 +348,9 @@ export function HomePage() {
               <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-5">
                 <QuickAccessTile to="/stats" label="Most Played" detail={`${tracks.filter((track) => track.playCount > 0).length} tracks`} icon={Flame} />
                 <QuickAccessTile to="/liked" label="Liked Songs" detail={`${likedTrackIds.length + onlineLikes.length} saved`} icon={Heart} artworkUrl={likedCover} />
-                <QuickAccessTile to="/library" label="Library" detail={`${tracks.length} tracks`} icon={Library} />
-                <QuickAccessTile to="/albums" label="Albums" detail={`${albums.data?.length ?? 0} albums`} icon={Disc3} />
-                <QuickAccessTile to="/artists" label="Artists" detail={`${artists.data?.length ?? 0} artists`} icon={Users} />
+                <QuickAccessTile to="/library" label="Library" detail={`${stats.data?.tracks ?? tracks.length} tracks`} icon={Library} />
+                <QuickAccessTile to="/albums" label="Albums" detail={`${stats.data?.albums ?? albums.data?.length ?? 0} albums`} icon={Disc3} />
+                <QuickAccessTile to="/artists" label="Artists" detail={`${stats.data?.artists ?? artists.data?.length ?? 0} artists`} icon={Users} />
               </div>
             </HomeSection>
 

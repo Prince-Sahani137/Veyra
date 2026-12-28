@@ -292,11 +292,16 @@ pub fn import_cancel(state: State<'_, AppState>) -> bool {
 
 /// Stored rows for a playlist, including unmatched ones.
 #[tauri::command]
-pub fn import_playlist_items(
-    state: State<'_, AppState>,
+pub async fn import_playlist_items(
+    app: AppHandle,
     playlist_id: String,
 ) -> Result<Vec<ImportedItem>, AppError> {
-    state.database.imported_items(&playlist_id)
+    blocking(move || {
+        app.state::<AppState>()
+            .database
+            .imported_items(&playlist_id)
+    })
+    .await
 }
 
 /// Run matching again for an imported playlist after the library changed.

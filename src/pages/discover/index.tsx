@@ -35,7 +35,7 @@ const EMPTY_HISTORY: PlayHistoryEntry[] = [];
  * back into the library's forgotten corners.
  */
 export function DiscoverPage() {
-  const catalogue = useLocalCatalogue({ sort: "recent", pageSize: 10_000 });
+  const catalogue = useLocalCatalogue({ sort: "recent", pageSize: 500 });
   const history = useQuery({
     queryKey: libraryKeys.history(),
     queryFn: () => historyService.played(),

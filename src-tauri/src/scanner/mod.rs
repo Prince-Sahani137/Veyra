@@ -31,7 +31,7 @@ const MAX_ARTWORK_EDGE: u32 = 640;
 const EXISTS_TRACK_SQL: &str = "SELECT EXISTS(SELECT 1 FROM tracks WHERE path = ?1)";
 const UPSERT_TRACK_SQL: &str = r#"INSERT INTO tracks(id, path, folder_path, file_size, modified_ns, title, artist, album, album_artist, track_number, disc_number, year, genre, duration_ms, artwork_hash, added_at, updated_at)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
-    ON CONFLICT(path) DO UPDATE SET file_size=excluded.file_size, modified_ns=excluded.modified_ns, title=excluded.title, artist=excluded.artist, album=excluded.album, album_artist=excluded.album_artist, track_number=excluded.track_number, disc_number=excluded.disc_number, year=excluded.year, genre=excluded.genre, duration_ms=excluded.duration_ms, artwork_hash=excluded.artwork_hash, updated_at=excluded.updated_at"#;
+    ON CONFLICT(path) DO UPDATE SET file_size=excluded.file_size, modified_ns=excluded.modified_ns, title=excluded.title, artist=excluded.artist, album=excluded.album, album_artist=excluded.album_artist, track_number=excluded.track_number, disc_number=excluded.disc_number, year=excluded.year, genre=excluded.genre, duration_ms=excluded.duration_ms, artwork_hash=excluded.artwork_hash, updated_at=excluded.updated_at, missing_since=NULL"#;
 const UPSERT_ARTWORK_SQL: &str = "INSERT INTO artwork_cache(hash, path, width, height, mime_type, byte_size, last_used_at) VALUES (?1, ?2, ?3, ?4, 'image/webp', ?5, ?6) ON CONFLICT(hash) DO UPDATE SET path = excluded.path, width = excluded.width, height = excluded.height, mime_type = excluded.mime_type, byte_size = excluded.byte_size, last_used_at = excluded.last_used_at";
 
 #[derive(Default)]
@@ -340,14 +340,22 @@ fn write_scanned_file(
     Ok(!existed)
 }
 
-fn prefetch_existing(db: &Database, root: &str) -> Result<HashMap<String, (i64, i64)>, AppError> {
+fn prefetch_existing(
+    db: &Database,
+    root: &str,
+) -> Result<HashMap<String, (i64, i64, bool)>, AppError> {
     db.with_connection(|connection| {
-        let mut statement = connection
-            .prepare("SELECT path, file_size, modified_ns FROM tracks WHERE folder_path = ?1")?;
+        let mut statement = connection.prepare(
+            "SELECT path, file_size, modified_ns, missing_since IS NOT NULL FROM tracks WHERE folder_path = ?1",
+        )?;
         let rows = statement.query_map([root], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?),
+                (
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, bool>(3)?,
+                ),
             ))
         })?;
         let mut existing = HashMap::new();
@@ -397,6 +405,7 @@ pub fn scan_folder(
     // Enumerate the folder once. The previous implementation walked the whole
     // tree once just to count files and then again to scan them.
     let mut files: Vec<PathBuf> = Vec::new();
+    let mut walk_errors = 0u64;
     for entry in WalkDir::new(&root)
         .follow_links(false)
         .into_iter()
@@ -408,7 +417,10 @@ pub fn scan_folder(
                     files.push(entry.into_path());
                 }
             }
-            Err(_) => report.errors += 1,
+            Err(_) => {
+                report.errors += 1;
+                walk_errors += 1;
+            }
         }
     }
     let total = files.len() as u64;
@@ -422,6 +434,7 @@ pub fn scan_folder(
 
     let existing = prefetch_existing(db, &root_string)?;
     let mut seen = HashSet::with_capacity(files.len());
+    let mut restored = Vec::new();
     let mut pending: Vec<PendingFile> = Vec::new();
     for path in files {
         if cancel.load(Ordering::Acquire) {
@@ -430,6 +443,12 @@ pub fn scan_folder(
         }
         let path_string = path.to_string_lossy().to_string();
         seen.insert(path_string.clone());
+        if existing
+            .get(&path_string)
+            .is_some_and(|(_, _, missing)| *missing)
+        {
+            restored.push(path_string.clone());
+        }
         let metadata = match std::fs::metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {
@@ -448,7 +467,10 @@ pub fn scan_folder(
                 continue;
             }
         };
-        if existing.get(&path_string) == Some(&(file_size, modified_ns)) {
+        if existing
+            .get(&path_string)
+            .is_some_and(|(size, modified, _)| *size == file_size && *modified == modified_ns)
+        {
             report.scanned += 1;
             report.updated += 1;
             // A warm rescan is one stat per file; avoid flooding the UI with
@@ -581,21 +603,39 @@ pub fn scan_folder(
     }
 
     if !report.cancelled {
-        let missing: Vec<String> = existing
-            .keys()
-            .filter(|path| !seen.contains(*path))
-            .cloned()
-            .collect();
+        // An incomplete walk cannot tell absent files from unreadable folders.
+        // Keep the previous state instead of hiding a whole library by mistake.
+        let can_mark_missing = walk_errors == 0;
+        let missing: Vec<String> = if can_mark_missing {
+            existing
+                .keys()
+                .filter(|path| !seen.contains(*path))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let timestamp = crate::database::timestamp();
         report.removed = db.with_connection(|connection| {
             let transaction = connection.transaction()?;
             {
-                let mut statement = transaction.prepare("DELETE FROM tracks WHERE path = ?1")?;
-                for path in &missing {
-                    statement.execute([path])?;
+                let mut clear = transaction
+                    .prepare("UPDATE tracks SET missing_since = NULL WHERE path = ?1 AND missing_since IS NOT NULL")?;
+                for path in &restored {
+                    clear.execute([path])?;
                 }
+                let mut mark = transaction.prepare(
+                    "UPDATE tracks SET missing_since = ?2 WHERE path = ?1 AND missing_since IS NULL",
+                )?;
+                let mut marked = 0u64;
+                for path in &missing {
+                    marked += mark.execute(rusqlite::params![path, timestamp])? as u64;
+                }
+                drop(clear);
+                drop(mark);
+                transaction.commit()?;
+                Ok(marked)
             }
-            transaction.commit()?;
-            Ok(missing.len() as u64)
         })?;
     }
 
@@ -686,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn scans_a_wav_fixture_idempotently_and_removes_deleted_tracks() {
+    fn scans_a_wav_fixture_idempotently_and_preserves_missing_tracks() {
         let directory = tempfile::tempdir().expect("fixture directory");
         let music = directory.path().join("music");
         std::fs::create_dir(&music).expect("music directory");
@@ -708,7 +748,7 @@ mod tests {
         bytes.extend_from_slice(b"data");
         bytes.extend_from_slice(&data_size.to_le_bytes());
         bytes.resize((44 + data_size) as usize, 0);
-        std::fs::write(&wav, bytes).expect("WAV fixture");
+        std::fs::write(&wav, &bytes).expect("WAV fixture");
         let database = Database::in_memory().expect("database");
         let cancel = AtomicBool::new(false);
         let first =
@@ -719,15 +759,50 @@ mod tests {
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].title, "silent fixture");
         assert_eq!(tracks[0].duration_ms, 1_000);
+        assert!(database.toggle_liked_track(&tracks[0].id).expect("like"));
+        let playlist = database
+            .create_playlist("Keep", "")
+            .expect("create playlist");
+        database
+            .add_playlist_track(&playlist.id, &tracks[0].id)
+            .expect("playlist entry");
         let second =
             scan_folder(&database, &music, directory.path(), &cancel, |_| {}).expect("second scan");
         assert_eq!(second.inserted, 0);
         assert_eq!(database.stats().expect("stats").tracks, 1);
-        std::fs::remove_file(wav).expect("remove fixture");
+        std::fs::remove_file(&wav).expect("remove fixture");
         let third =
             scan_folder(&database, &music, directory.path(), &cancel, |_| {}).expect("third scan");
         assert_eq!(third.removed, 1);
         assert_eq!(database.stats().expect("stats").tracks, 0);
+        assert!(database
+            .list_tracks(None, "title", 1, 10)
+            .expect("tracks")
+            .is_empty());
+        let folder = &database.folders().expect("folders")[0];
+        assert_eq!(folder.track_count, 0);
+        let like_count: i64 = database
+            .with_connection(|db| {
+                Ok(db.query_row("SELECT COUNT(*) FROM liked_tracks", [], |row| row.get(0))?)
+            })
+            .expect("like count");
+        assert_eq!(like_count, 1);
+        assert_eq!(
+            database.playlists().expect("playlists")[0].track_ids,
+            vec![tracks[0].id.clone()]
+        );
+        std::fs::write(&wav, &bytes).expect("restore fixture");
+        let fourth =
+            scan_folder(&database, &music, directory.path(), &cancel, |_| {}).expect("fourth scan");
+        assert_eq!(fourth.removed, 0);
+        assert_eq!(database.stats().expect("stats").tracks, 1);
+        let restored = database.liked_tracks().expect("restored like");
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].id, tracks[0].id);
+        assert_eq!(
+            database.playlists().expect("playlists")[0].track_ids,
+            vec![tracks[0].id.clone()]
+        );
     }
 
     #[test]

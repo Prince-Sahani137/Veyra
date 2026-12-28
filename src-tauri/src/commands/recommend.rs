@@ -6,7 +6,7 @@
 
 use std::sync::atomic::Ordering;
 
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::events::RECOMMEND_UPDATED;
 use crate::models::recommend::{RecommendStatus, Shelves};
@@ -107,23 +107,23 @@ fn spawn_refresh(app: AppHandle) {
 
 #[tauri::command]
 pub async fn recommend_shelves(app: AppHandle) -> Result<Shelves, AppError> {
-    let cached = {
-        let state = app.state::<AppState>();
-        state.database.recommendation_cache_get()?
-    };
-    match cached {
-        Some((generated_at, shelves)) => {
-            if now_secs() - generated_at > STALE_SECS {
-                spawn_refresh(app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let cached = app
+            .state::<AppState>()
+            .database
+            .recommendation_cache_get()?;
+        match cached {
+            Some((generated_at, shelves)) => {
+                if now_secs() - generated_at > STALE_SECS {
+                    spawn_refresh(app);
+                }
+                Ok(shelves)
             }
-            Ok(shelves)
+            None => refresh_sync(&app),
         }
-        None => tauri::async_runtime::spawn_blocking(move || refresh_sync(&app))
-            .await
-            .map_err(|error| {
-                AppError::internal(format!("Recommendation worker failed: {error}"))
-            })?,
-    }
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("Recommendation worker failed: {error}")))?
 }
 
 #[tauri::command]
@@ -148,7 +148,8 @@ pub async fn recommend_refresh(app: AppHandle, force: bool) -> Result<RecommendS
 }
 
 #[tauri::command]
-pub fn recommend_status(state: State<'_, AppState>) -> RecommendStatus {
+pub async fn recommend_status(app: AppHandle) -> RecommendStatus {
+    let state = app.state::<AppState>();
     recommend::status(
         &state.database,
         state.recommendations_refreshing.load(Ordering::Acquire),
@@ -156,27 +157,40 @@ pub fn recommend_status(state: State<'_, AppState>) -> RecommendStatus {
 }
 
 #[tauri::command]
-pub fn recommend_set_mode(
-    state: State<'_, AppState>,
-    mode: String,
-) -> Result<RecommendStatus, AppError> {
-    recommend::set_mode(&state.database, &mode)?;
-    // The cached shelves were built for the previous mode.
-    state.database.recommendation_cache_clear()?;
-    Ok(recommend::status(&state.database, false))
+pub async fn recommend_set_mode(app: AppHandle, mode: String) -> Result<RecommendStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        recommend::set_mode(&state.database, &mode)?;
+        // The cached shelves were built for the previous mode.
+        state.database.recommendation_cache_clear()?;
+        Ok(recommend::status(&state.database, false))
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("Recommendation worker failed: {error}")))?
 }
 
 #[tauri::command]
-pub fn recommend_set_lastfm_key(
-    state: State<'_, AppState>,
+pub async fn recommend_set_lastfm_key(
+    app: AppHandle,
     key: Option<String>,
 ) -> Result<RecommendStatus, AppError> {
-    recommend::set_lastfm_key(&state.database, key.as_deref())?;
-    state.database.recommendation_cache_clear()?;
-    Ok(recommend::status(&state.database, false))
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        recommend::set_lastfm_key(&state.database, key.as_deref())?;
+        state.database.recommendation_cache_clear()?;
+        Ok(recommend::status(&state.database, false))
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("Recommendation worker failed: {error}")))?
 }
 
 #[tauri::command]
-pub fn recommend_clear_cache(state: State<'_, AppState>) -> Result<(), AppError> {
-    state.database.recommendation_cache_clear()
+pub async fn recommend_clear_cache(app: AppHandle) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>()
+            .database
+            .recommendation_cache_clear()
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("Recommendation worker failed: {error}")))?
 }

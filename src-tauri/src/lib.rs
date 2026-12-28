@@ -54,53 +54,64 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .register_uri_scheme_protocol("veyra", |context, request| {
+        .register_asynchronous_uri_scheme_protocol("veyra", |context, request, responder| {
             if request.uri().path() == commands::DESKTOP_WALLPAPER_PATH {
-                return commands::desktop_wallpaper_response();
+                responder.respond(commands::desktop_wallpaper_response());
+                return;
             }
             let hash = request
                 .uri()
                 .path()
                 .trim_start_matches("/artwork/")
-                .trim_start_matches('/');
+                .trim_start_matches('/')
+                .to_owned();
             let valid = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
             if !valid {
-                return tauri::http::Response::builder()
-                    .status(400)
-                    .body(Vec::new())
-                    .expect("bad artwork response");
+                responder.respond(
+                    tauri::http::Response::builder()
+                        .status(400)
+                        .body(Vec::new())
+                        .expect("bad artwork response"),
+                );
+                return;
             }
-            let state = context.app_handle().state::<state::AppState>();
-            let path = state
-                .database
-                .artwork_path(hash)
-                .ok()
-                .flatten()
-                .filter(|path| {
-                    std::path::Path::new(path)
-                        .file_name()
-                        .is_some_and(|name| name == std::ffi::OsStr::new(&format!("{hash}.webp")))
-                })
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| {
-                    state
-                        .paths
-                        .cache_dir
-                        .join("artwork")
-                        .join(format!("{hash}.webp"))
-                });
-            match std::fs::read(path) {
-                Ok(body) => tauri::http::Response::builder()
-                    .status(200)
-                    .header("Content-Type", "image/webp")
-                    .header("Cache-Control", "public, max-age=31536000, immutable")
-                    .body(body)
-                    .expect("artwork response"),
-                Err(_) => tauri::http::Response::builder()
-                    .status(404)
-                    .body(Vec::new())
-                    .expect("missing artwork response"),
-            }
+            // The artwork database lookup and file read happen off the UI
+            // thread; only the response is handed back to WebKit/WebView2.
+            let app = context.app_handle().clone();
+            std::thread::spawn(move || {
+                let state = app.state::<state::AppState>();
+                let path = state
+                    .database
+                    .artwork_path(&hash)
+                    .ok()
+                    .flatten()
+                    .filter(|path| {
+                        std::path::Path::new(path).file_name().is_some_and(|name| {
+                            name == std::ffi::OsStr::new(&format!("{hash}.webp"))
+                        })
+                    })
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| {
+                        state
+                            .paths
+                            .cache_dir
+                            .join("artwork")
+                            .join(format!("{hash}.webp"))
+                    });
+                let response = match std::fs::read(path) {
+                    Ok(body) => tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", "image/webp")
+                        .header("Cache-Control", "public, max-age=31536000, immutable")
+                        .body(body)
+                        .expect("artwork response"),
+                    Err(_) => tauri::http::Response::builder()
+                        .status(404)
+                        .body(Vec::new())
+                        .expect("missing artwork response"),
+                };
+                responder.respond(response);
+            });
         });
 
     #[cfg(not(target_os = "android"))]
@@ -126,14 +137,13 @@ pub fn run() {
                 std::sync::Arc::clone(&state.database),
                 state.paths.cache_dir.clone(),
             );
-            // On Android a missing audio device must not stop the app from
-            // opening: playback commands report "engine not initialized".
-            #[cfg(target_os = "android")]
+            // A missing or busy audio device must not stop the app from opening
+            // on any platform: the library, settings and downloads stay usable
+            // and playback commands report "engine not initialized" until a
+            // device becomes available or the app restarts.
             if let Err(error) = engine_start {
                 tracing::error!(%error, "audio engine failed to start; playback disabled");
             }
-            #[cfg(not(target_os = "android"))]
-            engine_start?;
             #[cfg(feature = "ytmusic")]
             commands::load_ytdlp_options(&state);
             #[cfg(feature = "ytmusic")]
@@ -247,6 +257,7 @@ pub fn run() {
             commands::provider_set_enabled,
             commands::provider_ytdlp_options,
             commands::provider_set_ytdlp_options,
+            commands::provider_ytdlp_update,
             commands::provider_discover,
             commands::spotify_auth_start,
             commands::spotify_disconnect,

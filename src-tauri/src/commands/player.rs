@@ -342,8 +342,13 @@ fn with_ytmusic_fallback(mut playback: PlaybackTrack, track: &ProviderTrack) -> 
         if let Some(provider) = crate::providers::ytmusic::YtMusicProvider::detect() {
             let provider = std::sync::Arc::new(provider);
             let video_id = track.id.clone();
+            let decode_provider = std::sync::Arc::clone(&provider);
+            let decode_id = video_id.clone();
             playback = playback.with_decode_fallback(std::sync::Arc::new(move || {
-                provider.stream_url_opus(&video_id)
+                decode_provider.stream_url_opus(&decode_id)
+            }));
+            playback = playback.with_warm(std::sync::Arc::new(move || {
+                provider.prefetch_stream(&video_id);
             }));
         }
     }

@@ -227,6 +227,16 @@ INSERT OR IGNORE INTO providers(id, display_name, enabled, sort_order)
 VALUES ('ytmusic', 'YouTube Music', 1, 2);
 "#,
     ),
+    (
+        9,
+        r#"
+-- Tracks whose files are temporarily absent stay in the database so likes,
+-- playlists and play history keep their references. Normal listings hide
+-- them; a later scan clears the marker when the file returns.
+ALTER TABLE tracks ADD COLUMN missing_since TEXT;
+CREATE INDEX tracks_missing ON tracks(missing_since) WHERE missing_since IS NOT NULL;
+"#,
+    ),
 ];
 
 pub fn migrate(connection: &mut Connection) -> Result<(), AppError> {
@@ -252,7 +262,7 @@ mod tests {
         let version: u32 = db
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .expect("version");
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         db.execute_batch("INSERT INTO folders(path) VALUES ('/music'); INSERT INTO tracks(id, path, folder_path, file_size, modified_ns, title, artist, album, album_artist, added_at, updated_at) VALUES ('one', '/music/a.flac', '/music', 1, 1, 'A title', 'An artist', 'An album', 'An artist', 'now', 'now');").expect("track");
         let found: String = db
             .query_row(
@@ -361,7 +371,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
                 .expect("version"),
-            8
+            9
         );
     }
 
@@ -469,7 +479,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
                 .expect("version"),
-            8
+            9
         );
         assert_eq!(
             db.query_row("SELECT track_id FROM queue_entries", [], |row| row
@@ -503,7 +513,7 @@ mod tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
                 .expect("version"),
-            8
+            9
         );
         db.execute_batch(
             "INSERT INTO playlists(id, name, description, created_at, updated_at, source, source_ref, snapshot_id)

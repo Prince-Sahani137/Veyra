@@ -63,7 +63,13 @@ export function createDemoIpcTransport(): IpcTransport {
         break;
       }
       case "library_album": { const id = (args as CommandMap["library_album"]["args"]).id; const album = albums().find((entry) => entry.id === id); if (!album) missing(); value = { album, tracks: ALBUMS.find((entry) => entry.id === id)?.trackIds.flatMap((trackId) => backendTrack(trackId) ?? []) ?? [] }; break; }
-      case "library_artists": { const input = args as CommandMap["library_artists"]["args"]; const needle = input.query?.toLowerCase(); value = artists().filter((artist) => !needle || `${artist.name} ${artist.genres.join(" ")}`.toLowerCase().includes(needle)).sort((a, b) => a.name.localeCompare(b.name)); break; }
+      case "library_artists": {
+        const input = args as CommandMap["library_artists"]["args"];
+        const needle = input.query?.toLowerCase();
+        const list = artists().filter((artist) => !needle || `${artist.name} ${artist.genres.join(" ")}`.toLowerCase().includes(needle)).sort((a, b) => a.name.localeCompare(b.name));
+        value = list.slice(input.offset ?? 0, (input.offset ?? 0) + (input.limit ?? 1000));
+        break;
+      }
       case "library_artist": { const id = (args as CommandMap["library_artist"]["args"]).id; const artist = artists().find((entry) => entry.id === id); if (!artist) missing(); value = { artist, albums: albums().filter((album) => album.artistId === id), tracks: TRACKS.filter((track) => track.artistId === id).flatMap((track) => backendTrack(track.id) ?? []) }; break; }
       case "library_add_folder": case "library_remove_folder": value = [{ path: "demo://music", trackCount: TRACKS.length, lastScanAt: null, status: "demo" }]; break;
       case "library_scan_start": case "library_scan_cancel": value = null; break;
@@ -126,7 +132,7 @@ export function createDemoIpcTransport(): IpcTransport {
       case "import_cancel":
       case "import_rematch":
         throw new IpcError("UNSUPPORTED", "Playlist import needs the desktop app.");
-      case "provider_set_client_id": case "provider_search": case "provider_enrich_tracks": case "provider_prefetch_stream": case "provider_download_track": case "provider_set_enabled": case "provider_ytdlp_options": case "provider_set_ytdlp_options": case "provider_discover": case "player_play_provider_track": case "spotify_auth_start": case "spotify_disconnect": case "spotify_remote_state": case "spotify_remote_control": case "integrations_set": case "desktop_backdrop":
+      case "provider_set_client_id": case "provider_search": case "provider_enrich_tracks": case "provider_prefetch_stream": case "provider_download_track": case "provider_set_enabled": case "provider_ytdlp_options": case "provider_set_ytdlp_options": case "provider_ytdlp_update": case "provider_discover": case "player_play_provider_track": case "spotify_auth_start": case "spotify_disconnect": case "spotify_remote_state": case "spotify_remote_control": case "integrations_set": case "desktop_backdrop":
         throw new IpcError("UNSUPPORTED", "This needs the desktop app; the browser preview cannot reach providers or the OS.");
       default: { const exhaustive: never = command; throw new IpcError("UNAVAILABLE", `Demo command ${String(exhaustive)} is not implemented.`); }
     }

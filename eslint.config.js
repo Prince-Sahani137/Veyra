@@ -6,7 +6,7 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   // `_orphans` holds unreferenced files parked out of `src` (see README note).
-  { ignores: ["dist", "node_modules", "coverage", "src-tauri/target", "_orphans"] },
+  { ignores: ["dist", "node_modules", "coverage", "src-tauri/target", "src-tauri/gen", "_orphans"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

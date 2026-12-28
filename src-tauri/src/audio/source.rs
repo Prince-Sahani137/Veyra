@@ -15,6 +15,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use symphonia::core::io::MediaSource;
@@ -30,6 +31,8 @@ pub const MAX_BUFFERED_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_REDIRECTS: usize = 3;
 /// Per-request timeout for remote streams.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
+/// How many times a dropped HTTP read is reopened from the current byte.
+const MAX_READ_RETRIES: u32 = 3;
 
 /// Where a track's bytes come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,19 +54,30 @@ pub trait AudioSource: Read + Seek + Send + Sync {
 /// Type-erased source handed to the decoder.
 pub struct Source {
     inner: Box<dyn AudioSource>,
+    seekable: Arc<AtomicBool>,
 }
 
 impl Source {
     pub fn local(path: impl AsRef<Path>) -> io::Result<Self> {
         Ok(Self {
             inner: Box::new(LocalSource::open(path.as_ref())?),
+            seekable: Arc::new(AtomicBool::new(true)),
         })
     }
 
     pub fn remote(config: RemoteConfig) -> io::Result<Self> {
         Ok(Self {
             inner: Box::new(HttpRangeSource::open(config)?),
+            // Remote containers are advertised as non-seekable while the probe
+            // runs, which stops fragmenting demuxers reading to EOF. The decoder
+            // switches this back on as soon as probing succeeds.
+            seekable: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Shared switch used by the decoder to enable seeking after probing.
+    pub fn seekability(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.seekable)
     }
 
     pub fn kind(&self) -> SourceKind {
@@ -93,7 +107,7 @@ impl Seek for Source {
 
 impl MediaSource for Source {
     fn is_seekable(&self) -> bool {
-        true
+        self.seekable.load(Ordering::Acquire)
     }
 
     fn byte_len(&self) -> Option<u64> {
@@ -521,8 +535,8 @@ impl HttpRangeSource {
     }
 }
 
-impl Read for HttpRangeSource {
-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+impl HttpRangeSource {
+    fn read_once(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if out.is_empty() {
             return Ok(0);
         }
@@ -592,6 +606,43 @@ impl Read for HttpRangeSource {
             self.fill(self.position)?;
             if self.buffer.is_empty() && self.body.is_none() {
                 return Ok(0);
+            }
+        }
+    }
+}
+
+impl Read for HttpRangeSource {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let mut attempt = 0u32;
+        loop {
+            match self.read_once(out) {
+                Ok(read) => return Ok(read),
+                Err(error)
+                    if attempt < MAX_READ_RETRIES
+                        && !self.cancel.is_cancelled()
+                        && matches!(
+                            error.kind(),
+                            io::ErrorKind::Other
+                                | io::ErrorKind::ConnectionAborted
+                                | io::ErrorKind::ConnectionReset
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::UnexpectedEof
+                                | io::ErrorKind::WouldBlock
+                                | io::ErrorKind::BrokenPipe
+                        ) =>
+                {
+                    attempt += 1;
+                    tracing::debug!(
+                        attempt,
+                        position = self.position,
+                        %error,
+                        "remote read failed; reopening stream from the current byte"
+                    );
+                    self.body = None;
+                    self.range_end = None;
+                    thread::sleep(Duration::from_millis(40 * u64::from(attempt)));
+                }
+                Err(error) => return Err(error),
             }
         }
     }
@@ -754,6 +805,7 @@ mod tests {
         IgnoreRange,
         ExpireOnce,
         AlwaysGone,
+        DropFirstBody,
     }
 
     struct Server {
@@ -846,6 +898,18 @@ mod tests {
         }
         let end = (end.min(data.len() as u64 - 1)) as usize;
         let body = &data[start as usize..=end];
+        if matches!(behaviour, Behaviour::DropFirstBody) && first {
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{}\r\n\r\n",
+                body.len(),
+                data.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let partial = body.len().min(8);
+            let _ = stream.write_all(&body[..partial]);
+            let _ = stream.flush();
+            return;
+        }
         let total = if matches!(behaviour, Behaviour::HonorRangeWithoutTotal) {
             format!("bytes {start}-{end}/*")
         } else {
@@ -922,6 +986,32 @@ mod tests {
         source.read_to_end(&mut out).expect("read stream");
         assert_eq!(out, data);
         assert!(request_count(&server) > 1);
+    }
+
+    #[test]
+    fn remote_source_is_marked_non_seekable_for_probing_until_enabled() {
+        let data = sample(64);
+        let server = serve(data, Behaviour::HonorRange);
+        let source = Source::remote(RemoteConfig::new(&server.url, "test").with_window(64))
+            .expect("open remote source");
+        assert!(!source.is_seekable());
+        source.seekability().store(true, Ordering::Release);
+        assert!(source.is_seekable());
+    }
+
+    #[test]
+    fn remote_read_retries_after_a_mid_body_disconnect() {
+        let data = sample(256);
+        let server = serve(data.clone(), Behaviour::DropFirstBody);
+        let mut source = Source::remote(RemoteConfig::new(&server.url, "test").with_window(64))
+            .expect("open remote source");
+        let mut got = Vec::new();
+        source.read_to_end(&mut got).expect("read across retry");
+        assert_eq!(got, data);
+        assert!(
+            request_count(&server) >= 2,
+            "the dropped response must be reopened from the current byte"
+        );
     }
 
     #[test]

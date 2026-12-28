@@ -1,11 +1,14 @@
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { Artwork } from "@/components/artwork/Artwork";
 import { CreatePlaylistModal } from "@/components/playlist/CreatePlaylistModal";
 import { MobileEmpty, MobileScreen, SkeletonList, SymbolIcon } from "@/components/mobile/MobileUI";
-import { useLocalCatalogue } from "@/hooks/useLibraryData";
-import { useLibraryStore } from "@/stores/libraryStore";
+import { usePlaylistArtworkTracks } from "@/hooks/useLibraryData";
+import { libraryService } from "@/services/library";
+import { libraryKeys, useLibraryStore } from "@/stores/libraryStore";
+import { isAndroid } from "@/utils/env";
 import { playlistArtwork } from "@/utils/music";
 
 type Sort = "recent" | "name";
@@ -16,8 +19,8 @@ export function MobilePlaylistsScreen() {
   const likedIds = useLibraryStore((state) => state.likedTrackIds);
   const ready = useLibraryStore((state) => state.socialReady);
   const error = useLibraryStore((state) => state.socialError);
-  // Shares the mobile home's recent-catalogue cache instead of refetching 10k rows.
-  const catalogue = useLocalCatalogue({ sort: "recent", pageSize: 500 });
+  const artworkTracks = usePlaylistArtworkTracks(playlists);
+  const stats = useQuery({ queryKey: libraryKeys.stats(), queryFn: () => libraryService.stats() });
   const [sort, setSort] = useState<Sort>("recent");
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
@@ -29,7 +32,7 @@ export function MobilePlaylistsScreen() {
   }, [playlists, sort]);
 
   const recent = ordered[0] ?? null;
-  const libraryEmpty = ready && playlists.length === 0 && catalogue.data.length === 0;
+  const libraryEmpty = ready && playlists.length === 0 && stats.data?.tracks === 0;
 
   return (
     <MobileScreen
@@ -54,7 +57,9 @@ export function MobilePlaylistsScreen() {
           <div className="flex max-w-[30ch] flex-col gap-1.5">
             <h2 className="stitch-page-title text-balance">Your library is quiet</h2>
             <p className="stitch-body-md text-pretty">
-              Create your first playlist, connect a music provider, or scan local audio folders on your device.
+              {isAndroid()
+                ? "Create your first playlist, connect a music provider, or search YouTube Music."
+                : "Create your first playlist, connect a music provider, or scan local audio folders on your device."}
             </p>
           </div>
           <div className="flex w-full max-w-xs flex-col gap-2.5 pt-2">
@@ -63,8 +68,8 @@ export function MobilePlaylistsScreen() {
               Create Playlist
             </button>
             <Link to="/settings" className="stitch-cta-secondary">
-              <SymbolIcon name="folder_open" className="text-[18px] text-ink-2" />
-              Scan Local Music
+              <SymbolIcon name={isAndroid() ? "tune" : "folder_open"} className="text-[18px] text-ink-2" />
+              {isAndroid() ? "Open Settings" : "Scan Local Music"}
             </Link>
           </div>
         </div>
@@ -120,7 +125,7 @@ export function MobilePlaylistsScreen() {
               {recent ? (
                 <Link to={`/playlist/${recent.id}`} className="stitch-card flex flex-col gap-2 p-3">
                   <Artwork
-                    src={playlistArtwork(recent.trackIds, catalogue.data)}
+                    src={playlistArtwork(recent.trackIds, artworkTracks)}
                     alt=""
                     className="aspect-square w-full rounded-[4px]"
                   />
@@ -180,7 +185,7 @@ export function MobilePlaylistsScreen() {
                       className="stitch-list-row"
                     >
                       <Artwork
-                        src={playlistArtwork(playlist.trackIds, catalogue.data)}
+                        src={playlistArtwork(playlist.trackIds, artworkTracks)}
                         alt=""
                         className="h-12 w-12 shrink-0 rounded-[4px]"
                       />

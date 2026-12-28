@@ -81,6 +81,8 @@ export interface YtdlpOptions {
   cookiesPath: string | null;
   /** False in builds without the YouTube Music provider. */
   supported: boolean;
+  /** True when the in-app yt-dlp updater is available (desktop builds). */
+  updatable?: boolean;
 }
 
 /** A song the listener plays a lot; seeds a YouTube Music radio. */

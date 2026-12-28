@@ -102,6 +102,8 @@ export interface CommandMap {
   provider_ytdlp_options: { args: Record<string, never>; result: YtdlpOptions };
   /** `null` clears the saved cookies file. */
   provider_set_ytdlp_options: { args: { cookiesPath: string | null }; result: YtdlpOptions };
+  /** Installs the latest official yt-dlp after verifying its checksum; returns the version. */
+  provider_ytdlp_update: { args: Record<string, never>; result: string };
   provider_discover: { args: { seeds: DiscoverSeed[] }; result: ProviderShelf[] };
   /** Returns the authorisation URL; the outcome arrives as a `provider:spotify-auth` event. */
   spotify_auth_start: { args: Record<string, never>; result: string };

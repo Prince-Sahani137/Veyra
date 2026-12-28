@@ -18,7 +18,7 @@ use super::backend::{
     AudioBackend, AudioFrame, BackendEvent, CpalBackend, OutputConfig, StreamShared, MAX_CHANNELS,
 };
 use super::decoder::{AudioDecoderWorker, SymphoniaDecoder};
-use super::dsp::{replaygain_for, DspChain};
+use super::dsp::{replaygain_for, DspChain, ReplayGain};
 use super::listen::{ListenTracker, PlayReport};
 use super::queue::QueueNavigator;
 use super::source::{CancelSignal, RemoteConfig, Source};
@@ -91,6 +91,9 @@ pub struct RemoteTrack {
     /// Used to open the stream (play, seek) when `url` is empty. It may return
     /// a cached URL. `resolve` stays the "URL expired, get a fresh one" hook.
     pub initial_resolve: Option<Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>>,
+    /// Optional warm-up for this queued stream (for example resolving the next
+    /// YouTube URL in the background before the track opens).
+    pub warm: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl std::fmt::Debug for RemoteTrack {
@@ -139,6 +142,7 @@ impl PlaybackTrack {
                 resolve,
                 decode_fallback: None,
                 initial_resolve: None,
+                warm: None,
             }),
         }
     }
@@ -161,6 +165,15 @@ impl PlaybackTrack {
     ) -> Self {
         if let TrackSource::Remote(remote) = &mut self.source {
             remote.decode_fallback = Some(fallback);
+        }
+        self
+    }
+
+    /// Adds an optional background warm-up called when this track becomes the
+    /// queue's upcoming entry.
+    pub fn with_warm(mut self, warm: Arc<dyn Fn() + Send + Sync>) -> Self {
+        if let TrackSource::Remote(remote) = &mut self.source {
+            remote.warm = Some(warm);
         }
         self
     }
@@ -270,6 +283,22 @@ enum DecodeResult {
     Opened { generation: u64, duration_ms: u64 },
     Finished { generation: u64 },
     Failed { generation: u64, error: AppError },
+}
+
+#[derive(Clone, Copy)]
+enum OpenKind {
+    Active,
+    Prebuffer,
+}
+
+struct OpenedStream {
+    kind: OpenKind,
+    generation: u64,
+    seek_ms: u64,
+    force: bool,
+    replaygain: ReplayGain,
+    buffer_target_frames: u64,
+    result: Result<(Box<dyn AudioDecoderWorker>, u64), AppError>,
 }
 
 /// Cloneable IPC-facing handle. Every operation is serialized by the worker.
@@ -537,6 +566,7 @@ impl AudioEngine {
         let (commands, command_receiver) = mpsc::sync_channel(COMMAND_CAPACITY);
         let jobs = Arc::new(ArrayQueue::new(JOB_CAPACITY));
         let (decoder_results, result_receiver) = mpsc::sync_channel(JOB_CAPACITY);
+        let (open_sender, open_receiver) = mpsc::channel::<OpenedStream>();
         let decoder_jobs = Arc::clone(&jobs);
         let decoder_stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&decoder_stop);
@@ -549,6 +579,8 @@ impl AudioEngine {
                 decoder_worker(
                     decoder_jobs,
                     decoder_results,
+                    open_receiver,
+                    open_sender,
                     decoder_factory,
                     worker_stop,
                     decoder_shared,
@@ -1484,7 +1516,22 @@ impl EngineWorker {
         self.navigator.set_queue(self.queue.len(), Some(current));
         self.snapshot.queue_index = Some(current);
         self.snapshot.queue_len = self.queue.len();
+        self.warm_next_track();
         Ok(self.publish())
+    }
+
+    fn warm_next_track(&self) {
+        let Some(index) = self.navigator.plan_next(true) else {
+            return;
+        };
+        let Some(track) = self.queue.get(index) else {
+            return;
+        };
+        if let TrackSource::Remote(remote) = &track.source {
+            if let Some(warm) = &remote.warm {
+                warm();
+            }
+        }
     }
 
     fn begin(&mut self, track: PlaybackTrack, seek_ms: u64) -> Result<(), AppError> {
@@ -1495,6 +1542,7 @@ impl EngineWorker {
         self.replace_active_cancel();
         self.recovery = None;
         self.reopen = None;
+        self.warm_next_track();
         self.awaiting_output_ack_since = Some(Instant::now());
         self.output_ack_recovery_attempted = false;
         self.output_rebuilt_while_paused = false;
@@ -1828,6 +1876,7 @@ impl EngineWorker {
         self.starved_since = None;
         self.gapless_fallback_since = None;
         self.last_position_event = std::time::Instant::now();
+        self.warm_next_track();
         self.publish();
     }
 
@@ -1947,12 +1996,96 @@ impl DecoderStream {
     }
 }
 
-// The decoder thread owns its queue, producer, shared counters and DSP
-// settings; splitting them into another struct would only move the same fields.
+struct PendingChunk {
+    samples: Vec<f32>,
+    frame: usize,
+}
+
+enum DecodeStep {
+    Chunk(PendingChunk),
+    Eof {
+        generation: u64,
+        decoded_frames: u64,
+    },
+    Error {
+        generation: u64,
+        error: AppError,
+    },
+    Empty,
+    Idle,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_decoder_open(
+    factory: DecoderFactory,
+    outcomes: mpsc::Sender<OpenedStream>,
+    kind: OpenKind,
+    generation: u64,
+    track: PlaybackTrack,
+    seek_ms: u64,
+    force: bool,
+    cancel: Arc<CancelSignal>,
+    config: OutputConfig,
+) {
+    let local_path = track.source.local_path().map(Path::to_path_buf);
+    let buffer_target_frames = if matches!(&track.source, TrackSource::Remote(_)) {
+        remote_buffer_target_frames(config.sample_rate)
+    } else {
+        0
+    };
+    let sender = outcomes.clone();
+    let spawned = thread::Builder::new()
+        .name("veyra-decoder-open".into())
+        .spawn(move || {
+            let replaygain = local_path
+                .as_deref()
+                .map(replaygain_for)
+                .unwrap_or_default();
+            let result = factory(
+                &track.source,
+                config.sample_rate,
+                config.channels,
+                seek_ms,
+                cancel,
+            )
+            .map(|decoder| {
+                let duration_ms = decoder.duration_ms();
+                (decoder, duration_ms)
+            });
+            let _ = sender.send(OpenedStream {
+                kind,
+                generation,
+                seek_ms,
+                force,
+                replaygain,
+                buffer_target_frames,
+                result,
+            });
+        });
+    if let Err(error) = spawned {
+        let _ = outcomes.send(OpenedStream {
+            kind,
+            generation,
+            seek_ms,
+            force,
+            replaygain: ReplayGain::default(),
+            buffer_target_frames,
+            result: Err(AppError::internal(format!(
+                "Could not start the decoder worker: {error}"
+            ))),
+        });
+    }
+}
+
+// The decoder thread owns the queue, producer, shared counters and DSP settings;
+// container opening and remote URL resolution run on short-lived opener threads
+// so skipping never waits behind a slow previous open.
 #[allow(clippy::too_many_arguments)]
 fn decoder_worker(
     jobs: Arc<ArrayQueue<DecodeJob>>,
     results: mpsc::SyncSender<DecodeResult>,
+    open_results: mpsc::Receiver<OpenedStream>,
+    open_sender: mpsc::Sender<OpenedStream>,
     factory: DecoderFactory,
     stop: Arc<AtomicBool>,
     shared: Arc<StreamShared>,
@@ -1962,6 +2095,8 @@ fn decoder_worker(
 ) {
     let mut active: Option<DecoderStream> = None;
     let mut standby: Option<DecoderStream> = None;
+    let mut pending_chunk: Option<PendingChunk> = None;
+    let mut active_eof = false;
     while !stop.load(Ordering::Acquire) {
         while let Some(job) = jobs.pop() {
             match job {
@@ -1973,50 +2108,21 @@ fn decoder_worker(
                     seek_ms,
                     cancel,
                 } => {
-                    if shared.prebuffer_generation.load(Ordering::Acquire) == generation
+                    if !cancel.is_cancelled()
+                        && shared.prebuffer_generation.load(Ordering::Acquire) == generation
                         && shared.generation.load(Ordering::Acquire) != generation
-                        && active.is_some()
                     {
-                        match factory(
-                            &track.source,
-                            config.sample_rate,
-                            config.channels,
+                        spawn_decoder_open(
+                            Arc::clone(&factory),
+                            open_sender.clone(),
+                            OpenKind::Prebuffer,
+                            generation,
+                            track,
                             seek_ms,
+                            false,
                             cancel,
-                        ) {
-                            Ok(decoder) => {
-                                results
-                                    .try_send(DecodeResult::Opened {
-                                        generation,
-                                        duration_ms: decoder.duration_ms(),
-                                    })
-                                    .ok();
-                                let replaygain = track
-                                    .source
-                                    .local_path()
-                                    .map(replaygain_for)
-                                    .unwrap_or_default();
-                                let buffer_target_frames =
-                                    if matches!(&track.source, TrackSource::Remote(_)) {
-                                        remote_buffer_target_frames(config.sample_rate)
-                                    } else {
-                                        0
-                                    };
-                                standby = Some(DecoderStream::new(
-                                    generation,
-                                    decoder,
-                                    seek_ms,
-                                    false,
-                                    replaygain,
-                                    buffer_target_frames,
-                                ));
-                            }
-                            Err(error) => {
-                                results
-                                    .try_send(DecodeResult::Failed { generation, error })
-                                    .ok();
-                            }
-                        }
+                            config,
+                        );
                     }
                 }
                 DecodeJob::Open {
@@ -2026,61 +2132,127 @@ fn decoder_worker(
                     force,
                     cancel,
                 } => {
-                    if generation == shared.generation.load(Ordering::Acquire)
+                    if !cancel.is_cancelled()
+                        && generation == shared.generation.load(Ordering::Acquire)
                         && shared.prepared_generation.load(Ordering::Acquire) == generation
                     {
-                        // Pause can arrive between the engine queueing this open
-                        // and the worker running it. Still open and prebuffer so a
-                        // later resume has a live decoder instead of staying stuck.
-                        let force = force || !shared.playing.load(Ordering::Acquire);
-                        match factory(
-                            &track.source,
-                            config.sample_rate,
-                            config.channels,
+                        // A new active open supersedes the previous EOF state.
+                        active_eof = false;
+                        pending_chunk = None;
+                        spawn_decoder_open(
+                            Arc::clone(&factory),
+                            open_sender.clone(),
+                            OpenKind::Active,
+                            generation,
+                            track,
                             seek_ms,
+                            force,
                             cancel,
-                        ) {
-                            Ok(decoder) => {
-                                let duration_ms = decoder.duration_ms();
-                                let buffer_target_frames =
-                                    if matches!(&track.source, TrackSource::Remote(_)) {
-                                        remote_buffer_target_frames(config.sample_rate)
-                                    } else {
-                                        0
-                                    };
-                                if generation == shared.generation.load(Ordering::Acquire) {
-                                    shared
-                                        .buffer_target_frames
-                                        .store(buffer_target_frames, Ordering::Release);
-                                    let total_frames = duration_ms
-                                        .saturating_mul(u64::from(decoder.output_rate()))
-                                        / 1_000;
-                                    shared.track_frames.store(total_frames, Ordering::Release);
-                                }
+                            config,
+                        );
+                    }
+                }
+            }
+        }
+
+        while let Ok(opened) = open_results.try_recv() {
+            match opened.kind {
+                OpenKind::Active => {
+                    // A newer play/seek makes this result stale; discard it
+                    // without touching the stream that replaced it.
+                    if opened.generation == shared.generation.load(Ordering::Acquire)
+                        && shared.prepared_generation.load(Ordering::Acquire) == opened.generation
+                    {
+                        match opened.result {
+                            Ok((decoder, duration_ms)) => {
+                                // Pause can arrive between the engine queueing
+                                // this open and its result arriving. Still open
+                                // and prebuffer so a later resume has a decoder.
+                                let force = opened.force || !shared.playing.load(Ordering::Acquire);
+                                shared
+                                    .buffer_target_frames
+                                    .store(opened.buffer_target_frames, Ordering::Release);
+                                let total_frames = duration_ms
+                                    .saturating_mul(u64::from(decoder.output_rate()))
+                                    / 1_000;
+                                shared.track_frames.store(total_frames, Ordering::Release);
                                 results
                                     .try_send(DecodeResult::Opened {
-                                        generation,
+                                        generation: opened.generation,
                                         duration_ms,
                                     })
                                     .ok();
-                                let replaygain = track
-                                    .source
-                                    .local_path()
-                                    .map(replaygain_for)
-                                    .unwrap_or_default();
                                 active = Some(DecoderStream::new(
-                                    generation,
+                                    opened.generation,
                                     decoder,
-                                    seek_ms,
+                                    opened.seek_ms,
                                     force,
-                                    replaygain,
-                                    buffer_target_frames,
+                                    opened.replaygain,
+                                    opened.buffer_target_frames,
                                 ));
+                                if standby.as_ref().is_some_and(|stream| {
+                                    stream.generation
+                                        != shared.prebuffer_generation.load(Ordering::Acquire)
+                                }) {
+                                    standby = None;
+                                }
+                                pending_chunk = None;
+                                active_eof = false;
+                            }
+                            Err(error) => {
+                                active = None;
                                 standby = None;
+                                pending_chunk = None;
+                                active_eof = false;
+                                results
+                                    .try_send(DecodeResult::Failed {
+                                        generation: opened.generation,
+                                        error,
+                                    })
+                                    .ok();
+                            }
+                        }
+                    }
+                }
+                OpenKind::Prebuffer => {
+                    if opened.generation == shared.prebuffer_generation.load(Ordering::Acquire)
+                        && shared.generation.load(Ordering::Acquire) != opened.generation
+                    {
+                        match opened.result {
+                            Ok((decoder, duration_ms)) => {
+                                let stream = DecoderStream::new(
+                                    opened.generation,
+                                    decoder,
+                                    opened.seek_ms,
+                                    false,
+                                    opened.replaygain,
+                                    opened.buffer_target_frames,
+                                );
+                                if active_eof && active.is_none() {
+                                    // The current stream already reached EOF
+                                    // (normal once a long track fills the ring).
+                                    // Start decoding the standby immediately so
+                                    // the callback still sees a gapless boundary.
+                                    active = Some(stream);
+                                    active_eof = false;
+                                    pending_chunk = None;
+                                    shared.decoded_frames.store(0, Ordering::Release);
+                                } else {
+                                    standby = Some(stream);
+                                }
+                                results
+                                    .try_send(DecodeResult::Opened {
+                                        generation: opened.generation,
+                                        duration_ms,
+                                    })
+                                    .ok();
                             }
                             Err(error) => {
                                 results
-                                    .try_send(DecodeResult::Failed { generation, error })
+                                    .try_send(DecodeResult::Failed {
+                                        generation: opened.generation,
+                                        error,
+                                    })
                                     .ok();
                             }
                         }
@@ -2088,40 +2260,75 @@ fn decoder_worker(
                 }
             }
         }
-        let Some(stream) = &mut active else {
-            thread::sleep(Duration::from_millis(2));
-            continue;
+
+        if let Some(stream) = &active {
+            let wanted = shared.generation.load(Ordering::Acquire);
+            let prebuffered = shared.prebuffer_generation.load(Ordering::Acquire);
+            let valid = stream.generation == wanted
+                || (prebuffered != 0 && stream.generation == prebuffered);
+            if !valid {
+                active = None;
+                standby = None;
+                pending_chunk = None;
+                active_eof = false;
+                continue;
+            }
+        }
+
+        let step = if let Some(stream) = active.as_mut() {
+            if !shared.playing.load(Ordering::Acquire) && !stream.force {
+                DecodeStep::Idle
+            } else if let Some(chunk) = pending_chunk.take() {
+                DecodeStep::Chunk(chunk)
+            } else {
+                match stream.decoder.next_chunk() {
+                    Ok(Some(mut chunk)) if chunk.frames > 0 => {
+                        let channels = stream.decoder.channels();
+                        let settings = *audio_settings.read().expect("audio settings lock");
+                        stream
+                            .dsp
+                            .process(&mut chunk.samples, usize::from(channels), &settings);
+                        DecodeStep::Chunk(PendingChunk {
+                            samples: chunk.samples,
+                            frame: 0,
+                        })
+                    }
+                    Ok(Some(_)) => DecodeStep::Empty,
+                    Ok(None) => DecodeStep::Eof {
+                        generation: stream.generation,
+                        decoded_frames: stream.decoded_frames,
+                    },
+                    Err(error) => DecodeStep::Error {
+                        generation: stream.generation,
+                        error,
+                    },
+                }
+            }
+        } else {
+            DecodeStep::Idle
         };
-        let wanted = shared.generation.load(Ordering::Acquire);
-        let prebuffered = shared.prebuffer_generation.load(Ordering::Acquire);
-        let valid =
-            stream.generation == wanted || (prebuffered != 0 && stream.generation == prebuffered);
-        if !valid {
-            active = None;
-            standby = None;
-            continue;
-        }
-        if !shared.playing.load(Ordering::Acquire) && !stream.force {
-            thread::sleep(Duration::from_millis(2));
-            continue;
-        }
-        match stream.decoder.next_chunk() {
-            Ok(Some(mut chunk)) if chunk.frames > 0 => {
-                let channels = stream.decoder.channels();
-                let generation = stream.generation;
-                let seek_ms = stream.seek_ms;
-                let settings = *audio_settings.read().expect("audio settings lock");
-                stream
-                    .dsp
-                    .process(&mut chunk.samples, usize::from(channels), &settings);
-                for samples in chunk.samples.chunks(usize::from(channels)) {
-                    if (!stream.force && !shared.playing.load(Ordering::Acquire))
-                        || (generation != shared.generation.load(Ordering::Acquire)
-                            && generation != shared.prebuffer_generation.load(Ordering::Acquire))
-                        || stop.load(Ordering::Acquire)
+
+        match step {
+            DecodeStep::Chunk(mut chunk) => {
+                let Some(stream) = active.as_mut() else {
+                    continue;
+                };
+                let channels = usize::from(stream.decoder.channels());
+                if channels == 0 || chunk.samples.is_empty() {
+                    continue;
+                }
+                let total_frames = chunk.samples.len() / channels;
+                while chunk.frame < total_frames {
+                    let generation = stream.generation;
+                    let valid = generation == shared.generation.load(Ordering::Acquire)
+                        || generation == shared.prebuffer_generation.load(Ordering::Acquire);
+                    if stop.load(Ordering::Acquire)
+                        || (!stream.force && !shared.playing.load(Ordering::Acquire))
+                        || !valid
                     {
                         break;
                     }
+                    let start = chunk.frame * channels;
                     let frame = AudioFrame {
                         generation,
                         channels: channels as u8,
@@ -2132,49 +2339,48 @@ fn decoder_worker(
                             .duration_ms()
                             .saturating_mul(u64::from(stream.decoder.output_rate()))
                             / 1_000,
-                        seek_offset_ms: seek_ms,
+                        seek_offset_ms: stream.seek_ms,
                         buffer_target_frames: stream.buffer_target_frames,
-                        samples: frame_samples(samples),
+                        samples: frame_samples(&chunk.samples[start..start + channels]),
                     };
-                    let mut pending = frame;
-                    loop {
-                        match producer.push(pending) {
-                            Ok(()) => {
-                                stream.decoded_frames += 1;
-                                break;
-                            }
-                            Err(rtrb::PushError::Full(frame)) => {
-                                pending = frame;
-                                if stop.load(Ordering::Acquire)
-                                    || (generation != shared.generation.load(Ordering::Acquire)
-                                        && generation
-                                            != shared.prebuffer_generation.load(Ordering::Acquire))
-                                    || (!stream.force && !shared.playing.load(Ordering::Acquire))
-                                {
-                                    break;
-                                }
-                                thread::sleep(Duration::from_millis(1));
-                            }
+                    match producer.push(frame) {
+                        Ok(()) => {
+                            stream.decoded_frames += 1;
+                            chunk.frame += 1;
+                            shared
+                                .decoded_frames
+                                .store(stream.decoded_frames, Ordering::Release);
+                        }
+                        Err(rtrb::PushError::Full(_)) => {
+                            thread::sleep(Duration::from_millis(1));
                         }
                     }
                 }
-                shared
-                    .decoded_frames
-                    .store(stream.decoded_frames, Ordering::Release);
+                if chunk.frame < total_frames {
+                    let keep = active.as_ref().is_some_and(|stream| {
+                        let generation = stream.generation;
+                        !stop.load(Ordering::Acquire)
+                            && (generation == shared.generation.load(Ordering::Acquire)
+                                || generation
+                                    == shared.prebuffer_generation.load(Ordering::Acquire))
+                    });
+                    if keep {
+                        // Paused or ring full: keep the remaining frames for
+                        // resume instead of dropping the rest of the chunk.
+                        pending_chunk = Some(chunk);
+                    }
+                }
             }
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                shared
-                    .track_frames
-                    .store(stream.decoded_frames, Ordering::Release);
+            DecodeStep::Eof {
+                generation,
+                decoded_frames,
+            } => {
+                shared.track_frames.store(decoded_frames, Ordering::Release);
                 shared
                     .decoded_frames
-                    .store(stream.decoded_frames, Ordering::Release);
-                results
-                    .try_send(DecodeResult::Finished {
-                        generation: stream.generation,
-                    })
-                    .ok();
+                    .store(decoded_frames, Ordering::Release);
+                results.try_send(DecodeResult::Finished { generation }).ok();
+                pending_chunk = None;
                 // Seamless handoff: reset the decoded counter before the
                 // standby decoder starts publishing its own generation. The
                 // callback uses that count to decide when remote audio is safe
@@ -2182,22 +2388,23 @@ fn decoder_worker(
                 active = standby.take();
                 if active.is_some() {
                     shared.decoded_frames.store(0, Ordering::Release);
+                    active_eof = false;
+                } else {
+                    active_eof = true;
                 }
             }
-            Err(error) => {
-                tracing::warn!(
-                    generation = stream.generation,
-                    %error,
-                    "audio decoder stream failed"
-                );
+            DecodeStep::Error { generation, error } => {
+                tracing::warn!(generation, %error, "audio decoder stream failed");
                 results
-                    .send(DecodeResult::Failed {
-                        generation: stream.generation,
-                        error,
-                    })
+                    .try_send(DecodeResult::Failed { generation, error })
                     .ok();
                 active = None;
                 standby = None;
+                pending_chunk = None;
+                active_eof = false;
+            }
+            DecodeStep::Empty | DecodeStep::Idle => {
+                thread::sleep(Duration::from_millis(2));
             }
         }
     }
@@ -2304,6 +2511,7 @@ mod tests {
             resolve: Some(Arc::new(|| Ok("https://example.com/stream".to_owned()))),
             decode_fallback: None,
             initial_resolve: None,
+            warm: None,
         };
         assert_eq!(
             initial_remote_url(&remote).expect("resolved"),
@@ -2315,6 +2523,7 @@ mod tests {
             resolve: None,
             decode_fallback: None,
             initial_resolve: None,
+            warm: None,
         };
         assert_eq!(
             initial_remote_url(&eager).expect("ready"),
@@ -2326,6 +2535,7 @@ mod tests {
             resolve: None,
             decode_fallback: None,
             initial_resolve: None,
+            warm: None,
         };
         assert!(initial_remote_url(&unresolvable).is_err());
     }
@@ -2419,6 +2629,124 @@ mod tests {
             PlaybackStatus::Playing
         );
         assert!(handle.stop().expect("stop").track.is_none());
+    }
+
+    #[test]
+    fn pause_keeps_the_unconsumed_remainder_of_a_chunk() {
+        struct OneChunk {
+            frames: usize,
+            emitted: bool,
+        }
+        impl AudioDecoderWorker for OneChunk {
+            fn output_rate(&self) -> u32 {
+                48_000
+            }
+            fn channels(&self) -> u16 {
+                2
+            }
+            fn duration_ms(&self) -> u64 {
+                1_000
+            }
+            fn next_chunk(&mut self) -> Result<Option<DecodedChunk>, AppError> {
+                if self.emitted {
+                    return Ok(None);
+                }
+                self.emitted = true;
+                Ok(Some(DecodedChunk {
+                    frames: self.frames,
+                    samples: vec![0.25; self.frames * 2],
+                }))
+            }
+            fn seek(&mut self, _position_ms: u64) -> Result<(), AppError> {
+                Ok(())
+            }
+        }
+
+        let jobs = Arc::new(ArrayQueue::new(4));
+        let (results, result_receiver) = mpsc::sync_channel(16);
+        let (open_sender, open_receiver) = mpsc::channel();
+        let (producer, mut consumer) = RingBuffer::new(2);
+        let shared = Arc::new(StreamShared::new(1.0, false));
+        shared.generation.store(1, Ordering::Release);
+        shared.prepared_generation.store(1, Ordering::Release);
+        shared.playing.store(true, Ordering::Release);
+        let stop = Arc::new(AtomicBool::new(false));
+        let factory: DecoderFactory = Arc::new(|_, _, _, _, _| {
+            Ok(Box::new(OneChunk {
+                frames: 8,
+                emitted: false,
+            }))
+        });
+        let worker = {
+            let jobs = Arc::clone(&jobs);
+            let stop = Arc::clone(&stop);
+            let shared = Arc::clone(&shared);
+            thread::spawn(move || {
+                decoder_worker(
+                    jobs,
+                    results,
+                    open_receiver,
+                    open_sender,
+                    factory,
+                    stop,
+                    shared,
+                    Arc::new(RwLock::new(AudioSettings::default())),
+                    producer,
+                    OutputConfig {
+                        sample_rate: 48_000,
+                        channels: 2,
+                    },
+                );
+            })
+        };
+
+        jobs.push(DecodeJob::Open {
+            generation: 1,
+            track: track(),
+            seek_ms: 0,
+            force: false,
+            cancel: Arc::new(CancelSignal::new()),
+        })
+        .ok()
+        .expect("open job");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while shared.decoded_frames.load(Ordering::Acquire) < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(shared.decoded_frames.load(Ordering::Acquire), 2);
+
+        // Pause while the ring is full in the middle of the 8-frame chunk.
+        shared.playing.store(false, Ordering::Release);
+        thread::sleep(Duration::from_millis(20));
+        let mut frames = Vec::new();
+        while let Ok(frame) = consumer.pop() {
+            frames.push(frame);
+        }
+        assert_eq!(frames.len(), 2);
+
+        shared.playing.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut finished = false;
+        while !finished && Instant::now() < deadline {
+            while let Ok(frame) = consumer.pop() {
+                frames.push(frame);
+            }
+            while let Ok(result) = result_receiver.try_recv() {
+                if matches!(result, DecodeResult::Finished { generation: 1 }) {
+                    finished = true;
+                }
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        while let Ok(frame) = consumer.pop() {
+            frames.push(frame);
+        }
+        assert!(finished, "resuming should finish the track");
+        assert_eq!(frames.len(), 8, "the chunk remainder must survive a pause");
+
+        stop.store(true, Ordering::Release);
+        worker.join().expect("decoder thread");
     }
 
     fn real_track(id: &str) -> PlaybackTrack {
@@ -3532,6 +3860,159 @@ mod tests {
             }
         });
         (recorder, plays)
+    }
+
+    #[test]
+    fn skipping_does_not_wait_for_a_stale_slow_open() {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let entered_tx = Arc::new(Mutex::new(Some(entered_tx)));
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let factory: DecoderFactory = Arc::new(move |source, _, _, _, _| {
+            if source
+                .local_path()
+                .is_some_and(|path| path.ends_with("slow.wav"))
+            {
+                if let Some(sender) = entered_tx.lock().expect("entered").take() {
+                    sender.send(()).ok();
+                }
+                let _ = release_rx.lock().expect("release").recv();
+            }
+            Ok(Box::new(ScriptedDecoder { remaining: 48_000 }))
+        });
+        let handle = AudioEngine::start_test(Arc::new(Events::default()), factory).expect("engine");
+        let slow = PlaybackTrack::new(track().summary.clone(), "slow.wav");
+        let fast = PlaybackTrack::new(
+            TrackSummary {
+                id: "fast".into(),
+                ..track().summary
+            },
+            "fast.wav",
+        );
+        handle.play(vec![slow, fast], 0).expect("play slow");
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("slow open started");
+        let switched = handle.next().expect("skip to fast");
+        assert_eq!(switched.track.expect("track").id, "fast");
+        wait_for(&handle, |snapshot| {
+            snapshot.status == PlaybackStatus::Playing
+                && snapshot
+                    .track
+                    .as_ref()
+                    .is_some_and(|track| track.id == "fast")
+        });
+        release_tx.send(()).ok();
+        handle.stop().expect("stop");
+    }
+
+    struct TimedDecoder {
+        remaining: usize,
+        duration_ms: u64,
+    }
+
+    impl AudioDecoderWorker for TimedDecoder {
+        fn output_rate(&self) -> u32 {
+            48_000
+        }
+        fn channels(&self) -> u16 {
+            2
+        }
+        fn duration_ms(&self) -> u64 {
+            self.duration_ms
+        }
+        fn next_chunk(&mut self) -> Result<Option<DecodedChunk>, AppError> {
+            if self.remaining == 0 {
+                return Ok(None);
+            }
+            let frames = self.remaining.min(2_048);
+            self.remaining -= frames;
+            Ok(Some(DecodedChunk {
+                frames,
+                samples: vec![0.25; frames * 2],
+            }))
+        }
+        fn seek(&mut self, _position_ms: u64) -> Result<(), AppError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn gapless_prebuffers_after_the_active_decoder_finished_early() {
+        let factory: DecoderFactory = Arc::new(|source, _, _, _, _| {
+            let long = source
+                .local_path()
+                .is_some_and(|path| path.ends_with("long.wav"));
+            Ok(Box::new(TimedDecoder {
+                remaining: if long { 48_000 * 11 } else { 48_000 * 12 },
+                duration_ms: if long { 11_000 } else { 12_000 },
+            }))
+        });
+        let handle = AudioEngine::start_test(Arc::new(Events::default()), factory).expect("engine");
+        let summary = |id: &str, duration_ms: u64| TrackSummary {
+            id: id.into(),
+            duration_ms,
+            ..track().summary
+        };
+        let long = PlaybackTrack::new(summary("long", 11_000), "long.wav");
+        let next = PlaybackTrack::new(summary("next", 12_000), "next.wav");
+        handle.play(vec![long, next], 0).expect("play long track");
+        let second = wait_for(&handle, |snapshot| {
+            snapshot
+                .track
+                .as_ref()
+                .is_some_and(|track| track.id == "next")
+        });
+        assert_eq!(second.queue_index, Some(1));
+        handle.stop().expect("stop");
+    }
+
+    #[test]
+    fn upcoming_remote_tracks_are_warmed_after_skip_and_gapless_advance() {
+        let warmed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let make_track = |id: &str| {
+            let recorded = Arc::clone(&warmed);
+            let id = id.to_owned();
+            let target = id.clone();
+            PlaybackTrack::remote(
+                TrackSummary {
+                    id: id.clone(),
+                    duration_ms: 1_000,
+                    ..track().summary
+                },
+                format!("https://example.invalid/{id}.m4a"),
+                None,
+            )
+            .with_warm(Arc::new(move || {
+                recorded.lock().expect("warm log").push(target.clone());
+            }))
+        };
+        let handle = AudioEngine::start_test(Arc::new(Events::default()), scripted_factory())
+            .expect("engine");
+        handle
+            .play(
+                vec![
+                    make_track("a"),
+                    make_track("b"),
+                    make_track("c"),
+                    make_track("d"),
+                ],
+                0,
+            )
+            .expect("play");
+        assert_eq!(warmed.lock().expect("warm log").as_slice(), ["b"]);
+        handle.next().expect("skip to b");
+        assert_eq!(warmed.lock().expect("warm log").as_slice(), ["b", "c"]);
+        wait_for(&handle, |snapshot| {
+            snapshot.track.as_ref().is_some_and(|track| track.id == "c")
+        });
+        assert_eq!(warmed.lock().expect("warm log").as_slice(), ["b", "c", "d"]);
+        handle.previous().expect("back to b");
+        assert_eq!(
+            warmed.lock().expect("warm log").last().map(String::as_str),
+            Some("c")
+        );
+        handle.stop().expect("stop");
     }
 
     #[test]

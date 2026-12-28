@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 
 use crate::audio::engine::PlaybackTrack;
 use crate::commands::player::{blocking, playback_track, resolve_provider_playback};
@@ -63,8 +63,8 @@ async fn edit_queue(
 }
 
 #[tauri::command]
-pub fn queue_list(state: State<'_, AppState>) -> Result<PlaybackQueue, AppError> {
-    state.database.queue()
+pub async fn queue_list(app: AppHandle) -> Result<PlaybackQueue, AppError> {
+    blocking(move || app.state::<AppState>().database.queue()).await
 }
 
 #[tauri::command]
@@ -101,8 +101,8 @@ pub async fn queue_play_next(
 }
 
 #[tauri::command]
-pub fn queue_replace(
-    state: State<'_, AppState>,
+pub async fn queue_replace(
+    app: AppHandle,
     track_ids: Vec<String>,
     current_index: Option<usize>,
 ) -> Result<PlaybackQueue, AppError> {
@@ -111,7 +111,12 @@ pub fn queue_replace(
             "Track identifier must not be empty",
         ));
     }
-    state.database.replace_queue(&track_ids, current_index)
+    blocking(move || {
+        app.state::<AppState>()
+            .database
+            .replace_queue(&track_ids, current_index)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -150,11 +155,11 @@ pub async fn queue_save_as_playlist(
 }
 
 #[tauri::command]
-pub fn queue_set_current(
-    state: State<'_, AppState>,
+pub async fn queue_set_current(
+    app: AppHandle,
     index: Option<usize>,
 ) -> Result<PlaybackQueue, AppError> {
-    state.database.queue_set_current(index)
+    blocking(move || app.state::<AppState>().database.queue_set_current(index)).await
 }
 
 #[tauri::command]
@@ -163,93 +168,126 @@ pub async fn queue_clear(app: AppHandle) -> Result<PlaybackQueue, AppError> {
 }
 
 #[tauri::command]
-pub fn search_history_list(
-    state: State<'_, AppState>,
+pub async fn search_history_list(
+    app: AppHandle,
     limit: Option<u32>,
 ) -> Result<Vec<SearchHistoryEntry>, AppError> {
-    state.database.search_history(limit.unwrap_or(20))
+    blocking(move || {
+        app.state::<AppState>()
+            .database
+            .search_history(limit.unwrap_or(20))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn search_history_add(
-    state: State<'_, AppState>,
+pub async fn search_history_add(
+    app: AppHandle,
     query: String,
 ) -> Result<Vec<SearchHistoryEntry>, AppError> {
-    state.database.record_search(&query)
+    blocking(move || app.state::<AppState>().database.record_search(&query)).await
 }
 
 #[tauri::command]
-pub fn search_history_clear(state: State<'_, AppState>) -> Result<(), AppError> {
-    state.database.clear_search_history()
+pub async fn search_history_clear(app: AppHandle) -> Result<(), AppError> {
+    blocking(move || app.state::<AppState>().database.clear_search_history()).await
 }
 
 #[tauri::command]
-pub fn history_list(
-    state: State<'_, AppState>,
+pub async fn history_list(
+    app: AppHandle,
     limit: Option<u32>,
     offset: Option<u32>,
 ) -> Result<Vec<PlayHistoryEntry>, AppError> {
-    state
-        .database
-        .play_history(limit.unwrap_or(100), offset.unwrap_or(0))
+    blocking(move || {
+        app.state::<AppState>()
+            .database
+            .play_history(limit.unwrap_or(100), offset.unwrap_or(0))
+    })
+    .await
 }
 
 /// The audio engine calls this after actual playback; queueing never records a play.
 #[tauri::command]
-pub fn history_record(
-    state: State<'_, AppState>,
+pub async fn history_record(
+    app: AppHandle,
     track_id: String,
     ms_played: Option<u64>,
     completed: Option<bool>,
 ) -> Result<PlayHistoryEntry, AppError> {
-    let track_id = track_id.trim();
-    if track_id.is_empty() {
-        return Err(AppError::invalid_input(
-            "Track identifier must not be empty",
-        ));
-    }
-    state
-        .database
-        .record_play(track_id, ms_played.unwrap_or(0), completed.unwrap_or(false))
+    blocking(move || {
+        let track_id = track_id.trim();
+        if track_id.is_empty() {
+            return Err(AppError::invalid_input(
+                "Track identifier must not be empty",
+            ));
+        }
+        app.state::<AppState>().database.record_play(
+            track_id,
+            ms_played.unwrap_or(0),
+            completed.unwrap_or(false),
+        )
+    })
+    .await
 }
 
 /// Listening stats built from counted plays only (see `audio::listen`).
 #[tauri::command]
-pub fn stats_get(
-    state: State<'_, AppState>,
+pub async fn stats_get(
+    app: AppHandle,
     limit: Option<u32>,
 ) -> Result<crate::models::library::PlayStats, AppError> {
-    state.database.play_stats(limit.unwrap_or(100))
+    blocking(move || {
+        app.state::<AppState>()
+            .database
+            .play_stats(limit.unwrap_or(100))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn history_clear(state: State<'_, AppState>) -> Result<(), AppError> {
-    state.database.clear_play_history()?;
-    #[cfg(feature = "ytmusic")]
-    crate::providers::ytmusic_cache::schedule(
-        std::sync::Arc::clone(&state.database),
-        state.paths.cache_dir.clone(),
-        state
-            .player
-            .snapshot()
-            .track
-            .map(|track| track.id)
-            .unwrap_or_default(),
-    );
-    Ok(())
+pub async fn history_clear(app: AppHandle) -> Result<(), AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.database.clear_play_history()?;
+        #[cfg(feature = "ytmusic")]
+        crate::providers::ytmusic_cache::schedule(
+            std::sync::Arc::clone(&state.database),
+            state.paths.cache_dir.clone(),
+            state
+                .player
+                .snapshot()
+                .track
+                .map(|track| track.id)
+                .unwrap_or_default(),
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn history_enabled_get(state: State<'_, AppState>) -> Result<bool, AppError> {
-    Ok(state.database.setting(HISTORY_ENABLED_KEY)?.as_deref() != Some("false"))
+pub async fn history_enabled_get(app: AppHandle) -> Result<bool, AppError> {
+    blocking(move || {
+        Ok(app
+            .state::<AppState>()
+            .database
+            .setting(HISTORY_ENABLED_KEY)?
+            .as_deref()
+            != Some("false"))
+    })
+    .await
 }
 
 /// Persist the listening-history preference. Disabling recording leaves
 /// existing history intact; the user can clear it separately.
 #[tauri::command]
-pub fn history_enabled_set(state: State<'_, AppState>, enabled: bool) -> Result<bool, AppError> {
-    state
-        .database
-        .set_setting(HISTORY_ENABLED_KEY, if enabled { "true" } else { "false" })?;
-    Ok(enabled)
+pub async fn history_enabled_set(app: AppHandle, enabled: bool) -> Result<bool, AppError> {
+    blocking(move || {
+        app.state::<AppState>()
+            .database
+            .set_setting(HISTORY_ENABLED_KEY, if enabled { "true" } else { "false" })?;
+        Ok(enabled)
+    })
+    .await
 }

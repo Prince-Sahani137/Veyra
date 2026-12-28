@@ -4,6 +4,7 @@ import { useCallback, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/common/Button";
 import { YtdlpCookies } from "@/components/settings/YtdlpCookies";
+import { YtdlpUpdater } from "@/components/settings/YtdlpUpdater";
 import { toIpcError, type IpcError } from "@/services/ipc";
 import { providers } from "@/services/providers";
 import { useToastStore } from "@/stores/toastStore";
@@ -222,6 +223,7 @@ function YtMusicCard({ provider, onChanged }: { provider: ProviderStatus; onChan
       </div>
       <Notice error={error} />
       {provider.configured && <YtdlpCookies />}
+      {provider.configured && <YtdlpUpdater />}
       <p className="mt-3 flex items-start gap-1.5 rounded-[10px] border border-amber-300/20 bg-amber-300/[0.05] px-3 py-2 text-[11px] leading-relaxed text-ink-2">
         <TriangleAlert size={12} className="mt-0.5 shrink-0 text-amber-300/80" aria-hidden />
         <span>

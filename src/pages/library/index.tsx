@@ -7,10 +7,11 @@ import { AlbumCard } from "@/components/cards/AlbumCard";
 import { ArtistCard } from "@/components/cards/ArtistCard";
 import { PlaylistCard } from "@/components/cards/PlaylistCard";
 import { CatalogueState } from "@/components/common/CatalogueState";
+import { LoadMore } from "@/components/common/LoadMore";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Select } from "@/components/common/Select";
 import { TrackList } from "@/components/track/TrackList";
-import { useLocalCatalogue } from "@/hooks/useLibraryData";
+import { usePagedAlbums, usePagedArtists, usePagedTracks, usePlaylistArtworkTracks } from "@/hooks/useLibraryData";
 import { libraryService } from "@/services/library";
 import { libraryKeys, useLibraryStore } from "@/stores/libraryStore";
 import { playlistArtwork, songCount } from "@/utils/music";
@@ -28,14 +29,15 @@ export function LibraryPage() {
   const genre = searchParams.get("genre")?.trim() || null;
   const options = SORTS[tab];
   const activeSort = options.some((option) => option.value === sort) ? sort : options[0]!.value;
-  const tracks = useLocalCatalogue({
+  const tracks = usePagedTracks({
     sort: activeSort === "title" || activeSort === "artist" || activeSort === "recent" ? activeSort : "title",
-    pageSize: 10_000,
     filter: genre ? { genre } : undefined,
   });
-  const albums = useQuery({ queryKey: [...libraryKeys.albums(), activeSort], queryFn: () => libraryService.albums({ sort: activeSort, limit: 1000 }), enabled: tab === "albums" });
-  const artists = useQuery({ queryKey: [...libraryKeys.artists(), activeSort], queryFn: () => libraryService.artists({ sort: activeSort, limit: 1000 }), enabled: tab === "artists" });
+  const albums = usePagedAlbums({ sort: activeSort }, { enabled: tab === "albums" });
+  const artists = usePagedArtists({ sort: activeSort }, { enabled: tab === "artists" });
   const playlists = useLibraryStore((state) => state.userPlaylists);
+  const playlistArtworkTracks = usePlaylistArtworkTracks(playlists);
+  const stats = useQuery({ queryKey: libraryKeys.stats(), queryFn: () => libraryService.stats() });
   const current = tab === "albums" ? albums : tab === "artists" ? artists : tracks;
 
   const clearGenre = () => {
@@ -98,27 +100,34 @@ export function LibraryPage() {
         <CatalogueState
           pending={current.isPending}
           error={current.error}
-          empty={tracks.data.length === 0 && !tracks.isPending}
+          empty={tab === "all" ? tracks.data.length === 0 : tab === "albums" ? albums.data.length === 0 : tab === "artists" ? artists.data.length === 0 : false}
           onRetry={() => void current.refetch()}
         >
           {tab === "all" && (
             <>
               <p className="mb-2 text-[11.5px] text-ink-3">
-                {songCount(tracks.data.length)}
+                {songCount(genre ? tracks.data.length : (stats.data?.tracks ?? tracks.data.length))}
                 {genre ? ` in ${genre}` : ""}
               </p>
               <TrackList tracks={tracks.data} showArtwork />
+              <LoadMore hasMore={tracks.hasMore} loading={tracks.isFetchingNextPage} onLoadMore={tracks.loadMore} label="Load more tracks" />
             </>
           )}
           {tab === "albums" && (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {albums.data?.map((album) => <AlbumCard key={album.id} album={album} />)}
-            </div>
+            <>
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {albums.data.map((album) => <AlbumCard key={album.id} album={album} />)}
+              </div>
+              <LoadMore hasMore={albums.hasMore} loading={albums.isFetchingNextPage} onLoadMore={albums.loadMore} label="Load more albums" />
+            </>
           )}
           {tab === "artists" && (
-            <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-              {artists.data?.map((artist) => <ArtistCard key={artist.id} artist={artist} />)}
-            </div>
+            <>
+              <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+                {artists.data.map((artist) => <ArtistCard key={artist.id} artist={artist} />)}
+              </div>
+              <LoadMore hasMore={artists.hasMore} loading={artists.isFetchingNextPage} onLoadMore={artists.loadMore} label="Load more artists" />
+            </>
           )}
           {tab === "playlists" && (playlists.length ? (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
@@ -129,7 +138,7 @@ export function LibraryPage() {
                   to={`/playlist/${playlist.id}`}
                   name={playlist.name}
                   subtitle={songCount(playlist.trackIds.length)}
-                  artworkUrl={playlistArtwork(playlist.trackIds, tracks.data)}
+                  artworkUrl={playlistArtwork(playlist.trackIds, playlistArtworkTracks)}
                   trackIds={playlist.trackIds}
                 />
               ))}

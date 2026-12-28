@@ -9,9 +9,9 @@ use crate::util::error::AppError;
 
 impl Database {
     pub fn liked_tracks(&self) -> Result<Vec<LibraryTrack>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let sql = format!(
-                "SELECT {TRACK_COLUMNS} FROM liked_tracks l JOIN tracks t ON t.id = l.track_id ORDER BY l.liked_at DESC, t.title COLLATE NOCASE, t.artist COLLATE NOCASE, t.id"
+                "SELECT {TRACK_COLUMNS} FROM liked_tracks l JOIN tracks t ON t.id = l.track_id WHERE t.missing_since IS NULL ORDER BY l.liked_at DESC, t.title COLLATE NOCASE, t.artist COLLATE NOCASE, t.id"
             );
             let mut statement = db.prepare(&sql)?;
             let tracks = statement
@@ -45,7 +45,7 @@ impl Database {
     }
 
     pub fn playlists(&self) -> Result<Vec<Playlist>, AppError> {
-        self.with_connection(|db| {
+        self.with_read_connection(|db| {
             let mut statement = db.prepare(
                 "SELECT id, name, description, created_at, updated_at FROM playlists ORDER BY created_at, name COLLATE NOCASE, id",
             )?;

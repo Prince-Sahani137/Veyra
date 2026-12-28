@@ -150,7 +150,12 @@ fn slot_order(first: usize, slots: usize) -> Vec<usize> {
 /// row and per play. A miss is still retried, so installing yt-dlp later works
 /// without restarting the app.
 #[cfg(not(target_os = "android"))]
-static DETECTED_BINARY: OnceLock<PathBuf> = OnceLock::new();
+static DETECTED_BINARY: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+#[cfg(not(target_os = "android"))]
+fn detected_binary() -> &'static Mutex<Option<PathBuf>> {
+    DETECTED_BINARY.get_or_init(|| Mutex::new(None))
+}
 
 /// Search results are reused for a short window: the same query arrives again
 /// on retries, back/forward navigation and when two screens ask at once.
@@ -308,7 +313,25 @@ fn cached_stream(video_id: &str) -> Option<Result<String, String>> {
         .map(|entry| entry.result.clone())
 }
 
+/// A busy yt-dlp worker (Android's single embedded interpreter) will accept the
+/// request again as soon as the previous run ends. Caching that as a playback
+/// failure would turn a short overlap into a 30-second outage.
+pub fn is_transient_busy_error(message: &str) -> bool {
+    message
+        .to_ascii_lowercase()
+        .contains("still busy with the previous request")
+}
+
 fn store_stream(video_id: &str, result: &Result<String, String>) {
+    // A transient busy rejection must not be remembered as a failure; drop any
+    // stale entry and let the next call try the embedded worker again.
+    if result
+        .as_ref()
+        .is_err_and(|message| is_transient_busy_error(message))
+    {
+        lock(&STREAM_CACHE).retain(|entry| entry.video_id != video_id);
+        return;
+    }
     let mut cache = lock(&STREAM_CACHE);
     cache.retain(|entry| entry.video_id != video_id);
     if cache.len() >= STREAM_CACHE_ENTRIES {
@@ -540,11 +563,11 @@ fn bot_check_help(has_cookies: bool) -> AppError {
     AppError::network(if has_cookies {
         "YouTube still asks for a sign-in check. Your cookies file may have expired: \
          export a fresh cookies.txt from a browser where you are signed in to YouTube, \
-         and keep yt-dlp up to date (`yt-dlp -U` or your package manager)."
+         and update yt-dlp in Settings \u{2192} Providers \u{2192} YouTube Music."
     } else {
         "YouTube is asking yt-dlp to confirm you are not a bot. In Settings \u{2192} Providers \
          \u{2192} YouTube Music, choose a cookies.txt exported from a browser where you are \
-         signed in to YouTube. Updating yt-dlp (`yt-dlp -U`) can also help."
+         signed in to YouTube. Updating yt-dlp there can also help."
     })
 }
 
@@ -556,14 +579,17 @@ fn explain(error: AppError) -> AppError {
         || lower.contains("n challenge")
         || lower.contains("nsig")
     {
-        " yt-dlp needs a JavaScript runtime such as deno, or an update (`yt-dlp -U`)."
+        " yt-dlp needs a JavaScript runtime such as deno, or a newer release from \
+         Settings \u{2192} Providers \u{2192} YouTube Music."
     } else if lower.contains("page needs to be reloaded") {
         " YouTube turned every client away for this video. Try again in a moment, update \
-         yt-dlp (`yt-dlp -U`), or export a fresh cookies.txt in Settings \u{2192} Providers."
+         yt-dlp in Settings \u{2192} Providers \u{2192} YouTube Music, or export a fresh \
+         cookies.txt there."
     } else if lower.contains("requested format is not available") {
-        " Every YouTube client refused the audio formats. Update yt-dlp (distro \
-         packages are often months old: use `pipx install -U yt-dlp` or `yt-dlp -U`) \
-         and install deno so it can solve YouTube's JavaScript challenge."
+        " Every YouTube client refused the audio formats. Update yt-dlp in \
+         Settings \u{2192} Providers \u{2192} YouTube Music (the bundled copy is used \
+         before any system install) and install deno so it can solve YouTube's \
+         JavaScript challenge."
     } else {
         return error;
     };
@@ -584,13 +610,11 @@ impl YtMusicProvider {
     /// first hit is cached for the session.
     #[cfg(not(target_os = "android"))]
     pub fn detect() -> Option<Self> {
-        if let Some(binary) = DETECTED_BINARY.get() {
-            return Some(Self {
-                binary: binary.clone(),
-            });
+        if let Some(binary) = lock(detected_binary()).clone() {
+            return Some(Self { binary });
         }
         let provider = detect_from(candidate_binaries())?;
-        let _ = DETECTED_BINARY.set(provider.binary.clone());
+        *lock(detected_binary()) = Some(provider.binary.clone());
         Some(provider)
     }
 
@@ -777,14 +801,22 @@ impl YtMusicProvider {
         }
         #[cfg(not(target_os = "android"))]
         {
-            self.download_with(video_id, directory, &mut on_progress, None)
+            self.download_with(
+                video_id,
+                directory,
+                &mut on_progress,
+                None,
+                DownloadMode::ConvertToM4a,
+            )
         }
     }
 
     /// Downloads one track for the background top-ten cache.
     ///
     /// Android uses the native resolver because the embedded Python runtime has
-    /// no ffmpeg; desktop uses yt-dlp at a reduced rate so cache work cannot
+    /// no ffmpeg. Desktop writes the original audio container straight from
+    /// yt-dlp without extract-audio or embedding post-processors, so the cache
+    /// also works without ffmpeg; it runs at a reduced rate so cache work cannot
     /// monopolise the connection a listener is streaming from.
     pub fn download_cache_audio(
         &self,
@@ -798,7 +830,13 @@ impl YtMusicProvider {
         }
         #[cfg(not(target_os = "android"))]
         {
-            self.download_with(video_id, directory, &mut |_| {}, Some(CACHE_DOWNLOAD_RATE))
+            self.download_with(
+                video_id,
+                directory,
+                &mut |_| {},
+                Some(CACHE_DOWNLOAD_RATE),
+                DownloadMode::Direct,
+            )
         }
     }
 
@@ -809,32 +847,32 @@ impl YtMusicProvider {
         directory: &Path,
         on_progress: &mut impl FnMut(u8),
         limit_rate: Option<&str>,
+        mode: DownloadMode,
     ) -> Result<PathBuf, AppError> {
         if !valid_video_id(video_id) {
             return Err(AppError::invalid_input("Invalid YouTube video id"));
         }
-        #[cfg(not(target_os = "android"))]
-        ensure_ffmpeg(&self.binary)?;
+        if mode == DownloadMode::ConvertToM4a {
+            ensure_ffmpeg(&self.binary)?;
+        }
         std::fs::create_dir_all(directory)?;
         let dir = directory.to_string_lossy().to_string();
         let watch = format!("https://www.youtube.com/watch?v={video_id}");
-        let mut args = vec![
-            "-f",
-            AUDIO_FORMAT,
-            "--extract-audio",
-            "--audio-format",
-            "m4a",
-            "--audio-quality",
-            "0",
-            "--embed-metadata",
-            "--embed-thumbnail",
-            "--convert-thumbnails",
-            "jpg",
-            "--newline",
-            "--progress",
-            "--no-playlist",
-            "--no-warnings",
-        ];
+        let mut args = vec!["-f", AUDIO_FORMAT];
+        if mode == DownloadMode::ConvertToM4a {
+            args.extend([
+                "--extract-audio",
+                "--audio-format",
+                "m4a",
+                "--audio-quality",
+                "0",
+                "--embed-metadata",
+                "--embed-thumbnail",
+                "--convert-thumbnails",
+                "jpg",
+            ]);
+        }
+        args.extend(["--newline", "--progress", "--no-playlist", "--no-warnings"]);
         if let Some(rate) = limit_rate {
             args.extend(["--limit-rate", rate]);
         }
@@ -1373,6 +1411,22 @@ fn parse_percent(line: &str) -> Option<u8> {
         .map(|value| value.clamp(0.0, 100.0) as u8)
 }
 
+/// Which post-processing a desktop download requests from yt-dlp.
+#[cfg(not(target_os = "android"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DownloadMode {
+    /// Convert to a tagged m4a and embed artwork (needs ffmpeg).
+    ConvertToM4a,
+    /// Save the original audio container untouched (no ffmpeg needed).
+    Direct,
+}
+
+/// Audio extensions yt-dlp can write without an ffmpeg post-processor.
+#[cfg(any(not(target_os = "android"), test))]
+const DOWNLOAD_AUDIO_EXTENSIONS: &[&str] = &[
+    "m4a", "mp4", "webm", "mp3", "ogg", "opus", "mka", "aac", "flac", "wav",
+];
+
 /// Finds a completed download by its `[video_id]` suffix.
 #[cfg(not(target_os = "android"))]
 fn find_download(directory: &Path, video_id: &str) -> Option<PathBuf> {
@@ -1388,7 +1442,11 @@ fn find_download(directory: &Path, video_id: &str) -> Option<PathBuf> {
                 && path
                     .extension()
                     .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("m4a"))
+                    .is_some_and(|extension| {
+                        DOWNLOAD_AUDIO_EXTENSIONS
+                            .iter()
+                            .any(|known| extension.eq_ignore_ascii_case(known))
+                    })
         })
 }
 
@@ -1408,6 +1466,11 @@ fn candidate_binaries() -> Vec<PathBuf> {
     if let Some(custom) = std::env::var_os("VEYRA_YTDLP") {
         candidates.push(PathBuf::from(custom));
     }
+    // A copy installed by the in-app updater wins over the bundled sidecar, so
+    // an explicit update takes effect even though the app bundle is read-only.
+    if let Some(updated) = managed_ytdlp_path() {
+        candidates.push(updated);
+    }
     // The copy shipped inside the DEB/AppImage/installer (configured as a Tauri sidecar).
     // Its own name avoids clashing with a distro `yt-dlp` package in /usr/bin.
     if let Some(dir) = std::env::current_exe()
@@ -1417,15 +1480,19 @@ fn candidate_binaries() -> Vec<PathBuf> {
         candidates.push(dir.join(format!("veyra-yt-dlp{}", std::env::consts::EXE_SUFFIX)));
     }
     // During `tauri dev`, the downloaded sidecar lives in the source tree rather
-    // than beside the debug executable. Release bundles use the adjacent copy above.
-    let dev_sidecar = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("binaries")
-        .join(format!(
-            "veyra-yt-dlp-{}{}",
-            env!("VEYRA_TARGET_TRIPLE"),
-            std::env::consts::EXE_SUFFIX
-        ));
-    candidates.push(dev_sidecar);
+    // than beside the debug executable. Release builds must never search the
+    // build machine's source tree.
+    #[cfg(debug_assertions)]
+    {
+        let dev_sidecar = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("binaries")
+            .join(format!(
+                "veyra-yt-dlp-{}{}",
+                env!("VEYRA_TARGET_TRIPLE"),
+                std::env::consts::EXE_SUFFIX
+            ));
+        candidates.push(dev_sidecar);
+    }
 
     // A bare name keeps normal `PATH` lookup (and `PATHEXT` on Windows).
     candidates.push(PathBuf::from("yt-dlp"));
@@ -1455,6 +1522,184 @@ fn candidate_binaries() -> Vec<PathBuf> {
         }
     }
     candidates
+}
+
+/// Directory where the in-app updater stores a user-installed yt-dlp copy.
+/// It lives in the user's data directory, not the read-only app bundle, and is
+/// searched before the bundled sidecar.
+#[cfg(any(not(target_os = "android"), test))]
+fn managed_ytdlp_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("io.github", "prince-sahani", "veyra")
+        .map(|dirs| dirs.data_dir().join("yt-dlp"))
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+fn managed_ytdlp_path() -> Option<PathBuf> {
+    managed_ytdlp_dir().map(|dir| dir.join(format!("veyra-yt-dlp{}", std::env::consts::EXE_SUFFIX)))
+}
+
+#[cfg(not(target_os = "android"))]
+const YTDLP_RELEASES_API: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
+#[cfg(not(target_os = "android"))]
+const YTDLP_DOWNLOAD_BASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/download";
+#[cfg(any(not(target_os = "android"), test))]
+const MAX_YTDLP_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Asset published by yt-dlp for the running platform.
+#[cfg(any(not(target_os = "android"), test))]
+fn updater_asset_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "yt-dlp.exe"
+    } else if cfg!(target_os = "macos") {
+        "yt-dlp_macos"
+    } else if cfg!(target_os = "linux") {
+        if cfg!(target_arch = "aarch64") {
+            "yt-dlp_linux_aarch64"
+        } else {
+            "yt-dlp_linux"
+        }
+    } else {
+        "yt-dlp"
+    }
+}
+
+/// Extracts the lowercase SHA-256 for `asset` from yt-dlp's `SHA2-256SUMS`.
+#[cfg(any(not(target_os = "android"), test))]
+fn checksum_for(checksums: &str, asset: &str) -> Option<String> {
+    checksums.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        let expected = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*');
+        (name == asset && expected.len() == 64 && expected.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| expected.to_ascii_lowercase())
+    })
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// Checks downloaded bytes against the published checksum list before they
+/// are ever written into the executable location.
+#[cfg(any(not(target_os = "android"), test))]
+fn verify_updater_download(bytes: &[u8], checksums: &str, asset: &str) -> Result<String, AppError> {
+    let expected = checksum_for(checksums, asset).ok_or_else(|| {
+        AppError::network(format!(
+            "The yt-dlp release did not publish a SHA-256 checksum for {asset}."
+        ))
+    })?;
+    let actual = sha256_hex(bytes);
+    if actual != expected {
+        return Err(AppError::network(format!(
+            "yt-dlp download failed its SHA-256 checksum (expected {expected}, got {actual})."
+        )));
+    }
+    Ok(actual)
+}
+
+#[cfg(not(target_os = "android"))]
+fn fetch_github(url: &str, timeout: Duration, limit: u64) -> Result<Vec<u8>, AppError> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .http_status_as_error(false)
+            .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
+            .build(),
+    );
+    let mut response = agent
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|error| AppError::network(format!("Could not reach GitHub: {error}")))?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(AppError::network(format!(
+            "GitHub answered HTTP {status} while fetching {url}."
+        )));
+    }
+    let mut body = Vec::new();
+    response
+        .body_mut()
+        .with_config()
+        .limit(limit)
+        .reader()
+        .read_to_end(&mut body)
+        .map_err(|error| AppError::network(format!("yt-dlp download failed: {error}")))?;
+    Ok(body)
+}
+
+/// Downloads the latest official yt-dlp release, verifies its SHA-256 against
+/// the release's `SHA2-256SUMS`, and stores it in the user data directory.
+///
+/// The updated copy is searched before the bundled sidecar, so this works even
+/// when Veyra is installed in a read-only app bundle.
+#[cfg(not(target_os = "android"))]
+pub fn update_ytdlp() -> Result<String, AppError> {
+    let release_bytes = fetch_github(YTDLP_RELEASES_API, Duration::from_secs(25), 2 * 1024 * 1024)?;
+    let release: Value = serde_json::from_slice(&release_bytes).map_err(|error| {
+        AppError::network(format!("GitHub returned unreadable release data: {error}"))
+    })?;
+    let tag = release
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|tag| {
+            !tag.is_empty()
+                && tag.len() <= 40
+                && tag
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        })
+        .ok_or_else(|| AppError::network("GitHub did not report a yt-dlp release version."))?
+        .to_owned();
+    let asset = updater_asset_name();
+    let base = format!("{YTDLP_DOWNLOAD_BASE}/{tag}");
+    let checksums = String::from_utf8_lossy(&fetch_github(
+        &format!("{base}/SHA2-256SUMS"),
+        Duration::from_secs(25),
+        2 * 1024 * 1024,
+    )?)
+    .into_owned();
+    // Fail before transferring the large binary if the release has no entry.
+    checksum_for(&checksums, asset).ok_or_else(|| {
+        AppError::network(format!(
+            "The yt-dlp release did not publish a SHA-256 checksum for {asset}."
+        ))
+    })?;
+    let bytes = fetch_github(
+        &format!("{base}/{asset}"),
+        Duration::from_secs(240),
+        MAX_YTDLP_BYTES,
+    )?;
+    verify_updater_download(&bytes, &checksums, asset)?;
+
+    let dir = managed_ytdlp_dir()
+        .ok_or_else(|| AppError::internal("Could not resolve the application data directory."))?;
+    std::fs::create_dir_all(&dir)?;
+    let destination = dir.join(format!("veyra-yt-dlp{}", std::env::consts::EXE_SUFFIX));
+    let temporary = dir.join(format!("veyra-yt-dlp.tmp{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&temporary, &bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755))?;
+    }
+    if std::fs::rename(&temporary, &destination).is_err() {
+        // Windows refuses to rename over an existing executable.
+        let _ = std::fs::remove_file(&destination);
+        std::fs::rename(&temporary, &destination)?;
+    }
+    *lock(detected_binary()) = None;
+    if detect_from(candidate_binaries()).is_none_or(|provider| provider.binary != destination) {
+        return Err(AppError::internal(
+            "The updated yt-dlp was saved but could not be started.",
+        ));
+    }
+    PREFERRED_SLOT.store(DEFAULT_SLOT, Ordering::Relaxed);
+    lock(&STREAM_CACHE).clear();
+    Ok(tag)
 }
 
 /// Returns the first candidate that answers `--version`.
@@ -2230,6 +2475,104 @@ echo "$dir/Test [dQw4w9WgXcQ].m4a"
     }
 
     #[test]
+    fn cache_download_writes_direct_audio_without_extract_post_processing() {
+        let downloads = tempfile::tempdir().expect("downloads");
+        let (_directory, binary) = script(
+            r#"#!/bin/sh
+dir=""
+prev=""
+for arg in "$@"; do
+  case "$arg" in
+    --extract-audio|--audio-format|--embed-thumbnail|--convert-thumbnails|--embed-metadata)
+      echo "unexpected post-processing flag: $arg" >&2
+      exit 9
+      ;;
+  esac
+  [ "$prev" = "-P" ] && dir="$arg"
+  prev="$arg"
+done
+touch "$dir/Cached [dQw4w9WgXcQ].webm"
+echo "$dir/Cached [dQw4w9WgXcQ].webm"
+"#,
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let path = provider
+            .download_cache_audio("dQw4w9WgXcQ", downloads.path())
+            .expect("cache download");
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("Cached [dQw4w9WgXcQ].webm")
+        );
+    }
+
+    #[test]
+    fn cache_download_finds_unconverted_audio_when_filepath_was_not_printed() {
+        let downloads = tempfile::tempdir().expect("downloads");
+        let (_directory, binary) = script(
+            r#"#!/bin/sh
+dir=""
+prev=""
+for arg in "$@"; do
+  [ "$prev" = "-P" ] && dir="$arg"
+  prev="$arg"
+done
+touch "$dir/Cached [dQw4w9WgXcQ].webm"
+"#,
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let path = provider
+            .download_cache_audio("dQw4w9WgXcQ", downloads.path())
+            .expect("cache download");
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("Cached [dQw4w9WgXcQ].webm")
+        );
+    }
+
+    #[test]
+    fn busy_worker_error_is_not_cached_as_a_stream_failure() {
+        let _guard = options_guard();
+        let (_dir, binary) = script(
+            "#!/bin/sh\necho 'yt-dlp is still busy with the previous request.' >&2\nexit 1\n",
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let first = provider.stream_url("busyTrack01").unwrap_err().to_string();
+        assert!(first.contains("still busy"), "{first}");
+        // The failed busy attempt must not be served from STREAM_ERROR_TTL.
+        // Calling again runs yt-dlp again and reports the same real error.
+        let second = provider.stream_url("busyTrack01").unwrap_err().to_string();
+        assert!(second.contains("still busy"), "{second}");
+    }
+
+    #[test]
+    fn updater_checksum_parsing_selects_the_platform_asset() {
+        let checksums = "aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44  yt-dlp_linux\n\
+                         00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff *yt-dlp.exe\n";
+        assert_eq!(
+            checksum_for(checksums, "yt-dlp_linux"),
+            Some("aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44".into())
+        );
+        assert_eq!(
+            checksum_for(checksums, "yt-dlp.exe"),
+            Some("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff".into())
+        );
+        assert_eq!(checksum_for(checksums, "yt-dlp_macos"), None);
+    }
+
+    #[test]
+    fn updater_rejects_a_checksum_mismatch_before_writing() {
+        let checksums = format!("{}  asset\n", "0".repeat(64));
+        let error = verify_updater_download(b"not yt-dlp", &checksums, "asset").unwrap_err();
+        assert!(error.to_string().contains("checksum"), "{error}");
+        let expected = sha256_hex(b"yt-dlp bytes");
+        let good = format!("{expected}  asset\n");
+        assert_eq!(
+            verify_updater_download(b"yt-dlp bytes", &good, "asset").expect("verified"),
+            expected
+        );
+    }
+
+    #[test]
     fn download_failure_is_a_network_error() {
         let downloads = tempfile::tempdir().expect("downloads");
         let (_directory, binary) = script("#!/bin/sh\necho 'download boom' >&2\nexit 1\n");
@@ -2346,7 +2689,8 @@ echo "$dir/Test [dQw4w9WgXcQ].m4a"
         let provider = YtMusicProvider::with_binary(binary);
         let error = provider.stream_url("reloadPers1").unwrap_err().to_string();
         assert!(error.contains("Try again in a moment"), "{error}");
-        assert!(error.contains("yt-dlp -U"), "{error}");
+        assert!(error.contains("Settings"), "{error}");
+        assert!(!error.contains("yt-dlp -U"), "{error}");
     }
 
     #[test]
@@ -2385,7 +2729,8 @@ echo "$dir/Test [dQw4w9WgXcQ].m4a"
             script("#!/bin/sh\necho 'ERROR: Requested format is not available' >&2; exit 1");
         let provider = YtMusicProvider::with_binary(binary);
         let error = provider.stream_url("fmtPersiT01").unwrap_err().to_string();
-        assert!(error.contains("yt-dlp -U"), "{error}");
+        assert!(error.contains("Settings"), "{error}");
+        assert!(!error.contains("yt-dlp -U"), "{error}");
     }
 
     #[test]
