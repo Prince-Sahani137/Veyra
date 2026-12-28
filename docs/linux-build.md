@@ -65,4 +65,4 @@ AppImage still relies on compatible host system libraries. The DEB package is th
 
 Pushing a version tag such as `v0.1.0` starts `.github/workflows/release.yml`. It runs checks, builds Linux packages and a Windows installer, then attaches the outputs and SHA-256 checksums to a GitHub Release.
 
-The workflow currently targets x86_64. It does not publish an APT repository. Users install a downloaded DEB with `sudo apt install ./veyra_*.deb`.
+The workflow currently targets x86_64. Tagged releases also publish the signed APT repository at <https://prince-sahani137.github.io/Veyra/>; see [apt-repository.md](apt-repository.md) for user install commands. Downloaded DEBs can still be installed directly with `sudo apt install ./veyra_*.deb`.

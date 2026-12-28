@@ -134,9 +134,9 @@ bundler version.
 - The macOS app is unsigned and not notarized; users approve first launch via
   System Settings → Privacy & Security → Open Anyway. See
   [macos-installation.md](macos-installation.md).
-- Linux users can install the signed APT repository described in
-  [apt-repository.md](apt-repository.md) once its signing secrets and GitHub
-  Pages source are configured. Otherwise install the DEB directly with
+- Linux users can install and update through the live signed APT repository at
+  <https://prince-sahani137.github.io/Veyra/>; see
+  [apt-repository.md](apt-repository.md). Manual DEB installs still work with
   `sudo apt install ./veyra_*.deb`.
 - The Android ARM64 debug APK is produced separately by the Android workflow and
   is not part of the desktop release workflow.

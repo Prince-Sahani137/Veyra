@@ -11,182 +11,128 @@
 </p>
 
 <p align="center">
-  <strong>A music player built around your library, your listening habits, and real audio playback.</strong><br>
-  Local music and online sources in one carefully designed experience.
+  <strong>Your music, your library, one clean player.</strong><br>
+  Local files and online sources together on desktop and Android.
 </p>
 
----
+Veyra is a fast, native music player built with **Tauri 2, React, TypeScript, and Rust**. It plays your local library, connects to music providers, and keeps playback in a real native audio engine.
 
-## Overview
+## Install Veyra
 
-**Veyra** is a cross-platform music player built with **Tauri 2, React 19, TypeScript, and Rust**. It combines a native audio engine with a local music library, discovery tools, online music providers, and a responsive interface for desktop and Android.
+Grab the latest build from [GitHub Releases](https://github.com/Prince-Sahani137/Veyra/releases), or use the platform steps below.
 
-Playback and core application services live on the native side. The frontend presents and controls that state instead of trying to act as the audio engine itself.
+### Linux
 
-The visual design uses a quiet obsidian and charcoal foundation, warm-sand accents, and artwork-led layouts. The desktop and mobile interfaces adapt to their respective screen sizes.
+**Recommended — signed APT repository** (x86_64 Debian/Ubuntu):
 
-## Screens
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
 
-- **Home:** Listening-based shelves, quick access to your library, recommendations, recently played music, and the Mix Lab entry point.
-- **Search and Discover:** Find music across enabled providers, browse artists and albums, and explore recommendations.
-- **Your Library:** Browse folders, tracks, albums, artists, playlists, and liked songs.
-- **Now Playing:** Artwork, playback controls, queue, progress seeking, and lyrics.
-- **Stats:** Listening activity, play counts, top songs, and top artists.
-- **Settings:** Configure playback, appearance, library folders, providers, lyrics, updates, and integrations.
+curl -fsSL https://prince-sahani137.github.io/Veyra/veyra-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/veyra-archive-keyring.gpg >/dev/null
 
-## Features
+sudo chmod 0644 /etc/apt/keyrings/veyra-archive-keyring.gpg
 
-### Playback
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/veyra-archive-keyring.gpg] https://prince-sahani137.github.io/Veyra stable main" \
+  | sudo tee /etc/apt/sources.list.d/veyra.list >/dev/null
 
-- Native playback engine built with **CPAL**, **Symphonia**, **Rubato**, and a ring buffer.
-- Local playback for MP3, FLAC, WAV, AAC, ALAC, Ogg Vorbis, Opus, AIFF, and supported PCM formats.
-- Online playback through providers that Veyra supports.
-- Queue management, play next, shuffle, repeat, and sleep timer.
-- Seeking, track preloading, and gapless-transition support.
-- Output-device selection and recovery handling.
-- 10-band equalizer and ReplayGain support.
-- Playback position based on audio consumed by the output device rather than only decoder progress.
+sudo apt update
+sudo apt install veyra
+```
 
-The real-time audio callback is kept separate from decoding and network work. This helps prevent slow file or stream operations from blocking the output callback.
+Update later with:
 
-### Library and organisation
+```bash
+sudo apt update && sudo apt upgrade
+```
 
-- Scan and manage local music folders.
-- Read embedded tags and artwork, with a local artwork cache.
-- Search your local catalogue.
-- Create and manage playlists.
-- Like local and online tracks.
-- Recently played history and listening statistics.
-- Save and manage favourite artists.
-- Import playlists from supported Spotify links and accounts.
-
-### Discovery and personalisation
-
-- Home recommendations seeded from your listening history, liked tracks, and favourite artists.
-- Mix Lab and Discover shelves.
-- Quick access to frequently played and saved music.
-- Local recommendations that can work without an online recommendation account.
-- Optional online similarity sources, including ListenBrainz and Last.fm.
-- Hide tracks from future recommendations.
-
-### Lyrics and listening stats
-
-- Synced lyrics with current-line highlighting.
-- Optional online lyric lookup through LRCLIB.
-- Local LRC files take priority when available.
-- Listening activity graph, top artists, top songs, total plays, and listening time.
-- Online listening history is included where provider metadata is available.
-
-### Desktop and Android integrations
-
-- Linux **MPRIS** media controls, Windows **System Media Transport Controls**, and macOS **Now Playing / Control Center**.
-- Desktop system tray integration on Linux and Windows, plus a macOS menu bar icon with close-to-tray.
-- Discord Rich Presence on supported desktop builds (Linux, Windows, and macOS) and Android builds.
-- Android playback service integration with native media-session, notification, and audio-focus handling.
-- In-app update notifier with one-click update and restart on desktop builds.
-- In-app broadcast announcements that work without publishing a new release.
-
-## Music providers
-
-Veyra keeps provider capabilities separate so it is clear where a track comes from and what actions are available.
-
-| Provider | Search / metadata | Audio playback in Veyra | Details |
-|---|:---:|:---:|---|
-| **Local library** | Yes | Yes | Plays files from folders you add. |
-| **Jamendo** | Yes | Yes | Catalogue tracks include their licence and attribution information. Configure your client ID in Settings. |
-| **YouTube Music** | Yes | Yes | Enabled by default. Uses yt-dlp; desktop builds bundle the required yt-dlp and Deno sidecars. Track downloads also require `ffmpeg` on `PATH`. |
-| **Spotify** | Yes | No | Metadata, supported playlist import, and remote control of an existing Spotify session. Veyra does not stream Spotify audio. |
-
-YouTube Music search includes song, album, and artist results. Top results are cached to improve repeat access and playback preparation. You can disable the provider in **Settings → Providers**.
-
-For YouTube Music, Veyra may need a browser-exported `cookies.txt` when YouTube blocks unauthenticated requests. Keep that file private and only configure it on a device you control.
-
-## Updates and announcements
-
-### Automatic app updates
-
-Desktop builds check the latest release manifest on launch and every six hours. When a newer version is available, Veyra shows a persistent update card with release notes, download progress, and a one-click update-and-restart action. You can dismiss it with **Later** or retry after a failure.
-
-- Supported: Linux AppImage, Windows NSIS installer, and macOS app bundles.
-- Not supported: Android (install the newer APK manually) and browser preview builds.
-- Linux DEB installs are not updated by the in-app updater; use the APT repository or install a newer DEB manually.
-- Installs from `0.1.3` or earlier do not include the updater and need one manual install of a newer build.
-
-Releases are signed with the Tauri updater key, and the workflow publishes `latest.json` and `*.sig` assets alongside the installers. See [docs/releasing.md](docs/releasing.md) for the signing setup, release process, and asset list.
-
-### Custom in-app announcements
-
-The maintainer can broadcast a notification without cutting a new app release:
-
-1. Open **Actions → Send in-app notification → Run workflow** on GitHub.
-2. Enter a title, message, and level (`info`, `warning`, or `critical`).
-3. Optionally add a link, an expiry time, or a stable ID to replace an existing notification later.
-4. To remove a notification, run the workflow with **Remove** enabled and the matching ID.
-
-Notifications are read from the `notifications` branch on launch and every 30 minutes on desktop, Android, and browser development builds. They appear as persistent cards, can link to an external page, and are dismissed individually. Malformed, expired, or offline manifests fail silently so they never block the app.
-
-## Platforms and downloads
-
-| Platform | Current build | Distribution status |
-|---|---|---|
-| **Linux x86_64** | DEB and AppImage | Desktop release packages are built by GitHub Actions. |
-| **Windows x86_64** | NSIS EXE installer | Desktop release installer is built by GitHub Actions. |
-| **macOS Apple Silicon** | DMG and ZIP | Desktop release packages are built by GitHub Actions. |
-| **macOS Intel** | DMG and ZIP | Desktop release packages are built by GitHub Actions. |
-| **Android ARM64** | Debug APK | Experimental target; APK is built by the Android workflow and is not currently part of the desktop release workflow. |
-
-Get desktop packages from [GitHub Releases](https://github.com/Prince-Sahani137/Veyra/releases).
-
-For the Android debug APK, open [GitHub Actions](https://github.com/Prince-Sahani137/Veyra/actions/workflows/android.yml), select a successful **Android debug APK** run, and download the **veyra-debug-apk** artifact.
-
-### Install on Linux
-
-Download the DEB from the Releases page, then install it:
+Prefer not to add the repository? Install the downloaded DEB directly:
 
 ```bash
 sudo apt install ./veyra_*.deb
 ```
 
-Or download the AppImage, make it executable, and run it:
+Or run the portable AppImage:
 
 ```bash
 chmod +x Veyra_*.AppImage
 ./Veyra_*.AppImage
 ```
 
-The DEB is a local package install. Veyra does not currently provide a hosted APT repository, so `sudo apt install veyra` is not available.
+The in-app updater does not update APT or manually installed DEB packages; use `apt` for those.
 
-### Install on Windows
+### Windows
 
-Download and run the Veyra NSIS EXE installer from the latest GitHub Release.
+Download the latest `_x64-setup.exe` from [Releases](https://github.com/Prince-Sahani137/Veyra/releases) and run it.
 
-### Install on macOS
+The installer is not code-signed yet, so Windows SmartScreen may ask for confirmation.
 
-See [docs/macos-installation.md](docs/macos-installation.md) for complete instructions, including:
+### macOS
 
-- Choosing Apple Silicon vs. Intel
-- DMG and ZIP installation
-- Gatekeeper "Open Anyway" approval
-- SHA-256 checksum verification
-- Updating and uninstalling
-- Common problems
+Requires **macOS 14.2 or newer**.
 
-The macOS build publishes only what CI can verify. The physical-hardware tests that are still outstanding are tracked in [docs/macos-testing-checklist.md](docs/macos-testing-checklist.md).
+1. Download the DMG for your Mac: **Apple Silicon** (`arm64`) or **Intel** (`x86_64`).
+2. Open the DMG and drag **Veyra** into **Applications**.
+3. On first launch, if Gatekeeper blocks the app, open **System Settings → Privacy & Security → Open Anyway**.
 
-### Install on Android
+Full macOS instructions, ZIP options, checksums, and troubleshooting: [docs/macos-installation.md](docs/macos-installation.md).
 
-Download the `veyra-debug-apk` artifact from a successful Android Actions run, extract the APK, and install it on an ARM64 Android device. Debug APKs are for testing and are not signed production Play Store releases.
+### Android
+
+Android is experimental. Download the `veyra-debug-apk` artifact from a successful run of the [Android workflow](https://github.com/Prince-Sahani137/Veyra/actions/workflows/android.yml), extract it, and install the ARM64 APK. These are debug builds, not Play Store releases.
+
+### Command line (Linux and Windows)
+
+```bash
+npm install --global veyra-music
+veyra-music install
+```
+
+## Quick start
+
+1. **Open Settings → Library** and add a music folder. Veyra scans tags and artwork locally and keeps your files untouched.
+2. **Open Settings → Providers** to configure online sources. YouTube Music works out of the box on desktop; use **Update yt-dlp** there if playback starts failing.
+3. **Head to Home or Search** and start playing. Use the queue button to manage upcoming tracks, or open **Now Playing** for lyrics and controls.
+4. **Check Settings → Updates** for manual update checks and version details.
+
+## What you get
+
+- **Native playback:** MP3, FLAC, WAV, AAC, ALAC, Ogg Vorbis, Opus, AIFF, and supported PCM formats.
+- **Real player features:** gapless playback, queue control, shuffle, repeat, sleep timer, output-device selection, 10-band EQ, ReplayGain, and audio-device recovery.
+- **Library tools:** folder scanning, embedded tags and artwork, search, playlists, likes, listening history, and stats.
+- **Discovery:** Home recommendations, Mix Lab, Discover shelves, and optional ListenBrainz/Last.fm similarity.
+- **Lyrics:** local LRC files and optional online lookup through LRCLIB.
+- **Desktop integrations:** Linux MPRIS, Windows SMTC, macOS Now Playing/Control Center, tray controls, and Discord Rich Presence.
+- **Android integration:** native media session, notification controls, playback service, and audio-focus handling.
+- **Updates and announcements:** signed one-click desktop updates and broadcast in-app notifications.
+
+### Music providers
+
+| Provider | Search | Playback | Notes |
+|---|:---:|:---:|---|
+| **Local library** | Yes | Yes | Your own files; nothing is uploaded. |
+| **YouTube Music** | Yes | Yes | Unofficial, powered by yt-dlp. Desktop bundles yt-dlp and Deno; track downloads need `ffmpeg` on `PATH`. |
+| **Jamendo** | Yes | Yes | Add your client ID in Settings. Check each track's licence. |
+| **Spotify** | Yes | No | Metadata, playlist import, and remote control only. Veyra does not stream Spotify audio. |
+
+For YouTube Music, a browser-exported `cookies.txt` may be needed if YouTube blocks anonymous requests. Keep it private and use it only on a device you control.
+
+## Updates and notifications
+
+Desktop builds check for signed updates on launch and every six hours. When an update is ready, Veyra shows release notes, download progress, and a one-click update-and-restart action.
+
+- Supported: Linux AppImage, Windows NSIS installer, and macOS `.app` builds.
+- Installs from `0.1.3` or older need one manual install of `0.2.0`; after that, updates are in-app.
+- Android APKs update manually. Linux DEB installs update through APT or a newer DEB.
+- The maintainer can send in-app announcements from **Actions → Send in-app notification** without publishing a new release.
+
+See [docs/releasing.md](docs/releasing.md) for the release process and signing setup.
 
 ## Build from source
 
-### Requirements
+You need **Node.js 22.22.2+**, **Rust 1.90+**, Git, and the platform build dependencies for Tauri.
 
-- Node.js **22.22.2 or newer**
-- Rust **1.90 or newer**
-- Git
-- Platform-specific Tauri build dependencies
-
-On Debian or Ubuntu, install the native dependencies:
+On Debian/Ubuntu:
 
 ```bash
 sudo apt update
@@ -195,7 +141,7 @@ sudo apt install -y build-essential curl wget file pkg-config cmake unzip \
   librsvg2-dev libasound2-dev
 ```
 
-### Run the desktop development build
+Clone and run the desktop app:
 
 ```bash
 git clone https://github.com/Prince-Sahani137/Veyra.git
@@ -204,33 +150,23 @@ npm ci
 npm run tauri dev
 ```
 
-The Tauri development/build hooks prepare the required desktop sidecars automatically. To run the frontend in a browser without native playback or filesystem access:
+Build desktop packages:
+
+```bash
+# Linux
+npm run tauri build -- --bundles deb,appimage
+
+# Windows (MSVC toolchain + Visual Studio C++ build tools)
+npm run tauri build -- --bundles nsis
+```
+
+Frontend-only preview in a browser (no native audio or filesystem access):
 
 ```bash
 npm run dev
 ```
 
-### Build desktop packages
-
-Linux:
-
-```bash
-npm run tauri build -- --bundles deb,appimage
-```
-
-Windows (from a Windows environment with the Rust MSVC toolchain and Visual Studio C++ build tools):
-
-```bash
-npm run tauri build -- --bundles nsis
-```
-
-The release workflow builds the desktop installers, signs the in-app updater bundles, publishes `latest.json`, and attaches everything to the GitHub Release when a matching version tag is pushed. See [docs/releasing.md](docs/releasing.md) for details.
-
-### Build Android
-
-The Android project uses Tauri's Android tooling, JDK 17, Android SDK/NDK, CMake, and Python 3.12 for the embedded yt-dlp integration. The current automated Android target builds an **ARM64 debug APK**.
-
-After installing the Android toolchain and configuring the Android target:
+Android builds require JDK 17, the Android SDK/NDK, CMake, and Python 3.12. The current automated target is an ARM64 debug APK:
 
 ```bash
 npm ci
@@ -239,11 +175,7 @@ node scripts/android-patch-project.mjs
 npm run tauri android build -- --debug --apk --target aarch64 --ci
 ```
 
-The Android GitHub Actions workflow configures the build environment and produces the `veyra-debug-apk` artifact. Some Android integration dependencies are supplied to the workflow through the project's private build configuration.
-
-## Quality checks
-
-Run from the repository root:
+### Checks
 
 ```bash
 npm ci
@@ -252,90 +184,35 @@ npm run typecheck
 npm test
 npm run build
 npm run prepare:sidecars
-```
 
-For Rust checks:
-
-```bash
 cd src-tauri
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-The repository has GitHub Actions workflows for desktop CI, cross-platform preview builds, Android debug APKs, custom in-app notifications, and tagged desktop releases. A successful CI run confirms the checks and build steps in that workflow; it does not replace playback testing on physical audio hardware.
-
-## Project structure
-
-```text
-veyra/
-├── src/                         React + TypeScript frontend
-│   ├── components/              Player, navigation, cards, notifications, library UI
-│   ├── pages/                   Home, Search, Discover, Library, Stats, Settings
-│   ├── hooks/                   Frontend data and player hooks
-│   ├── services/                Native bridge, updater, and notification helpers
-│   ├── stores/                  Player, UI, update, notification, and library state
-│   └── styles/                  Theme tokens and responsive styling
-├── src-tauri/
-│   ├── src/
-│   │   ├── audio/               Decoder, output, DSP, queue, stream sources
-│   │   ├── commands/            Tauri command handlers
-│   │   ├── database/            SQLite storage and migrations
-│   │   ├── providers/           Local, Jamendo, Spotify, YouTube Music
-│   │   ├── scanner/             Local library scanner
-│   │   ├── recommend/           Recommendation logic
-│   │   └── media/               Desktop media integrations
-│   ├── plugins/veyra-android/   Android playback and platform bridge
-│   └── gen/android/             Generated Android project
-├── scripts/                     Sidecar and Android build helpers
-├── docs/                        Platform and release guides
-└── .github/workflows/           CI, preview, Android, release, and notify workflows
-```
+More build guides: [Linux](docs/linux-build.md) · [Windows](docs/windows-build.md) · [macOS](docs/macos-build.md) · [APT repository](docs/apt-repository.md).
 
 ## Release notes
 
 ### 0.2.0
 
-- Added signed in-app updates on desktop: Veyra checks for updates at launch and every six hours, shows release notes and download progress, and can update, install, and relaunch in one click.
-- Added manual update controls and current-version details in Settings and the mobile About screen.
-- Added custom in-app broadcasts with the **Send in-app notification** GitHub Actions workflow and an announcement notifier on desktop, Android, and browser development builds.
-- Hardened audio playback, queue handling, library scanning, YouTube Music downloads, and Android focus/route recovery.
-- Made synthetic audio tests deterministic across Linux, Windows, and macOS to keep CI reliable.
-- Added signed APT repository publishing when signing secrets are configured.
-
-`0.1.3` and earlier installs do not include the updater or broadcast notifier, so `0.2.0` needs one manual install. After that, desktop updates are delivered in-app.
-
-The tagged desktop release workflow publishes:
-
-- Linux x86_64 DEB and AppImage
-- Windows x86_64 NSIS EXE
-- macOS Apple Silicon and Intel DMG and ZIP packages
-- macOS `.app.tar.gz` updater archives
-- `.sig` updater signatures for the AppImage, NSIS installer, and both macOS archives
-- `latest.json` updater manifest
-- One combined `SHA256SUMS.txt` covering all shipped release files
-
-The Android ARM64 debug APK is produced separately by the Android Actions workflow.
+- Added signed in-app desktop updates with one-click install and relaunch.
+- Added broadcast in-app notifications and the notification workflow.
+- Added in-app yt-dlp updates and ambient desktop wallpaper support.
+- Improved playback recovery, gapless/seek behavior, queue safety, library scanning, and large-library responsiveness.
+- Fixed Android idle-disconnect and audio-focus recovery issues.
+- Published a live signed APT repository for Linux.
 
 ### 0.1.3
 
-- Added native macOS support for Apple Silicon and Intel (macOS 14.2+): `.app` bundle, DMG and ZIP packages, Now Playing / Control Center integration, hardware media keys, and Apple Keychain credential storage.
-- Fixed external links and YouTube Music downloads on macOS, including discovery of Homebrew/MacPorts `ffmpeg` from Finder-launched apps.
-- Hardened desktop YouTube Music downloads with pinned, SHA-256 verified yt-dlp releases, process-group cleanup on timeouts, and ffmpeg preflight hints.
-- Moved credential-store calls off the main thread for import readiness and Spotify disconnect.
-- Improved Android playback recovery after audio interruptions and preferred native streams.
-- Added signed APT repository publishing when signing secrets are configured.
-- Updated CI, macOS native builds, and tagged release packaging.
+- Added native macOS support for Apple Silicon and Intel (macOS 14.2+).
+- Improved macOS media integration, external links, and `ffmpeg` discovery.
+- Hardened YouTube Music downloads and Android playback recovery.
 
-`v0.1.2` was tagged before macOS packaging existed, so that release contains only the Linux, Windows, and checksum assets. macOS packages ship starting with 0.1.3.
+## Legal
 
-## Legal and licence
-
-- Veyra is not affiliated with YouTube, Google, Spotify, Jamendo, or Discord.
-- Spotify support is limited to metadata, supported playlist import, and remote control. Veyra does not decode, stream, or bypass DRM for Spotify audio.
-- Jamendo tracks may have different licences. Review the licence and attribution shown for each track before redistribution or other use.
-- YouTube Music support uses unofficial endpoints and yt-dlp. You are responsible for complying with the terms that apply to the services and content you access.
-- Provider availability and behaviour can change independently of Veyra.
+Veyra is not affiliated with YouTube, Google, Spotify, Jamendo, or Discord. Provider availability can change independently of Veyra. Spotify support does not decode, stream, or bypass DRM. Review Jamendo track licences before redistribution or other use. YouTube Music support uses unofficial endpoints and yt-dlp; you are responsible for complying with the applicable terms.
 
 Veyra is licensed under **MIT OR Apache-2.0**. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
 

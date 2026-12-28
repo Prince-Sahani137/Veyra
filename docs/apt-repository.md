@@ -2,7 +2,7 @@
 
 This document covers the one-time maintainer setup and the installation steps for Linux users.
 
-After the first successful deployment, the signed APT archive will be available at:
+The signed APT archive is live at:
 
 `https://prince-sahani137.github.io/Veyra/`
 
@@ -58,15 +58,9 @@ In the Veyra repository, open **Settings → Pages** and set **Build and deploym
 
 The release workflow deploys the generated APT archive to Pages. The site is public because APT clients need to download its index files and signing key.
 
-### 4. Publish the first APT repository
+### 4. Publishing releases
 
-After this change is merged and the two secrets and Pages source are configured:
-
-1. Open the repository's **Actions** tab.
-2. Select **Build and publish release**.
-3. Choose **Run workflow** on `main`.
-
-This rebuilds the current application version and publishes its Debian package to the APT repository. Future tagged releases publish the repository automatically.
+Tagged releases automatically deploy their Debian package to the APT repository. To publish manually after the secrets and Pages source are configured, open **Actions → Build and publish release → Run workflow** on `main`.
 
 If the signing secrets are not configured, the APT job deliberately skips publishing and reports that in the workflow summary.
 
