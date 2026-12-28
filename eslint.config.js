@@ -28,14 +28,6 @@ export default tseslint.config(
     },
   },
   {
-    files: ["src/components/common/GlassSurface.jsx"],
-    languageOptions: {
-      ecmaVersion: 2022,
-      parserOptions: { ecmaFeatures: { jsx: true } },
-      globals: { ...globals.browser, ...globals.node },
-    },
-  },
-  {
     files: ["src/**/*.{ts,tsx}", "vite.config.ts"],
     languageOptions: {
       ecmaVersion: 2022,
