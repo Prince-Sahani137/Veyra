@@ -28,6 +28,8 @@ veyra-music update
 
 Both commands download the latest stable release. You can run them again whenever a new desktop release is published.
 
+Starting with Veyra 0.2.0, the desktop app also supports signed in-app updates. The CLI remains useful for fresh installs, recovery, and scripted installs.
+
 ## Launch Veyra
 
 ```bash
