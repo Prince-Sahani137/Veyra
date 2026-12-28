@@ -21,8 +21,8 @@
 Create and push a tag matching the application version:
 
 ```bash
-git tag v0.1.3
-git push origin v0.1.3
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 The `Build and publish release` workflow:

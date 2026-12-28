@@ -4,7 +4,7 @@ Every item below **requires a real Mac**. None of them have been executed yet.
 The status column is intentionally empty so that a passing CI run can never be
 mistaken for a passing device test.
 
-Last updated: 2026-12-26 · Build under test: `0.1.3` + `main`
+Last updated: 2026-12-28 · Build under test: `0.2.0` + `main`
 
 ## What CI already covers (do not re-test)
 

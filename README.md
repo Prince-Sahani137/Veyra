@@ -6,7 +6,7 @@
   <a href="https://tauri.app"><img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-171717?logo=tauri&logoColor=white"></a>
   <a href="https://react.dev"><img alt="React 19" src="https://img.shields.io/badge/React-19-171717?logo=react&logoColor=white"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 1.90+" src="https://img.shields.io/badge/Rust-1.90%2B-171717?logo=rust&logoColor=white"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.3-c8b99f">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.2.0-c8b99f">
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-171717">
 </p>
 
@@ -308,6 +308,29 @@ veyra/
 
 ## Release notes
 
+### 0.2.0
+
+- Added signed in-app updates on desktop: Veyra checks for updates at launch and every six hours, shows release notes and download progress, and can update, install, and relaunch in one click.
+- Added manual update controls and current-version details in Settings and the mobile About screen.
+- Added custom in-app broadcasts with the **Send in-app notification** GitHub Actions workflow and an announcement notifier on desktop, Android, and browser development builds.
+- Hardened audio playback, queue handling, library scanning, YouTube Music downloads, and Android focus/route recovery.
+- Made synthetic audio tests deterministic across Linux, Windows, and macOS to keep CI reliable.
+- Added signed APT repository publishing when signing secrets are configured.
+
+`0.1.3` and earlier installs do not include the updater or broadcast notifier, so `0.2.0` needs one manual install. After that, desktop updates are delivered in-app.
+
+The tagged desktop release workflow publishes:
+
+- Linux x86_64 DEB and AppImage
+- Windows x86_64 NSIS EXE
+- macOS Apple Silicon and Intel DMG and ZIP packages
+- macOS `.app.tar.gz` updater archives
+- `.sig` updater signatures for the AppImage, NSIS installer, and both macOS archives
+- `latest.json` updater manifest
+- One combined `SHA256SUMS.txt` covering all shipped release files
+
+The Android ARM64 debug APK is produced separately by the Android Actions workflow.
+
 ### 0.1.3
 
 - Added native macOS support for Apple Silicon and Intel (macOS 14.2+): `.app` bundle, DMG and ZIP packages, Now Playing / Control Center integration, hardware media keys, and Apple Keychain credential storage.
@@ -318,16 +341,7 @@ veyra/
 - Added signed APT repository publishing when signing secrets are configured.
 - Updated CI, macOS native builds, and tagged release packaging.
 
-The tagged desktop release workflow produces:
-
-- Linux x86_64 DEB
-- Linux x86_64 AppImage
-- Windows x86_64 NSIS EXE
-- macOS Apple Silicon DMG and ZIP
-- macOS Intel DMG and ZIP
-- One combined `SHA256SUMS.txt` covering all seven files
-
-The Android ARM64 debug APK is produced separately by the Android Actions workflow. `v0.1.2` was tagged before macOS packaging existed, so that release contains only the Linux, Windows, and checksum assets. macOS packages ship starting with 0.1.3.
+`v0.1.2` was tagged before macOS packaging existed, so that release contains only the Linux, Windows, and checksum assets. macOS packages ship starting with 0.1.3.
 
 ## Legal and licence
 
