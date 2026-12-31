@@ -173,4 +173,4 @@ The built `.app` will be in `src-tauri/target/<arch>/release/bundle/macos/`.
 
 ---
 
-*Veyra is licensed under MIT OR Apache-2.0. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).*
+*Veyra is licensed under MIT OR Apache-2.0. See [LICENSE-MIT](../LICENSE-MIT) and [LICENSE-APACHE](../LICENSE-APACHE).*
