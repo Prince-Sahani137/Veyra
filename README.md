@@ -21,6 +21,13 @@ Veyra is a fast, native music player built with **Tauri 2, React, TypeScript, an
 
 Grab the latest build from [GitHub Releases](https://github.com/Prince-Sahani137/Veyra/releases), or use the platform steps below.
 
+Prefer a CLI? Install the launcher from npm, then let it fetch and install the latest stable build:
+
+```bash
+npm install --global veyra-music
+veyra-music install
+```
+
 ### Linux
 
 **Recommended — signed APT repository** (x86_64 Debian/Ubuntu):
