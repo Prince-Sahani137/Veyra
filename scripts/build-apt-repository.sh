@@ -115,16 +115,138 @@ cat > index.html <<'HTML'
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Signed Debian package repository for the Veyra music player.">
   <title>Veyra APT Repository</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f7f8;
+      --card: #ffffff;
+      --text: #18181b;
+      --muted: #62626b;
+      --border: #e4e4e7;
+      --accent: #2563eb;
+      --code: #f4f4f5;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0b0d;
+        --card: #151518;
+        --text: #f4f4f5;
+        --muted: #a1a1aa;
+        --border: #27272a;
+        --accent: #60a5fa;
+        --code: #1d1d21;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    main { max-width: 820px; margin: 0 auto; padding: 56px 24px 72px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 16px 0 8px;
+      font-size: clamp(2rem, 5vw, 3rem);
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+    }
+    h2 { margin: 0 0 16px; font-size: 1.1rem; }
+    .lede { margin: 0 0 32px; color: var(--muted); font-size: 1.1rem; max-width: 62ch; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+    }
+    pre {
+      margin: 0;
+      padding: 16px;
+      overflow-x: auto;
+      background: var(--code);
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .meta {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin: 16px 0;
+    }
+    .meta div {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .meta dt { color: var(--muted); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+    .meta dd { margin: 2px 0 0; }
+    .links ul { margin: 0; padding-left: 20px; }
+    .links li + li { margin-top: 8px; }
+    a { color: var(--accent); }
+    footer { margin-top: 28px; color: var(--muted); font-size: 14px; }
+    @media (max-width: 600px) {
+      main { padding-top: 36px; }
+      .meta { grid-template-columns: 1fr; }
+    }
+  </style>
 </head>
 <body>
-  <h1>Veyra APT Repository</h1>
-  <p>Signed Debian package repository for the Veyra music player (amd64).</p>
-  <p>Repository suite: <code>stable</code>; component: <code>main</code>.</p>
-  <p>For installation instructions, visit
-    <a href="https://github.com/Prince-Sahani137/Veyra/blob/main/docs/apt-repository.md">the Veyra APT setup guide</a>.
-  </p>
-  <p><a href="./veyra-archive-keyring-fingerprint.txt">Archive signing-key fingerprint</a></p>
+  <main>
+    <header>
+      <span class="badge">Signed Debian repository</span>
+      <h1>Veyra for Linux</h1>
+      <p class="lede">Install and update the Veyra music player with APT. Packages are published for Debian-based distributions on amd64 and signed with the Veyra archive key.</p>
+    </header>
+
+    <section class="card">
+      <h2>Install with APT</h2>
+      <pre><code>sudo install -d -m 0755 /etc/apt/keyrings
+
+curl -fsSL https://prince-sahani137.github.io/Veyra/veyra-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/veyra-archive-keyring.gpg >/dev/null
+sudo chmod 0644 /etc/apt/keyrings/veyra-archive-keyring.gpg
+
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/veyra-archive-keyring.gpg] https://prince-sahani137.github.io/Veyra stable main" \
+  | sudo tee /etc/apt/sources.list.d/veyra.list >/dev/null
+
+sudo apt update
+sudo apt install veyra</code></pre>
+    </section>
+
+    <dl class="meta">
+      <div><dt>Suite</dt><dd><code>stable</code></dd></div>
+      <div><dt>Component</dt><dd><code>main</code></dd></div>
+      <div><dt>Architecture</dt><dd><code>amd64</code></dd></div>
+    </dl>
+
+    <section class="card links">
+      <h2>Repository details</h2>
+      <ul>
+        <li><a href="./veyra-archive-keyring.gpg">Archive signing key</a> (<a href="./veyra-archive-keyring-fingerprint.txt">fingerprint</a>)</li>
+        <li><a href="https://github.com/Prince-Sahani137/Veyra/blob/main/docs/apt-repository.md">Full setup and maintainer guide</a></li>
+        <li><a href="https://github.com/Prince-Sahani137/Veyra/releases">Previous versions and other platforms</a></li>
+        <li><a href="https://github.com/Prince-Sahani137/Veyra">Veyra source code on GitHub</a></li>
+      </ul>
+    </section>
+
+    <footer>Maintained by Prince Sahani · Updates are published automatically from tagged Veyra releases.</footer>
+  </main>
 </body>
 </html>
 HTML
