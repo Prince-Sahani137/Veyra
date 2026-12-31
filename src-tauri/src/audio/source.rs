@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use symphonia::core::io::MediaSource;
 use url::Url;
@@ -29,10 +29,16 @@ pub const READ_AHEAD_BYTES: usize = 512 * 1024;
 pub const MAX_BUFFERED_BYTES: u64 = 512 * 1024 * 1024;
 /// Redirect hops a stream request may follow before giving up.
 pub const MAX_REDIRECTS: usize = 3;
-/// Per-request timeout for remote streams.
-pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Per-request timeout for remote streams. Kept short so a stalled CDN node
+/// fails over to a fresh range request (and, if needed, the queue can recover)
+/// instead of freezing playback for tens of seconds.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(6);
 /// How many times a dropped HTTP read is reopened from the current byte.
 const MAX_READ_RETRIES: u32 = 3;
+/// Overall retry window for a single decoder read. Immediate disconnects can
+/// use every retry, while repeated 6 s read timeouts stop after roughly two
+/// attempts instead of stacking four timeouts and stalling the song.
+const MAX_READ_RECOVERY: Duration = Duration::from_secs(12);
 
 /// Where a track's bytes come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -613,12 +619,14 @@ impl HttpRangeSource {
 
 impl Read for HttpRangeSource {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let started = Instant::now();
         let mut attempt = 0u32;
         loop {
             match self.read_once(out) {
                 Ok(read) => return Ok(read),
                 Err(error)
                     if attempt < MAX_READ_RETRIES
+                        && started.elapsed() < MAX_READ_RECOVERY
                         && !self.cancel.is_cancelled()
                         && matches!(
                             error.kind(),
@@ -1218,7 +1226,7 @@ mod tests {
     fn cancellation_wakes_a_request_that_never_answers() {
         // A server that accepts the connection, reads the request, and then
         // holds it open without sending a response. Only an agent shutdown can
-        // wake the blocked call before the 15 s timeout.
+        // wake the blocked call before the per-read timeout.
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind hanging server");
         let url = format!(
             "http://{}/stream.mp3",

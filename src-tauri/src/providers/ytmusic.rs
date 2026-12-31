@@ -31,14 +31,26 @@ use crate::util::error::AppError;
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(25);
 const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
 /// Hard ceiling for resolving and probing one stream, including every client
-/// retry. Long enough for the default client plus one fallback identity when
-/// YouTube makes a fresh URL answer 403 for a second before serving it.
+/// retry. Slow or congested routes to YouTube can spend 15-25 seconds fetching
+/// the player and solving its JavaScript challenge, so this leaves room for a
+/// healthy slow attempt plus a fallback identity.
 /// Windows gets extra headroom because Defender can cold-start the bundled
 /// yt-dlp and its Deno helper alongside the first stream request.
 #[cfg(windows)]
-const STREAM_RESOLVE_BUDGET: Duration = Duration::from_secs(24);
+const STREAM_RESOLVE_BUDGET: Duration = Duration::from_secs(36);
 #[cfg(not(windows))]
-const STREAM_RESOLVE_BUDGET: Duration = Duration::from_secs(18);
+const STREAM_RESOLVE_BUDGET: Duration = Duration::from_secs(30);
+/// Best-case time given to one client identity before abandoning its hung
+/// player/config request and letting the next identity try inside the overall
+/// budget. A client that fails immediately still moves on immediately.
+#[cfg(windows)]
+const STREAM_CLIENT_TIMEOUT: Duration = Duration::from_secs(18);
+#[cfg(not(windows))]
+const STREAM_CLIENT_TIMEOUT: Duration = Duration::from_secs(14);
+/// Bound individual yt-dlp network operations so one stalled YouTube request
+/// returns an error (and offers the next client a turn) instead of silently
+/// consuming the entire resolution budget.
+const YTDLP_SOCKET_TIMEOUT: &str = "10";
 /// Windows may spend several seconds cold-starting the bundled executable while
 /// Defender inspects it. A packaged install measured 8.27 seconds for `--version`,
 /// so give Windows a larger one-time detection window without slowing other OSes.
@@ -322,13 +334,23 @@ pub fn is_transient_busy_error(message: &str) -> bool {
         .contains("still busy with the previous request")
 }
 
+/// Timeouts are network conditions, not a verdict on the video. Remembering a
+/// timeout for 30 seconds would reject an immediate retry after the route
+/// recovers, so let the next click run yt-dlp again.
+fn is_transient_resolution_failure(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("did not respond in time")
+        || lower.contains("did not finish")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+}
+
 fn store_stream(video_id: &str, result: &Result<String, String>) {
-    // A transient busy rejection must not be remembered as a failure; drop any
-    // stale entry and let the next call try the embedded worker again.
-    if result
-        .as_ref()
-        .is_err_and(|message| is_transient_busy_error(message))
-    {
+    // Transient failures must not be remembered as failures; drop any stale
+    // entry and let the next call try yt-dlp again.
+    if result.as_ref().is_err_and(|message| {
+        is_transient_busy_error(message) || is_transient_resolution_failure(message)
+    }) {
         lock(&STREAM_CACHE).retain(|entry| entry.video_id != video_id);
         return;
     }
@@ -382,6 +404,15 @@ fn is_reload_needed(error: &AppError) -> bool {
         .to_string()
         .to_lowercase()
         .contains("page needs to be reloaded")
+}
+
+/// A client that stalls while fetching YouTube's player/config has not ruled
+/// out the video; another client identity may still answer inside the budget.
+fn is_timeout(error: &AppError) -> bool {
+    let message = error.to_string().to_lowercase();
+    message.contains("did not respond in time")
+        || message.contains("did not finish")
+        || message.contains("timed out")
 }
 
 const UNPLAYABLE: &str = "YouTube returned a stream Veyra cannot read";
@@ -581,6 +612,12 @@ fn explain(error: AppError) -> AppError {
     {
         " yt-dlp needs a JavaScript runtime such as deno, or a newer release from \
          Settings \u{2192} Providers \u{2192} YouTube Music."
+    } else if lower.contains("did not respond in time")
+        || lower.contains("did not finish")
+        || lower.contains("timed out")
+    {
+        " YouTube did not answer in time. Check your connection to YouTube and try again; \
+         if it keeps happening, update yt-dlp in Settings \u{2192} Providers \u{2192} YouTube Music."
     } else if lower.contains("page needs to be reloaded") {
         " YouTube turned every client away for this video. Try again in a moment, update \
          yt-dlp in Settings \u{2192} Providers \u{2192} YouTube Music, or export a fresh \
@@ -684,7 +721,8 @@ impl YtMusicProvider {
                     if is_bot_check(&error)
                         || is_format_unavailable(&error)
                         || is_unplayable(&error)
-                        || is_reload_needed(&error) =>
+                        || is_reload_needed(&error)
+                        || is_timeout(&error) =>
                 {
                     tracing::debug!(slot, %error, "yt-dlp client rejected, trying the next");
                     last_error = Some(error);
@@ -1095,6 +1133,10 @@ impl YtMusicProvider {
             "%(http_headers)j",
             "--no-warnings",
             "--no-playlist",
+            // Bound a single stalled YouTube request so the process can fail
+            // into the next client identity while the overall budget remains.
+            "--socket-timeout",
+            YTDLP_SOCKET_TIMEOUT,
             // yt-dlp retries "page needs to be reloaded" itself (seconds per
             // client). The client chain already moves on to a different
             // identity, which is the better retry.
@@ -1109,6 +1151,8 @@ impl YtMusicProvider {
                 if remaining.is_zero() {
                     return Err(AppError::network(format!("{UNPLAYABLE} (timed out).")));
                 }
+                let client_deadline = deadline.min(Instant::now() + STREAM_CLIENT_TIMEOUT);
+                let remaining = client_deadline.saturating_duration_since(Instant::now());
                 let stdout = run(&self.binary, full, remaining.min(STREAM_TIMEOUT))?;
                 let (candidate, headers) = parse_stream_output(&stdout).ok_or_else(|| {
                     AppError::unavailable("YouTube did not return an audio stream.")
@@ -2042,13 +2086,15 @@ mod detection_timeout_tests {
         #[cfg(windows)]
         {
             assert_eq!(DETECT_TIMEOUT, Duration::from_secs(20));
-            assert_eq!(STREAM_RESOLVE_BUDGET, Duration::from_secs(24));
+            assert_eq!(STREAM_RESOLVE_BUDGET, Duration::from_secs(36));
+            assert_eq!(STREAM_CLIENT_TIMEOUT, Duration::from_secs(18));
         }
 
         #[cfg(not(windows))]
         {
             assert_eq!(DETECT_TIMEOUT, Duration::from_secs(5));
-            assert_eq!(STREAM_RESOLVE_BUDGET, Duration::from_secs(18));
+            assert_eq!(STREAM_RESOLVE_BUDGET, Duration::from_secs(30));
+            assert_eq!(STREAM_CLIENT_TIMEOUT, Duration::from_secs(14));
         }
     }
 }
@@ -2664,6 +2710,45 @@ touch "$dir/Cached [dQw4w9WgXcQ].webm"
         // one attempt (the cached URL short-circuits before yt-dlp runs).
         assert_eq!(PREFERRED_SLOT.load(Ordering::Relaxed), 1);
         assert!(provider.stream_url_fresh("botRetryT01").is_ok());
+    }
+
+    #[test]
+    fn a_stalled_client_is_retried_with_the_next_identity() {
+        let _guard = options_guard();
+        let (_dir, binary) = script(
+            "#!/bin/sh\ncase \"$*\" in *player_client=tv_embedded*) echo https://example.com/a.m4a ;; *) echo 'yt-dlp did not respond in time.' >&2; exit 1 ;; esac",
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        let url = provider
+            .stream_url("stallRot101")
+            .expect("next client works after timeout");
+        assert_eq!(url, "https://example.com/a.m4a");
+        assert_eq!(PREFERRED_SLOT.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn stream_resolution_bounds_ytdlp_socket_operations() {
+        let _guard = options_guard();
+        let (_dir, binary) = script(
+            "#!/bin/sh\ncase \"$*\" in *'--socket-timeout 10'*) echo https://example.com/a.m4a ;; *) echo missing >&2; exit 1 ;; esac",
+        );
+        let provider = YtMusicProvider::with_binary(binary);
+        assert_eq!(
+            provider
+                .stream_url("socketTO101")
+                .expect("socket timeout arg"),
+            "https://example.com/a.m4a"
+        );
+    }
+
+    #[test]
+    fn a_timeout_failure_is_not_cached_for_the_next_click() {
+        let id = "timeoutNoC1";
+        store_stream(id, &Err("yt-dlp did not respond in time.".into()));
+        assert!(
+            cached_stream(id).is_none(),
+            "a transient timeout must not block an immediate retry"
+        );
     }
 
     const RELOAD_NEEDED: &str =
