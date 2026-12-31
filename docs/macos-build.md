@@ -32,16 +32,17 @@ of those rows to "verified".
 
 ## Distribution filenames
 
-Every macOS release ships exactly four files, plus the combined checksum file:
+Every macOS release ships four files per architecture, plus the combined
+checksum file:
 
-| Architecture | Disk image | Archive |
-|---|---|---|
-| Apple Silicon | `Veyra-macOS-Apple-Silicon.dmg` | `Veyra-macOS-Apple-Silicon.zip` |
-| Intel | `Veyra-macOS-Intel.dmg` | `Veyra-macOS-Intel.zip` |
+| Architecture | Disk image | Archive | Updater bundle | Updater signature |
+|---|---|---|---|---|
+| Apple Silicon | `Veyra-macOS-Apple-Silicon.dmg` | `Veyra-macOS-Apple-Silicon.zip` | `Veyra-macOS-Apple-Silicon.app.tar.gz` | `Veyra-macOS-Apple-Silicon.app.tar.gz.sig` |
+| Intel | `Veyra-macOS-Intel.dmg` | `Veyra-macOS-Intel.zip` | `Veyra-macOS-Intel.app.tar.gz` | `Veyra-macOS-Intel.app.tar.gz.sig` |
 
-The single `SHA256SUMS.txt` covers all seven release assets across Linux,
-Windows and macOS. It is generated once, in the publish job, after every
-platform artifact has been collected.
+The single `SHA256SUMS.txt` covers all release assets across Linux, Windows
+and macOS, along with `latest.json`. It is generated once, in the publish job,
+after every platform artifact has been collected.
 
 ## Local build
 
