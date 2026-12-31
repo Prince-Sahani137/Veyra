@@ -1107,8 +1107,31 @@ impl YtMusicProvider {
                 }
             }
         }
-        #[cfg(not(target_os = "android"))]
-        self.resolve_stream_url_ytdlp(video_id, opus_first)
+        // Desktop: the same InnerTube request resolves in well under a second
+        // on a healthy route. Try it before spawning yt-dlp (which on Windows
+        // can pay a long Defender cold-start for yt-dlp and Deno), and keep
+        // yt-dlp as the fallback for cookies, bot checks and format retries.
+        #[cfg(all(not(target_os = "android"), not(test)))]
+        {
+            let preference = if opus_first {
+                super::android_stream::Preference::OpusFirst
+            } else {
+                super::android_stream::Preference::AacFirst
+            };
+            match super::android_stream::resolve_fast(video_id, preference) {
+                Ok(url) => return Ok(url),
+                Err(native_error) => {
+                    tracing::debug!(%native_error, "native resolver failed; trying yt-dlp");
+                }
+            }
+            self.resolve_stream_url_ytdlp(video_id, opus_first)
+        }
+        // Unit tests exercise the client chain with fake yt-dlp scripts; keep
+        // them on that deterministic path instead of making live requests.
+        #[cfg(all(not(target_os = "android"), test))]
+        {
+            self.resolve_stream_url_ytdlp(video_id, opus_first)
+        }
     }
 
     fn resolve_stream_url_ytdlp(
@@ -1517,11 +1540,8 @@ fn candidate_binaries() -> Vec<PathBuf> {
     }
     // The copy shipped inside the DEB/AppImage/installer (configured as a Tauri sidecar).
     // Its own name avoids clashing with a distro `yt-dlp` package in /usr/bin.
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-    {
-        candidates.push(dir.join(format!("veyra-yt-dlp{}", std::env::consts::EXE_SUFFIX)));
+    if let Some(bundled) = bundled_ytdlp_path() {
+        candidates.push(bundled);
     }
     // During `tauri dev`, the downloaded sidecar lives in the source tree rather
     // than beside the debug executable. Release builds must never search the
@@ -1566,6 +1586,15 @@ fn candidate_binaries() -> Vec<PathBuf> {
         }
     }
     candidates
+}
+
+/// Path of the yt-dlp executable shipped beside Veyra by the installer.
+#[cfg(any(not(target_os = "android"), test))]
+fn bundled_ytdlp_path() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .map(|dir| dir.join(format!("veyra-yt-dlp{}", std::env::consts::EXE_SUFFIX)))
 }
 
 /// Directory where the in-app updater stores a user-installed yt-dlp copy.
@@ -1747,14 +1776,26 @@ pub fn update_ytdlp() -> Result<String, AppError> {
 }
 
 /// Returns the first candidate that answers `--version`.
+///
+/// The bundled sidecar is trusted by existence: the installer placed it there.
+/// Probing it with `--version` on Windows can spend 8-20 seconds waiting for
+/// Defender to scan the executable before the first click even starts, and a
+/// timeout here used to make playback fail as "yt-dlp unavailable". The actual
+/// resolution command still reports any real launch error.
 #[cfg(any(not(target_os = "android"), test))]
 fn detect_from(candidates: impl IntoIterator<Item = PathBuf>) -> Option<YtMusicProvider> {
+    let bundled = bundled_ytdlp_path();
     let mut seen = HashSet::new();
     for binary in candidates {
         if !seen.insert(binary.clone()) {
             continue;
         }
+        if bundled.as_ref() == Some(&binary) && binary.is_file() {
+            tracing::debug!(path = %binary.display(), "using bundled yt-dlp sidecar");
+            return Some(YtMusicProvider { binary });
+        }
         if run(&binary, &["--version"], DETECT_TIMEOUT).is_ok() {
+            tracing::debug!(path = %binary.display(), "detected yt-dlp");
             return Some(YtMusicProvider { binary });
         }
     }

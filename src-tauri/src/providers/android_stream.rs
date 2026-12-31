@@ -1,10 +1,13 @@
-//! Native YouTube stream resolver for Android, where there is no `yt-dlp`.
+//! Native YouTube stream resolver for Android and the fast desktop path.
 //!
-//! Desktop builds resolve streams by running the bundled yt-dlp (`ytmusic.rs`).
-//! A phone cannot spawn it, so on Android the same entry point
-//! (`YtMusicProvider::stream_url`) calls `resolve` here instead. It asks
-//! YouTube's `player` endpoint the way the mobile apps do and picks an audio
-//! format that already has a plain HTTPS URL.
+//! It asks YouTube's `player` endpoint the way the mobile apps do and picks an
+//! audio format that already has a plain HTTPS URL. Android cannot spawn
+//! yt-dlp, so this is its only resolver. Desktop builds try this first (sub-second
+//! on a healthy route) and fall back to bundled yt-dlp when YouTube asks for
+//! cookies or rejects the anonymous mobile clients.
+//!
+//! This module was originally Android-only, so `resolve` keeps the longer mobile
+//! request timeout while `resolve_fast` bounds the desktop first attempt.
 //!
 //! Only clients that hand out unciphered URLs are used (`IOS_PRODUCER`, then
 //! `ANDROID_VR`), so there is no JavaScript cipher or n-parameter code to maintain.
@@ -19,8 +22,8 @@
 //! Android also downloads cached tracks from the same resolved URL instead of
 //! running yt-dlp's ffmpeg post-processing, which the APK does not ship.
 //!
-//! Compiled on Android and in tests (so the parsing is checked on desktop);
-//! normal desktop builds do not include it.
+//! Compiled on Android, on desktop builds with the YouTube Music feature, and
+//! in tests so the parsing is checked on every platform.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -41,6 +44,10 @@ const MAX_BODY: u64 = 4 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Desktop first-attempt budget. A healthy InnerTube request takes well under
+/// a second; keeping this short makes a blocked route fall back to yt-dlp
+/// quickly instead of adding another long wait.
+const FAST_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One client identity. The values mirror what the official app sends; YouTube
 /// accepts slightly old versions, so they only need refreshing if responses
@@ -238,9 +245,9 @@ fn url_is_served(_url: &str, _user_agent: &str) -> bool {
     true
 }
 
-fn ask(client: &Client, video_id: &str) -> Result<Value, AppError> {
+fn ask_with_agent(agent: &ureq::Agent, client: &Client, video_id: &str) -> Result<Value, AppError> {
     let response = http::post_json(
-        &http::agent(),
+        agent,
         ENDPOINT,
         &[
             ("User-Agent", client.user_agent),
@@ -271,7 +278,23 @@ pub fn resolve(video_id: &str) -> Result<String, AppError> {
 
 /// `resolve` with an explicit codec preference.
 pub fn resolve_with(video_id: &str, preference: Preference) -> Result<String, AppError> {
-    resolve_media(video_id, preference).map(|(picked, _)| picked.url)
+    let agent = http::agent();
+    resolve_media_with(&agent, video_id, preference).map(|(picked, _)| picked.url)
+}
+
+/// Fast desktop first attempt. Same clients and format checks as Android, but
+/// with a short HTTP budget so a healthy request wins in well under a second
+/// and a blocked route falls back to yt-dlp quickly.
+pub fn resolve_fast(video_id: &str, preference: Preference) -> Result<String, AppError> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(FAST_RESOLVE_TIMEOUT))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .user_agent(concat!("Veyra/", env!("CARGO_PKG_VERSION")))
+            .build(),
+    );
+    resolve_media_with(&agent, video_id, preference).map(|(picked, _)| picked.url)
 }
 
 /// Resolves a format and returns the User-Agent it was issued for, which the
@@ -280,9 +303,19 @@ fn resolve_media(
     video_id: &str,
     preference: Preference,
 ) -> Result<(Picked, &'static str), AppError> {
+    let agent = http::agent();
+    resolve_media_with(&agent, video_id, preference)
+}
+
+fn resolve_media_with(
+    agent: &ureq::Agent,
+    video_id: &str,
+    preference: Preference,
+) -> Result<(Picked, &'static str), AppError> {
     let mut last = AppError::unavailable("YouTube would not give out an audio stream.");
     for client in CLIENTS {
-        let attempt = ask(client, video_id).and_then(|body| pick_audio_with(&body, preference));
+        let attempt = ask_with_agent(agent, client, video_id)
+            .and_then(|body| pick_audio_with(&body, preference));
         match attempt {
             Ok(picked) if url_is_served(&picked.url, client.user_agent) => {
                 tracing::debug!(

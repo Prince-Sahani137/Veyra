@@ -8,7 +8,7 @@
 //! installs. It relies on undocumented endpoints and yt-dlp, so users should
 //! review the relevant service terms and can disable it in Settings.
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", feature = "ytmusic", test))]
 pub mod android_stream;
 pub mod http;
 #[cfg(feature = "ytmusic")]
