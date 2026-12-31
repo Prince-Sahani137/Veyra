@@ -1,0 +1,40 @@
+name: Publish npm package to GitHub Packages
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: github-packages-npm
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish @prince-sahani137/veyra-music
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: npm-package
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://npm.pkg.github.com
+
+      - name: Publish package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          npm pkg set name="@prince-sahani137/veyra-music"
+          npm publish --registry=https://npm.pkg.github.com

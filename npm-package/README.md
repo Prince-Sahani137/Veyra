@@ -18,6 +18,12 @@ The CLI currently supports Linux and Windows desktop installations. Android uses
 npm install --global veyra-music
 ```
 
+Also available from GitHub Packages as `@prince-sahani137/veyra-music`:
+
+```bash
+npm install --global @prince-sahani137/veyra-music --registry=https://npm.pkg.github.com
+```
+
 ## Install or update Veyra
 
 ```bash
