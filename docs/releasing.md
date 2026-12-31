@@ -11,7 +11,7 @@
    - `app.config.json` → `version`
    - `README.md` → version badge and latest release notes
 4. Update the changelog/release notes and the release section in `README.md`.
-5. Run the local checks in the README's Quality checks section.
+5. Run the local checks in the [README's Checks section](../README.md#checks).
 6. Test the Linux DEB on a clean supported Debian/Ubuntu machine, the Windows
    installer on a Windows machine, and the macOS DMG on a Mac before calling
    the release stable.
