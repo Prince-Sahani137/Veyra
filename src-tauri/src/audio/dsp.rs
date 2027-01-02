@@ -315,7 +315,7 @@ impl SpectrumSmoother {
         let high = 16_000f32.min(nyquist * 0.95).max(60.0);
         let low = 30f32;
         let ratio = high / low;
-        for band in 0..SPECTRUM_BANDS {
+        for (band, level) in self.levels.iter_mut().enumerate() {
             let f0 = low * ratio.powf(band as f32 / SPECTRUM_BANDS as f32);
             let f1 = low * ratio.powf((band + 1) as f32 / SPECTRUM_BANDS as f32);
             let bin0 = ((f0 * n / sample_rate as f32).floor() as usize).max(1);
@@ -337,8 +337,8 @@ impl SpectrumSmoother {
             };
             let db = 20.0 * amplitude.max(1e-5).log10();
             let target = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
-            let previous = self.levels[band];
-            self.levels[band] = if target > previous {
+            let previous = *level;
+            *level = if target > previous {
                 previous + (target - previous) * 0.55
             } else {
                 previous * 0.82 + target * 0.18
