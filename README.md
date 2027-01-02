@@ -6,7 +6,7 @@
   <a href="https://tauri.app"><img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-171717?logo=tauri&logoColor=white"></a>
   <a href="https://react.dev"><img alt="React 19" src="https://img.shields.io/badge/React-19-171717?logo=react&logoColor=white"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 1.90+" src="https://img.shields.io/badge/Rust-1.90%2B-171717?logo=rust&logoColor=white"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-0.2.3-c8b99f">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.2.4-c8b99f">
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-171717">
 </p>
 
@@ -205,6 +205,13 @@ cargo test --locked
 More build guides: [Linux](docs/linux-build.md) · [Windows](docs/windows-build.md) · [macOS](docs/macos-build.md) · [APT repository](docs/apt-repository.md).
 
 ## Release notes
+
+### 0.2.4
+
+- Added colour themes, blur and corner controls, and a performance mode.
+- Removed native Spotify playback; Spotify is remote control and imports only.
+- Fixed the sidebar and player bar layout.
+- New installs no longer show old in-app notifications.
 
 ### 0.2.3
 
