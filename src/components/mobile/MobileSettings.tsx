@@ -101,6 +101,8 @@ export function MobileSettingsScreen() {
   const setArtworkAmbientGlow = useUiStore((state) => state.setArtworkAmbientGlow);
   const reduceMotion = useUiStore((state) => state.reduceMotion);
   const setReduceMotion = useUiStore((state) => state.setReduceMotion);
+  const simpleMode = useUiStore((state) => state.simpleMode);
+  const setSimpleMode = useUiStore((state) => state.setSimpleMode);
   const [open, setOpen] = useState<Panel>("appearance");
   const toggle = (id: Exclude<Panel, null>) => setOpen((current) => (current === id ? null : id));
 
@@ -157,6 +159,7 @@ export function MobileSettingsScreen() {
           <div className="mt-3 divide-y divide-line/40">
             <SettingSwitch checked={artworkAmbientGlow} label="Artwork ambient lighting" description="Use soft reflections from the active cover behind the player and featured music." onChange={setArtworkAmbientGlow} />
             <SettingSwitch checked={reduceMotion} label="Reduce motion" description="Simplify page transitions and player animations. System accessibility settings are also respected." onChange={setReduceMotion} />
+            <SettingSwitch checked={simpleMode} label="Simple mode" description="Big Play, Pause and Next buttons with large text and one plain song list. Made for easy listening on a phone." onChange={setSimpleMode} />
           </div>
         </SettingsTile>
       </section>

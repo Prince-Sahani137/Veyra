@@ -105,10 +105,11 @@ veyra-music install
 ## What you get
 
 - **Native playback:** MP3, FLAC, WAV, AAC, ALAC, Ogg Vorbis, Opus, AIFF, and supported PCM formats.
-- **Real player features:** gapless playback, queue control, shuffle, repeat, sleep timer, output-device selection, 10-band EQ, ReplayGain, and audio-device recovery.
-- **Library tools:** folder scanning, embedded tags and artwork, search, playlists, likes, listening history, and stats.
+- **Real player features:** gapless playback with optional 0–12 s track crossfade, queue control with Undo after remove/clear, shuffle, repeat, sleep timer, output-device selection, per-device sound profiles (EQ, ReplayGain, crossfade), 10-band EQ with live spectrum, ReplayGain, and audio-device recovery.
+- **Library tools:** folder scanning, embedded tags and artwork, in-place tag editing for local files, search, playlists, likes, listening history, and richer stats (top albums/genres, listening windows, streaks).
 - **Discovery:** Home recommendations, Mix Lab, Discover shelves, and optional ListenBrainz/Last.fm similarity.
-- **Lyrics:** local LRC files and optional online lookup through LRCLIB.
+- **Lyrics:** local `.lrc` files with a built-in editor, enhanced word-by-word timing, per-track offset, optional romanization for kana/Cyrillic, and optional online lookup through LRCLIB.
+- **Appearance:** full dark, light and system themes, Liquid Glass intensity presets, artwork ambience, and reduced-motion controls.
 - **Desktop integrations:** Linux MPRIS, Windows SMTC, macOS Now Playing/Control Center, tray controls, and Discord Rich Presence.
 - **Android integration:** native media session, notification controls, playback service, and audio-focus handling.
 - **Updates and announcements:** signed one-click desktop updates and broadcast in-app notifications.
@@ -122,7 +123,9 @@ veyra-music install
 | **Jamendo** | Yes | Yes | Add your client ID in Settings. Check each track's licence. |
 | **Spotify** | Yes | No | Metadata, playlist import, and remote control only. Veyra does not stream Spotify audio. |
 
-For YouTube Music, a browser-exported `cookies.txt` may be needed if YouTube blocks anonymous requests. Keep it private and use it only on a device you control.
+For YouTube Music, a browser-exported `cookies.txt` may be needed if YouTube blocks anonymous requests. Keep it private and use it only on a device you control. The ten most-played YouTube Music tracks are cached offline in the background; Settings → Providers shows cache size and lets you refresh or clear it.
+
+Spotify playback through the official Web Playback SDK requires Spotify Premium and a DRM-capable webview. Linux WebKitGTK does not provide that DRM support, so Veyra shows the capability status and keeps Spotify to metadata, importing and remote control rather than bypassing DRM.
 
 ## Updates and notifications
 

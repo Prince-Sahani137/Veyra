@@ -103,8 +103,8 @@ describe("PlaybackSettings", () => {
     vi.mocked(call).mockImplementation(async (command) => {
       if (command === "player_devices") return devices;
       if (command === "player_set_gapless") return { ...snapshot(devices[0]), gapless: false };
-      if (command === "playback_settings") return { autoplay: true };
-      if (command === "set_playback_autoplay") return { autoplay: false };
+      if (command === "playback_settings") return { autoplay: true, shuffleStyle: "random" as const };
+      if (command === "set_playback_autoplay") return { autoplay: false, shuffleStyle: "random" as const };
       throw new Error(`Unexpected ${command}`);
     });
     renderSettings();
@@ -119,8 +119,8 @@ describe("PlaybackSettings", () => {
     const user = userEvent.setup();
     vi.mocked(call).mockImplementation(async (command) => {
       if (command === "player_devices") return devices;
-      if (command === "playback_settings") return { autoplay: true };
-      if (command === "set_playback_autoplay") return { autoplay: false };
+      if (command === "playback_settings") return { autoplay: true, shuffleStyle: "random" as const };
+      if (command === "set_playback_autoplay") return { autoplay: false, shuffleStyle: "random" as const };
       throw new Error(`Unexpected ${command}`);
     });
     renderSettings();
@@ -129,5 +129,22 @@ describe("PlaybackSettings", () => {
     await user.click(toggle);
     expect(call).toHaveBeenCalledWith("set_playback_autoplay", { enabled: false });
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+  });
+
+  it("changes the persisted shuffle style", async () => {
+    const user = userEvent.setup();
+    vi.mocked(call).mockImplementation(async (command) => {
+      if (command === "player_devices") return devices;
+      if (command === "playback_settings") return { autoplay: true, shuffleStyle: "random" as const };
+      if (command === "set_playback_shuffle_style") return { autoplay: true, shuffleStyle: "balanced" as const };
+      throw new Error(`Unexpected ${command}`);
+    });
+    renderSettings();
+    const select = await screen.findByRole("combobox", { name: "Shuffle style" });
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(select).toHaveValue("random");
+    await user.selectOptions(select, "balanced");
+    expect(call).toHaveBeenCalledWith("set_playback_shuffle_style", { style: "balanced" });
+    await waitFor(() => expect(select).toHaveValue("balanced"));
   });
 });

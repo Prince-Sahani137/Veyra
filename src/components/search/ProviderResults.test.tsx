@@ -74,7 +74,7 @@ const spotify: ProviderStatus = {
     searchAlbums: true,
     searchArtists: true,
     artwork: true,
-    streamAudio: false,
+    streamAudio: true,
     licensingInfo: false,
     attributionRequired: false,
     remoteControl: true,
@@ -300,12 +300,14 @@ describe("ProviderResults", () => {
     await vi.waitFor(() => expect(useLibraryStore.getState().queue).toEqual([savedTrack.id]));
   });
 
-  it("sends remote-only providers to their own app instead of faking playback", () => {
+  it("plays Spotify results with Veyra's engine", () => {
     renderResults(online([{ provider: spotify, tracks: [spotifyTrack], error: null, isPending: false }]));
     expect(
-      screen.getByRole("link", { name: "Open Remote Song in Spotify" }),
-    ).toHaveAttribute("href", "https://open.spotify.com/track/sp-1");
-    expect(screen.queryByRole("button", { name: /Play Remote Song/ })).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Play Remote Song by Someone from Spotify" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Open Remote Song in Spotify" }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders nothing when no provider is connected", () => {

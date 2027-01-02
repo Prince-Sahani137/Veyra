@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use rand::prelude::IndexedRandom;
 use rand::SeedableRng;
 
-use crate::models::player::RepeatMode;
+use crate::models::player::{RepeatMode, ShuffleStyle};
 
 #[derive(Debug, Clone)]
 pub struct QueueNavigator {
@@ -17,6 +17,10 @@ pub struct QueueNavigator {
     forward: Vec<usize>,
     played: Vec<usize>,
     rng: rand::rngs::SmallRng,
+    style: ShuffleStyle,
+    /// Per-entry artist and how many plays ago it was last heard (0 = latest).
+    artists: Vec<String>,
+    recency: Vec<Option<usize>>,
 }
 
 impl QueueNavigator {
@@ -30,12 +34,52 @@ impl QueueNavigator {
             forward: Vec::new(),
             played: Vec::new(),
             rng: rand::rngs::SmallRng::from_os_rng(),
+            style: ShuffleStyle::Random,
+            artists: Vec::new(),
+            recency: Vec::new(),
         }
     }
 
     pub fn set_modes(&mut self, shuffle: bool, repeat: RepeatMode) {
         self.shuffle = shuffle;
         self.repeat = repeat;
+    }
+
+    pub fn set_style(&mut self, style: ShuffleStyle) {
+        self.style = style;
+    }
+
+    /// Describes the queued entries; call again whenever the queue changes.
+    pub fn set_hints(&mut self, artists: Vec<String>, recency: Vec<Option<usize>>) {
+        self.artists = artists;
+        self.recency = recency;
+    }
+
+    fn choose(&mut self, current: usize, mut candidates: Vec<usize>) -> Option<usize> {
+        if self.style == ShuffleStyle::Balanced {
+            if let Some(artist) = self.artists.get(current) {
+                let others: Vec<usize> = candidates
+                    .iter()
+                    .copied()
+                    .filter(|index| self.artists.get(*index) != Some(artist))
+                    .collect();
+                if !others.is_empty() {
+                    candidates = others;
+                }
+            }
+        }
+        if self.style == ShuffleStyle::Fresh {
+            let recency = &self.recency;
+            let weighted = candidates.choose_weighted(&mut self.rng, |index| {
+                // Never or long-ago played weighs 1; the latest play 1/100.
+                match recency.get(*index).copied().flatten() {
+                    Some(ago) => (ago.min(99) + 1) as f32 / 100.0,
+                    None => 1.0,
+                }
+            });
+            return weighted.ok().copied();
+        }
+        candidates.choose(&mut self.rng).copied()
     }
 
     pub fn current(&self) -> Option<usize> {
@@ -99,7 +143,7 @@ impl QueueNavigator {
                 self.played.clear();
                 candidates = (0..self.len).filter(|index| *index != current).collect();
             }
-            candidates.choose(&mut self.rng).copied()
+            self.choose(current, candidates)
         } else if current + 1 < self.len {
             Some(current + 1)
         } else if self.repeat == RepeatMode::All || !automatic {
@@ -174,6 +218,31 @@ mod tests {
         let mut queue = QueueNavigator::new(3, Some(0), false, RepeatMode::One);
         assert_eq!(queue.next(true), Some(0));
         assert_eq!(queue.next(false), Some(1));
+    }
+
+    #[test]
+    fn balanced_shuffle_avoids_the_same_artist_back_to_back() {
+        for _ in 0..50 {
+            let mut queue = QueueNavigator::new(4, Some(0), true, RepeatMode::Off);
+            queue.set_style(ShuffleStyle::Balanced);
+            queue.set_hints(
+                ["a", "a", "b", "b"].map(String::from).to_vec(),
+                vec![None; 4],
+            );
+            assert!(queue.next(true).expect("next") >= 2);
+        }
+    }
+
+    #[test]
+    fn fresh_shuffle_favours_unheard_tracks() {
+        let mut fresh = 0;
+        for _ in 0..300 {
+            let mut queue = QueueNavigator::new(3, Some(0), true, RepeatMode::Off);
+            queue.set_style(ShuffleStyle::Fresh);
+            queue.set_hints(vec![String::new(); 3], vec![None, Some(0), None]);
+            fresh += usize::from(queue.next(true) == Some(2));
+        }
+        assert!(fresh > 270, "{fresh}");
     }
 
     #[test]

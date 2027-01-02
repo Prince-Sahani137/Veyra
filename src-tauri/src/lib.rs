@@ -21,6 +21,7 @@ pub mod lyrics;
 ))]
 pub mod media;
 pub mod models;
+pub mod playplay;
 mod platform;
 pub mod providers;
 pub mod recommend;
@@ -211,9 +212,14 @@ pub fn run() {
             commands::player_set_device,
             commands::player_set_gapless,
             commands::audio_settings,
+            commands::audio_spectrum,
             commands::set_audio_settings,
+            commands::audio_profiles,
+            commands::audio_profile_save,
+            commands::audio_profile_delete,
             commands::playback_settings,
             commands::set_playback_autoplay,
+            commands::set_playback_shuffle_style,
             commands::library_stats,
             commands::library_folders,
             commands::library_tracks,
@@ -226,6 +232,7 @@ pub fn run() {
             commands::library_scan_start,
             commands::library_scan_cancel,
             commands::library_artwork,
+            commands::library_update_track,
             commands::liked_list,
             commands::liked_toggle,
             commands::playlist_list,
@@ -240,6 +247,7 @@ pub fn run() {
             commands::queue_add_refs,
             commands::queue_play_next,
             commands::queue_replace,
+            commands::queue_replace_refs,
             commands::queue_remove_at,
             commands::queue_set_current,
             commands::queue_reorder,
@@ -270,12 +278,20 @@ pub fn run() {
             commands::spotify_disconnect,
             commands::spotify_remote_state,
             commands::spotify_remote_control,
+            commands::spotify_playback_capabilities,
+            commands::spotify_playback_login_start,
+            commands::spotify_playback_status,
+            commands::spotify_playback_disconnect,
+            commands::ytmusic_cache_status,
+            commands::ytmusic_cache_clear,
+            commands::ytmusic_cache_refresh,
             commands::integrations_status,
             commands::integrations_set,
             commands::desktop_backdrop,
             commands::lyrics_get,
             commands::lyrics_online,
             commands::lyrics_set_online,
+            commands::lyrics_save_local,
             commands::recommend_shelves,
             commands::recommend_refresh,
             commands::recommend_status,

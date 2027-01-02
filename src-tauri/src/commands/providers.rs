@@ -2,13 +2,14 @@
 //!
 //! Every network call runs on a blocking worker, never on the UI thread.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::player::blocking;
-use crate::events::PROVIDER_SPOTIFY_AUTH;
+use crate::events::{PROVIDER_SPOTIFY_AUTH, PROVIDER_SPOTIFY_PLAYBACK_AUTH};
 use crate::models::library::LibraryTrack;
 use crate::providers::jamendo::JamendoProvider;
 use crate::providers::registry::ProviderRegistry;
@@ -204,8 +205,8 @@ pub async fn provider_set_client_id(
     .await
 }
 
-/// Search one provider. Jamendo streams licensed audio; Spotify is metadata
-/// and remote control only.
+/// Search one provider. Jamendo, YouTube Music and Spotify can all play
+/// through Veyra's engine (Spotify needs playback connected in Settings).
 #[tauri::command]
 pub async fn provider_search(
     app: AppHandle,
@@ -384,6 +385,179 @@ pub async fn provider_download_track(
         }
     })
     .await
+}
+
+/// Capability report for native Spotify playback through the device-flow
+/// session and local PlayPlay decoder.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyPlaybackCapabilities {
+    pub available: bool,
+    pub platform_supported: bool,
+    pub requires_premium: bool,
+    pub reason: String,
+}
+
+#[tauri::command]
+pub fn spotify_playback_capabilities() -> SpotifyPlaybackCapabilities {
+    SpotifyPlaybackCapabilities {
+        available: true,
+        platform_supported: true,
+        requires_premium: true,
+        reason: "Veyra's native audio engine can play Spotify tracks after you connect Spotify playback. Spotify Premium may be required, and availability depends on Spotify's service."
+            .to_owned(),
+    }
+}
+
+/// Response shown while a Spotify device-code sign-in is waiting for approval.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyPlaybackLogin {
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: String,
+    pub expires_in: u64,
+}
+
+/// Starts the device-code sign-in for native Spotify playback. Opens the
+/// approval page in the browser and polls on a background thread; the result
+/// arrives as a `provider:spotify-playback-auth` event.
+#[tauri::command]
+pub async fn spotify_playback_login_start(
+    app: AppHandle,
+) -> Result<SpotifyPlaybackLogin, AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state
+            .spotify_auth_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(AppError::invalid_input(
+                "A Spotify sign-in is already in progress.",
+            ));
+        }
+        let login = match crate::providers::spotify_playback::start_device_login() {
+            Ok(login) => login,
+            Err(error) => {
+                state.spotify_auth_active.store(false, Ordering::Release);
+                return Err(error);
+            }
+        };
+        let target = if login.verification_uri_complete.is_empty() {
+            login.verification_uri.clone()
+        } else {
+            login.verification_uri_complete.clone()
+        };
+        let _ = crate::util::browser::open_url(&target);
+        let view = SpotifyPlaybackLogin {
+            user_code: login.user_code.clone(),
+            verification_uri: login.verification_uri.clone(),
+            verification_uri_complete: login.verification_uri_complete.clone(),
+            expires_in: login.expires_in,
+        };
+        let store = state.credentials.clone();
+        let worker_login = login.clone();
+        let emitter = app.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("spotify-playback-auth".into())
+            .spawn(move || {
+                let result =
+                    crate::providers::spotify_playback::wait_for_device_login(&store, &worker_login);
+                let state = emitter.state::<AppState>();
+                state.spotify_auth_active.store(false, Ordering::Release);
+                let payload = match result {
+                    Ok(()) => SpotifyAuthPayload {
+                        connected: true,
+                        message: None,
+                    },
+                    Err(error) => SpotifyAuthPayload {
+                        connected: false,
+                        message: Some(error.to_string()),
+                    },
+                };
+                let _ = emitter.emit(PROVIDER_SPOTIFY_PLAYBACK_AUTH, payload);
+            })
+        {
+            state.spotify_auth_active.store(false, Ordering::Release);
+            return Err(AppError::internal(format!(
+                "Could not start the Spotify sign-in: {error}"
+            )));
+        }
+        Ok(view)
+    })
+    .await
+}
+
+/// Whether native Spotify playback is connected.
+#[tauri::command]
+pub async fn spotify_playback_status(app: AppHandle) -> Result<bool, AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        Ok(crate::providers::spotify_playback::is_connected(
+            &state.credentials,
+        ))
+    })
+    .await
+}
+
+/// Forgets the native Spotify playback session.
+#[tauri::command]
+pub async fn spotify_playback_disconnect(app: AppHandle) -> Result<(), AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        crate::providers::spotify_playback::disconnect(&state.credentials)
+    })
+    .await
+}
+
+/// Status of the YouTube Music top-ten offline cache.
+#[tauri::command]
+pub async fn ytmusic_cache_status(
+    app: AppHandle,
+) -> Result<crate::providers::ytmusic_cache::CacheStatus, AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        Ok(crate::providers::ytmusic_cache::status(
+            &state.paths.cache_dir,
+        ))
+    })
+    .await
+}
+
+/// Clears the offline cache (except the active playback file) so the next
+/// reconciliation can re-download from scratch.
+#[tauri::command]
+pub async fn ytmusic_cache_clear(
+    app: AppHandle,
+) -> Result<crate::providers::ytmusic_cache::CacheStatus, AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        crate::providers::ytmusic_cache::clear(&state.paths.cache_dir)
+    })
+    .await
+}
+
+/// Requests an immediate background reconciliation of the top-ten cache.
+#[tauri::command]
+pub async fn ytmusic_cache_refresh(app: AppHandle) -> Result<(), AppError> {
+    #[cfg(feature = "ytmusic")]
+    {
+        let state = app.state::<AppState>();
+        crate::providers::ytmusic_cache::schedule(
+            std::sync::Arc::clone(&state.database),
+            state.paths.cache_dir.clone(),
+            String::new(),
+        );
+        Ok(())
+    }
+    #[cfg(not(feature = "ytmusic"))]
+    {
+        let _ = app;
+        Err(AppError::unsupported(
+            "This build does not include the YouTube Music provider.",
+        ))
+    }
 }
 
 /// Starts the Spotify OAuth PKCE flow: binds the loopback listener, returns the

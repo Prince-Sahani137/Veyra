@@ -9,6 +9,8 @@ export const queueService = {
   removeAt: (index: number) => call("queue_remove_at", { index }),
   clear: () => call("queue_clear"),
   reorder: (from: number, to: number) => call("queue_reorder", { from, to }),
+  replaceRefs: (refs: PlayRef[], currentIndex: number | null) =>
+    call("queue_replace_refs", { refs, currentIndex }),
   shuffle: () => call("queue_shuffle"),
   saveAsPlaylist: (name: string, description = "Saved from the queue"): Promise<Playlist> =>
     call("queue_save_as_playlist", { name, description }),

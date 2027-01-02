@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,13 +7,18 @@ import { LyricsPanel } from "@/components/player/LyricsPanel";
 import { lyricsService } from "@/services/lyrics";
 import type { TrackSummary } from "@/types/models";
 
-vi.mock("@/services/lyrics", () => ({
-  lyricsService: {
-    get: vi.fn(),
-    online: vi.fn(),
-    setOnline: vi.fn(),
-  },
-}));
+vi.mock("@/services/lyrics", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/lyrics")>();
+  return {
+    ...actual,
+    lyricsService: {
+      get: vi.fn(),
+      online: vi.fn(),
+      setOnline: vi.fn(),
+      saveLocal: vi.fn(),
+    },
+  };
+});
 
 const track: TrackSummary = {
   id: "local-1",
@@ -47,6 +52,8 @@ beforeEach(() => {
     ],
   });
   vi.mocked(lyricsService.setOnline).mockReset().mockResolvedValue(true);
+  vi.mocked(lyricsService.saveLocal).mockReset();
+  localStorage.clear();
 });
 
 describe("LyricsPanel", () => {
@@ -100,4 +107,86 @@ describe("LyricsPanel", () => {
     expect(screen.getByText("network down")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
+  it("highlights enhanced word timings as they are sung", async () => {
+    vi.mocked(lyricsService.get).mockResolvedValue({
+      source: "local",
+      synced: true,
+      lines: [
+        {
+          timeMs: 5_000,
+          text: "Hello world",
+          words: [
+            { timeMs: 5_000, text: "Hello" },
+            { timeMs: 5_500, text: "world" },
+          ],
+        },
+      ],
+    });
+    const view = renderPanel(5_100);
+    const hello = await screen.findByText("Hello");
+    const world = screen.getByText("world");
+    expect(hello).toHaveAttribute("data-sung", "true");
+    expect(world).not.toHaveAttribute("data-sung");
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <LyricsPanel track={track} positionMs={5_700} />
+      </QueryClientProvider>,
+    );
+    // A paused or stepped playhead updates from the position prop.
+    expect(await screen.findByText("world")).toHaveAttribute("data-sung", "true");
+  });
+
+  it("adjusts and resets the per-track lyric offset", async () => {
+    renderPanel(0);
+    await screen.findByText("Opening line");
+    await userEvent.click(screen.getByRole("button", { name: "Increase lyric offset" }));
+    expect(localStorage.getItem("veyra:lyrics-offset:local-1")).toBe("500");
+    expect(screen.getByRole("button", { name: "Reset lyric offset" })).toHaveTextContent("+0.5s");
+    await userEvent.click(screen.getByRole("button", { name: "Reset lyric offset" }));
+    expect(localStorage.getItem("veyra:lyrics-offset:local-1")).toBeNull();
+    expect(screen.getByRole("button", { name: "Reset lyric offset" })).toHaveTextContent("Offset 0.0s");
+  });
+
+  it("romanises kana lyrics when the preference is toggled", async () => {
+    vi.mocked(lyricsService.get).mockResolvedValue({
+      source: "local",
+      synced: false,
+      lines: [{ timeMs: null, text: "こんにちは世界" }],
+    });
+    renderPanel();
+    expect(await screen.findByText("こんにちは世界")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Romanize/ }));
+    expect(screen.getByText("konnichiha世界")).toBeInTheDocument();
+  });
+
+  it("edits and saves a local .lrc file", async () => {
+    vi.mocked(lyricsService.saveLocal).mockResolvedValue({
+      source: "local",
+      synced: true,
+      lines: [{ timeMs: 1_000, text: "Replacement line" }],
+    });
+    renderPanel();
+    await screen.findByText("Opening line");
+    await userEvent.click(screen.getByRole("button", { name: "Edit .lrc" }));
+    const editor = screen.getByLabelText("LRC editor");
+    expect(editor).toHaveValue("[00:00.00]Opening line\n[00:05.00]Second line\n[00:09.00]Third line");
+    fireEvent.change(editor, { target: { value: "[00:01.00]Replacement line" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save .lrc" }));
+    await waitFor(() =>
+      expect(lyricsService.saveLocal).toHaveBeenCalledWith("local-1", "[00:01.00]Replacement line"),
+    );
+    expect(await screen.findByText("Replacement line")).toBeInTheDocument();
+  });
+
+  it("shows a save error without closing the editor", async () => {
+    vi.mocked(lyricsService.saveLocal).mockRejectedValue(new Error("read-only folder"));
+    renderPanel();
+    await screen.findByText("Opening line");
+    await userEvent.click(screen.getByRole("button", { name: "Edit .lrc" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save .lrc" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("read-only folder");
+    expect(screen.getByLabelText("LRC editor")).toBeInTheDocument();
+  });
+
 });

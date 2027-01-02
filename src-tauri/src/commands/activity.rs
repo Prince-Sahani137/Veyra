@@ -119,6 +119,25 @@ pub async fn queue_replace(
     .await
 }
 
+/// Replaces the complete saved queue with mixed local/provider refs. Used to
+/// undo destructive queue edits and to restore a queue snapshot verbatim.
+#[tauri::command]
+pub async fn queue_replace_refs(
+    app: AppHandle,
+    refs: Vec<PlayRef>,
+    current_index: Option<usize>,
+) -> Result<PlaybackQueue, AppError> {
+    if refs.len() > 10_000 {
+        return Err(AppError::invalid_input(
+            "Queue must contain at most 10000 tracks",
+        ));
+    }
+    edit_queue(app, move |state| {
+        state.database.replace_queue_refs(&refs, current_index)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn queue_remove_at(app: AppHandle, index: usize) -> Result<PlaybackQueue, AppError> {
     edit_queue(app, move |state| state.database.queue_remove(index)).await

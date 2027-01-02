@@ -172,6 +172,7 @@ impl DspChain {
                 eq_preamp_db: f32::NAN,
                 eq_bands: [f32::NAN; EQ_BAND_COUNT],
                 normalization: NormalizationMode::Off,
+                crossfade_ms: 0,
             },
             preamp: 1.0,
         };
@@ -217,6 +218,133 @@ impl DspChain {
             }
             *sample = value.clamp(-1.0, 1.0);
         }
+    }
+}
+
+/// Live spectrum visualiser bands, log-spaced from 30 Hz upward.
+pub const SPECTRUM_BANDS: usize = 16;
+const SPECTRUM_WINDOW: usize = 1024;
+
+/// Fixed-size radix-2 FFT, in place. `re` and `im` must have equal power-of-two
+/// length; the visualiser always uses `SPECTRUM_WINDOW`.
+fn fft(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2usize;
+    while len <= n {
+        let angle = -2.0 * std::f32::consts::PI / len as f32;
+        let (w_re, w_im) = (angle.cos(), angle.sin());
+        let mut start = 0usize;
+        while start < n {
+            let (mut cur_re, mut cur_im) = (1.0f32, 0.0f32);
+            for k in 0..len / 2 {
+                let i = start + k;
+                let j = i + len / 2;
+                let t_re = cur_re * re[j] - cur_im * im[j];
+                let t_im = cur_re * im[j] + cur_im * re[j];
+                re[j] = re[i] - t_re;
+                im[j] = im[i] - t_im;
+                re[i] += t_re;
+                im[i] += t_im;
+                let next_re = cur_re * w_re - cur_im * w_im;
+                cur_im = cur_re * w_im + cur_im * w_re;
+                cur_re = next_re;
+            }
+            start += len;
+        }
+        len <<= 1;
+    }
+}
+
+/// Converts decoded chunks into smoothed 0..1 band levels for the UI. This
+/// runs on the decoder thread, never in the real-time output callback.
+#[derive(Default)]
+pub struct SpectrumSmoother {
+    levels: [f32; SPECTRUM_BANDS],
+}
+
+impl SpectrumSmoother {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn analyze(
+        &mut self,
+        samples: &[f32],
+        channels: usize,
+        sample_rate: u32,
+    ) -> [f32; SPECTRUM_BANDS] {
+        let channels = channels.max(1);
+        let frames = samples.len() / channels;
+        if frames == 0 || sample_rate == 0 {
+            return self.levels;
+        }
+        let take = frames.min(SPECTRUM_WINDOW);
+        let offset_frames = frames - take;
+        let mut re = [0.0f32; SPECTRUM_WINDOW];
+        let mut im = [0.0f32; SPECTRUM_WINDOW];
+        let n = SPECTRUM_WINDOW as f32;
+        for frame in 0..take {
+            let mut mono = 0.0f32;
+            for channel in 0..channels {
+                mono += samples[(offset_frames + frame) * channels + channel];
+            }
+            mono /= channels as f32;
+            // Hann window, with the newest samples near the end of the window.
+            let window = 0.5
+                - 0.5
+                    * (2.0 * std::f32::consts::PI * frame as f32 / (take.max(2) - 1) as f32).cos();
+            let index = SPECTRUM_WINDOW - take + frame;
+            re[index] = mono * window;
+        }
+        fft(&mut re, &mut im);
+
+        let nyquist = sample_rate as f32 / 2.0;
+        let high = 16_000f32.min(nyquist * 0.95).max(60.0);
+        let low = 30f32;
+        let ratio = high / low;
+        for band in 0..SPECTRUM_BANDS {
+            let f0 = low * ratio.powf(band as f32 / SPECTRUM_BANDS as f32);
+            let f1 = low * ratio.powf((band + 1) as f32 / SPECTRUM_BANDS as f32);
+            let bin0 = ((f0 * n / sample_rate as f32).floor() as usize).max(1);
+            let bin1 = ((f1 * n / sample_rate as f32).ceil() as usize)
+                .min(SPECTRUM_WINDOW / 2)
+                .max(bin0 + 1);
+            let mut power = 0.0f32;
+            let mut count = 0usize;
+            for bin in bin0..bin1.min(SPECTRUM_WINDOW / 2 + 1) {
+                let magnitude = (re[bin] * re[bin] + im[bin] * im[bin]).sqrt() / n;
+                power += magnitude;
+                count += 1;
+            }
+            let amplitude = if count > 0 {
+                // Hann's coherent gain is 0.5; rescale so a full sine reads near 1.
+                (power / count as f32) * 4.0
+            } else {
+                0.0
+            };
+            let db = 20.0 * amplitude.max(1e-5).log10();
+            let target = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+            let previous = self.levels[band];
+            self.levels[band] = if target > previous {
+                previous + (target - previous) * 0.55
+            } else {
+                previous * 0.82 + target * 0.18
+            };
+        }
+        self.levels
     }
 }
 
@@ -325,5 +453,35 @@ mod tests {
             gain = gain.min(1.0 / peak);
         }
         gain
+    }
+    #[test]
+    fn spectrum_emphasises_the_band_containing_a_tone() {
+        let mut smoother = SpectrumSmoother::new();
+        let samples = sine(1_000.0, 48_000.0, 1024);
+        let mut levels = smoother.analyze(&samples, 1, 48_000);
+        for _ in 0..8 {
+            levels = smoother.analyze(&samples, 1, 48_000);
+        }
+        let loudest = levels
+            .iter()
+            .enumerate()
+            .max_by(|left, right| left.1.partial_cmp(right.1).expect("finite"))
+            .map(|(index, _)| index)
+            .expect("bands");
+        let centre = ((1_000f32.ln() - 30f32.ln()) / (16_000f32 / 30f32).ln()
+            * SPECTRUM_BANDS as f32)
+            .floor() as usize;
+        assert!(
+            loudest.abs_diff(centre) <= 1,
+            "loudest {loudest}, expected near {centre}"
+        );
+        assert!(levels[loudest] > 0.6);
+
+        let silence = vec![0.0f32; 1024];
+        let mut quiet = [1.0f32; SPECTRUM_BANDS];
+        for _ in 0..120 {
+            quiet = smoother.analyze(&silence, 1, 48_000);
+        }
+        assert!(quiet.iter().all(|level| *level < 0.05));
     }
 }

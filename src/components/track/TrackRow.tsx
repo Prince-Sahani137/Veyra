@@ -97,10 +97,12 @@ export function TrackRow({ track, index, contextIds, contextIndex = 0, showArtwo
     </div>
     <AddToPlaylistModal open={playlistOpen} trackId={track.id} trackTitle={track.title} onClose={() => setPlaylistOpen(false)} onCreate={() => setCreateOpen(true)} />
     <CreatePlaylistModal open={createOpen} onClose={() => setCreateOpen(false)} />
-    <TrackPropertiesModal open={propertiesOpen} title={track.title} onClose={() => setPropertiesOpen(false)} properties={[
-      { label: "Title", value: track.title }, { label: "Artist", value: track.artist }, { label: "Album", value: track.album },
-      { label: "Year", value: track.year ? String(track.year) : null }, { label: "Genre", value: track.genre },
-      { label: "Duration", value: formatDuration(track.durationMs) }, { label: "Plays", value: String(track.playCount) }, { label: "File", value: track.path },
-    ]} />
+    {propertiesOpen && (
+      <TrackPropertiesModal open title={track.title} onClose={() => setPropertiesOpen(false)} track={track} properties={[
+        { label: "Title", value: track.title }, { label: "Artist", value: track.artist }, { label: "Album", value: track.album },
+        { label: "Year", value: track.year ? String(track.year) : null }, { label: "Genre", value: track.genre },
+        { label: "Duration", value: formatDuration(track.durationMs) }, { label: "Plays", value: String(track.playCount) }, { label: "File", value: track.path },
+      ]} />
+    )}
   </>;
 }

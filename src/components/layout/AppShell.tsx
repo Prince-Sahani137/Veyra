@@ -8,6 +8,7 @@ import { LoadingState } from "@/components/common/LoadingState";
 import { Toaster } from "@/components/common/Toaster";
 import { NotificationStack } from "@/components/notifications/NotificationStack";
 import { MobileChrome } from "@/components/mobile/MobileChrome";
+import { SimpleMode } from "@/components/mobile/SimpleMode";
 import { KeyboardShortcuts } from "@/components/layout/KeyboardShortcuts";
 import { AmbientStage } from "@/components/layout/AmbientStage";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -44,6 +45,8 @@ function PageTransition() {
 export function AppShell() {
   const theme = useUiStore((state) => state.theme);
   const reduceMotion = useUiStore((state) => state.reduceMotion);
+  const glassIntensity = useUiStore((state) => state.glassIntensity);
+  const simpleMode = useUiStore((state) => state.simpleMode);
   const main = useRef<HTMLElement>(null);
   const location = useLocation();
   const { pathname } = location;
@@ -78,11 +81,32 @@ export function AppShell() {
     document.documentElement.dataset.reduceMotion = reduceMotion ? "true" : "false";
   }, [reduceMotion]);
 
+  useEffect(() => {
+    document.documentElement.dataset.glass = glassIntensity;
+  }, [glassIntensity]);
+
   useEffect(() => installExternalLinkHandler(), []);
 
   useEffect(() => {
     main.current?.scrollTo({ top: 0 });
   }, [pathname]);
+
+  if (simpleMode) {
+    return (
+      <MotionConfig reducedMotion="always">
+        <div
+          data-mobile-ui="true"
+          className="app-shell relative flex h-dvh flex-col overflow-hidden bg-canvas text-ink"
+        >
+          <PlayerPositionTicker />
+          <ErrorBoundary resetKey="simple-mode">
+            <SimpleMode />
+          </ErrorBoundary>
+          <Toaster />
+        </div>
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>

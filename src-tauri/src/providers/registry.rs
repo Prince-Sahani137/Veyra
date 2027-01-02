@@ -161,7 +161,7 @@ fn default_capabilities(id: ProviderId) -> ProviderCapabilities {
             search_albums: true,
             search_artists: true,
             artwork: true,
-            stream_audio: false,
+            stream_audio: true,
             licensing_info: false,
             attribution_required: false,
             remote_control: true,

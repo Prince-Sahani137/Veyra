@@ -11,14 +11,16 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::events::{PlayerEvent, PlayerEventSink};
 use crate::models::audio::AudioSettings;
-use crate::models::player::{PlaybackStatus, PlayerSnapshot, RepeatMode, TrackSummary};
+use crate::models::player::{
+    PlaybackStatus, PlayerSnapshot, RepeatMode, ShuffleStyle, TrackSummary,
+};
 use crate::util::error::AppError;
 
 use super::backend::{
     AudioBackend, AudioFrame, BackendEvent, CpalBackend, OutputConfig, StreamShared, MAX_CHANNELS,
 };
 use super::decoder::{AudioDecoderWorker, SymphoniaDecoder};
-use super::dsp::{replaygain_for, DspChain, ReplayGain};
+use super::dsp::{replaygain_for, DspChain, ReplayGain, SpectrumSmoother};
 use super::listen::{ListenTracker, PlayReport};
 use super::queue::QueueNavigator;
 use super::source::{CancelSignal, RemoteConfig, Source};
@@ -62,10 +64,26 @@ const RECOVERY_BACKOFF: [Duration; 5] = if cfg!(test) {
     ]
 };
 
+/// A local file prepared on demand (for example a Spotify track decrypted to
+/// the cache the first time that queue row opens).
+#[derive(Clone)]
+pub struct LocalResolver {
+    pub resolve: Arc<dyn Fn() -> Result<PathBuf, AppError> + Send + Sync>,
+}
+
+impl std::fmt::Debug for LocalResolver {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("LocalResolver(<lazy>)")
+    }
+}
+
 /// Where the bytes for a queued track come from.
 #[derive(Debug, Clone)]
 pub enum TrackSource {
     Local(PathBuf),
+    /// Local bytes fetched/decrypted when the track actually opens, so a
+    /// queue of provider rows does not download every track up front.
+    Prepared(LocalResolver),
     Remote(RemoteTrack),
 }
 
@@ -73,7 +91,7 @@ impl TrackSource {
     pub fn local_path(&self) -> Option<&Path> {
         match self {
             Self::Local(path) => Some(path),
-            Self::Remote(_) => None,
+            Self::Prepared(_) | Self::Remote(_) => None,
         }
     }
 }
@@ -130,6 +148,17 @@ impl PlaybackTrack {
         }
     }
 
+    /// A local track whose path is produced when the engine opens it.
+    pub fn lazy_local(
+        summary: TrackSummary,
+        resolve: Arc<dyn Fn() -> Result<PathBuf, AppError> + Send + Sync>,
+    ) -> Self {
+        Self {
+            summary,
+            source: TrackSource::Prepared(LocalResolver { resolve }),
+        }
+    }
+
     pub fn remote(
         summary: TrackSummary,
         url: impl Into<String>,
@@ -179,7 +208,7 @@ impl PlaybackTrack {
     }
 
     pub fn is_local(&self) -> bool {
-        matches!(self.source, TrackSource::Local(_))
+        matches!(self.source, TrackSource::Local(_) | TrackSource::Prepared(_))
     }
 }
 
@@ -196,6 +225,8 @@ type DecoderFactory = Arc<
         + Send
         + Sync,
 >;
+/// Returns `title␟artist` keys (lowercased), most recently played first.
+pub type RecentPlays = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 type PlayRecorder = Arc<dyn Fn(&PlayReport) + Send + Sync>;
 
 enum EngineCommand {
@@ -219,6 +250,11 @@ enum EngineCommand {
     },
     Muted {
         muted: bool,
+        reply: Reply,
+    },
+    ShuffleStyle {
+        style: ShuffleStyle,
+        recent: RecentPlays,
         reply: Reply,
     },
     Shuffle {
@@ -307,6 +343,7 @@ pub struct EngineHandle {
     worker: Option<JoinHandle<()>>,
     decoder: Option<JoinHandle<()>>,
     decoder_stop: Arc<AtomicBool>,
+    shared: Arc<StreamShared>,
 }
 
 impl EngineHandle {
@@ -379,6 +416,18 @@ impl EngineHandle {
         self.request(|reply| EngineCommand::Muted { muted, reply })
     }
 
+    pub fn set_shuffle_style(
+        &self,
+        style: ShuffleStyle,
+        recent: RecentPlays,
+    ) -> Result<PlayerSnapshot, AppError> {
+        self.request(|reply| EngineCommand::ShuffleStyle {
+            style,
+            recent,
+            reply,
+        })
+    }
+
     pub fn set_shuffle(&self, shuffle: bool) -> Result<PlayerSnapshot, AppError> {
         self.request(|reply| EngineCommand::Shuffle { shuffle, reply })
     }
@@ -436,6 +485,11 @@ impl EngineHandle {
 
     pub fn set_gapless(&self, enabled: bool) -> Result<PlayerSnapshot, AppError> {
         self.request(|reply| EngineCommand::Gapless { enabled, reply })
+    }
+
+    /// Latest visualiser band levels, read directly from shared atomics.
+    pub fn spectrum(&self) -> [f32; super::dsp::SPECTRUM_BANDS] {
+        self.shared.spectrum_levels()
     }
 
     /// Replaces the live DSP chain settings. The next decoded chunk picks the
@@ -629,6 +683,7 @@ impl AudioEngine {
                     prebuffer: None,
                     gapless_fallback_since: None,
                     audio_settings,
+                    recent_plays: None,
                     active_cancel: Arc::new(CancelSignal::new()),
                     prebuffer_cancel: Arc::new(CancelSignal::new()),
                 }
@@ -640,6 +695,7 @@ impl AudioEngine {
             worker: Some(worker),
             decoder: Some(decoder),
             decoder_stop,
+            shared,
         })
     }
 
@@ -735,6 +791,7 @@ struct EngineWorker {
     gapless_fallback_since: Option<Instant>,
     /// Shared with the decoder thread; read once per decoded chunk.
     audio_settings: Arc<RwLock<AudioSettings>>,
+    recent_plays: Option<RecentPlays>,
     /// Cancellation tokens for the active stream and the gapless standby.
     /// Kept separately so dropping a prebuffer never interrupts playback.
     active_cancel: Arc<CancelSignal>,
@@ -808,6 +865,17 @@ impl EngineWorker {
                 Ok(EngineCommand::Muted { muted, reply }) => {
                     self.snapshot.muted = muted;
                     self.shared.muted.store(muted, Ordering::Release);
+                    reply.send(Ok(self.publish())).ok();
+                }
+                Ok(EngineCommand::ShuffleStyle {
+                    style,
+                    recent,
+                    reply,
+                }) => {
+                    self.cancel_prebuffer();
+                    self.navigator.set_style(style);
+                    self.recent_plays = Some(recent);
+                    self.refresh_shuffle_hints();
                     reply.send(Ok(self.publish())).ok();
                 }
                 Ok(EngineCommand::Shuffle { shuffle, reply }) => {
@@ -887,6 +955,12 @@ impl EngineWorker {
                             )))
                             .ok();
                     } else {
+                        let frames = u64::from(settings.crossfade_ms)
+                            .saturating_mul(u64::from(self.config.sample_rate))
+                            / 1_000;
+                        self.shared
+                            .crossfade_frames
+                            .store(frames, Ordering::Release);
                         *self.audio_settings.write().expect("audio settings lock") = settings;
                         reply.send(Ok(settings)).ok();
                     }
@@ -1446,6 +1520,7 @@ impl EngineWorker {
     ) -> Result<PlayerSnapshot, AppError> {
         self.queue = tracks;
         self.navigator.set_queue(self.queue.len(), Some(index));
+        self.refresh_shuffle_hints();
         let track = self
             .queue
             .get(index)
@@ -1514,10 +1589,36 @@ impl EngineWorker {
         self.cancel_prebuffer();
         self.queue = next_queue;
         self.navigator.set_queue(self.queue.len(), Some(current));
+        self.refresh_shuffle_hints();
         self.snapshot.queue_index = Some(current);
         self.snapshot.queue_len = self.queue.len();
         self.warm_next_track();
         Ok(self.publish())
+    }
+
+    fn refresh_shuffle_hints(&mut self) {
+        let recent = self
+            .recent_plays
+            .as_ref()
+            .map_or_else(Vec::new, |load| load());
+        let mut ago = std::collections::HashMap::new();
+        for (position, key) in recent.into_iter().enumerate() {
+            ago.entry(key).or_insert(position);
+        }
+        let artists = self
+            .queue
+            .iter()
+            .map(|track| track.summary.artist.to_lowercase())
+            .collect();
+        let recency = self
+            .queue
+            .iter()
+            .map(|track| {
+                let key = format!("{}\u{1f}{}", track.summary.title, track.summary.artist);
+                ago.get(&key.to_lowercase()).copied()
+            })
+            .collect();
+        self.navigator.set_hints(artists, recency);
     }
 
     fn warm_next_track(&self) {
@@ -2100,6 +2201,7 @@ fn decoder_worker(
     let mut standby: Option<DecoderStream> = None;
     let mut pending_chunk: Option<PendingChunk> = None;
     let mut active_eof = false;
+    let mut spectrum = SpectrumSmoother::new();
     while !stop.load(Ordering::Acquire) {
         while let Some(job) = jobs.pop() {
             match job {
@@ -2291,6 +2393,19 @@ fn decoder_worker(
                         stream
                             .dsp
                             .process(&mut chunk.samples, usize::from(channels), &settings);
+                        if shared.generation.load(Ordering::Acquire) == stream.generation
+                            || shared.prebuffer_generation.load(Ordering::Acquire)
+                                == stream.generation
+                        {
+                            let levels = spectrum.analyze(
+                                &chunk.samples,
+                                usize::from(channels),
+                                stream.decoder.output_rate(),
+                            );
+                            for (slot, level) in shared.spectrum.iter().zip(levels) {
+                                slot.store(level.to_bits(), Ordering::Relaxed);
+                            }
+                        }
                         DecodeStep::Chunk(PendingChunk {
                             samples: chunk.samples,
                             frame: 0,
@@ -2430,6 +2545,15 @@ fn symphonia_factory() -> DecoderFactory {
                 channels,
                 seek_ms,
             )?)),
+            TrackSource::Prepared(resolver) => {
+                let path = (resolver.resolve)()?;
+                Ok(Box::new(SymphoniaDecoder::open(
+                    &path,
+                    output_rate,
+                    channels,
+                    seek_ms,
+                )?))
+            }
             TrackSource::Remote(remote) => {
                 let open =
                     |url: String,

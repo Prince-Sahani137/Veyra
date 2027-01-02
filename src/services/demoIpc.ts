@@ -38,10 +38,14 @@ export function createDemoIpcTransport(): IpcTransport {
       case "player_devices": value = []; break;
       case "player_set_device": throw new IpcError("UNAVAILABLE", "Output device selection requires the desktop app and a native audio device.");
       case "player_set_gapless": throw new IpcError("UNAVAILABLE", "Gapless playback requires the desktop app and a native audio device.");
-      case "audio_settings": value = { eqEnabled: false, eqPreampDb: 0, eqBands: Array.from({ length: 10 }, () => 0), normalization: "off" }; break;
+      case "audio_settings": value = { eqEnabled: false, eqPreampDb: 0, eqBands: Array.from({ length: 10 }, () => 0), normalization: "off", crossfadeMs: 0 }; break;
+      case "audio_spectrum": value = Array.from({ length: 16 }, () => 0); break;
+      case "audio_profiles": value = {}; break;
+      case "audio_profile_save": case "audio_profile_delete": throw new IpcError("UNSUPPORTED", "Device sound profiles need the desktop app and a native audio output.");
       case "set_audio_settings": value = (args as { settings: unknown }).settings; break;
-      case "playback_settings": value = { autoplay: true }; break;
-      case "set_playback_autoplay": value = { autoplay: (args as { enabled: boolean }).enabled }; break;
+      case "playback_settings": value = { autoplay: true, shuffleStyle: "random" }; break;
+      case "set_playback_autoplay": value = { autoplay: (args as { enabled: boolean }).enabled, shuffleStyle: "random" }; break;
+      case "set_playback_shuffle_style": value = { autoplay: true, shuffleStyle: (args as { style: string }).style }; break;
       case "library_stats": value = { tracks: TRACKS.length, albums: ALBUMS.length, artists: ARTISTS.length, folders: 1, durationMs: TRACKS.reduce((sum, track) => sum + track.durationMs, 0) }; break;
       case "library_folders": value = [{ path: "demo://music", trackCount: TRACKS.length, lastScanAt: null, status: "demo" }]; break;
       case "library_tracks": {
@@ -74,6 +78,7 @@ export function createDemoIpcTransport(): IpcTransport {
       case "library_add_folder": case "library_remove_folder": value = [{ path: "demo://music", trackCount: TRACKS.length, lastScanAt: null, status: "demo" }]; break;
       case "library_scan_start": case "library_scan_cancel": value = null; break;
       case "library_artwork": value = []; break;
+      case "library_update_track": throw new IpcError("UNSUPPORTED", "Tag editing needs a local file opened in the desktop app.");
       case "liked_list": value = [...liked].flatMap((id) => backendTrack(id) ?? []); break;
       case "liked_toggle": { const id = (args as CommandMap["liked_toggle"]["args"]).trackId; if (!getTrack(id)) missing(); const next = !liked.has(id); if (next) liked.add(id); else liked.delete(id); value = next; break; }
       case "playlist_list": value = playlists; break;
@@ -97,6 +102,7 @@ export function createDemoIpcTransport(): IpcTransport {
         break;
       }
       case "queue_add_refs": { const ids = (args as CommandMap["queue_add_refs"]["args"]).refs.flatMap((ref) => (ref.kind === "local" ? [ref.trackId] : [])); queue = [...queue, ...ids]; value = queueSnapshot(); break; }
+      case "queue_replace_refs": { const refs = (args as CommandMap["queue_replace_refs"]["args"]).refs; queue = refs.flatMap((ref) => (ref.kind === "local" ? [ref.trackId] : [])); value = queueSnapshot(); break; }
       case "queue_clear": queue = []; value = queueSnapshot(); break;
       case "queue_play_next": { const ids = (args as CommandMap["queue_play_next"]["args"]).trackIds; queue = [...ids, ...queue]; value = queueSnapshot(); break; }
       case "queue_reorder": { const { from, to } = args as CommandMap["queue_reorder"]["args"]; const [id] = queue.splice(from, 1); if (id) queue.splice(to, 0, id); value = queueSnapshot(); break; }
@@ -108,13 +114,14 @@ export function createDemoIpcTransport(): IpcTransport {
       case "history_clear": history = []; value = null; break;
       case "history_enabled_get": value = historyEnabled; break;
       case "history_enabled_set": historyEnabled = (args as CommandMap["history_enabled_set"]["args"]).enabled; value = historyEnabled; break;
-      case "stats_get": value = { totalPlays: 0, totalListenedMs: 0, uniqueSongs: 0, songs: [], artists: [] }; break;
+      case "stats_get": value = { totalPlays: 0, totalListenedMs: 0, uniqueSongs: 0, songs: [], artists: [], topAlbums: [], topGenres: [], listened24hMs: 0, listened7dMs: 0, listened30dMs: 0, listeningStreakDays: 0 }; break;
       // The browser preview has no network, credentials or OS access, so these are
       // reported as unavailable rather than faked.
       case "provider_list": value = { providers: [], credentialBackend: "unavailable", spotifyRedirectUri: "" }; break;
       case "integrations_status": value = { discord: { supported: false, configured: false, enabled: false, status: "disabled" }, trayAvailable: false, closeToTray: false, mediaControlsActive: false, credentialBackend: "unavailable" }; break;
       case "lyrics_get": value = { source: "none", synced: false, lines: [] }; break;
       case "lyrics_online": value = false; break;
+      case "lyrics_save_local": throw new IpcError("UNSUPPORTED", "Saving a local .lrc file needs the desktop app.");
       case "recommend_status": value = { mode: "local", lastfmConfigured: false, lastGeneratedAt: null, refreshing: false, sources: ["local"] }; break;
       case "recommend_set_mode": value = { mode: (args as CommandMap["recommend_set_mode"]["args"]).mode, lastfmConfigured: false, lastGeneratedAt: null, refreshing: false, sources: ["local"] }; break;
       case "recommend_set_lastfm_key": value = { mode: "local", lastfmConfigured: Boolean((args as CommandMap["recommend_set_lastfm_key"]["args"]).key), lastGeneratedAt: null, refreshing: false, sources: ["local"] }; break;
@@ -132,7 +139,12 @@ export function createDemoIpcTransport(): IpcTransport {
       case "import_cancel":
       case "import_rematch":
         throw new IpcError("UNSUPPORTED", "Playlist import needs the desktop app.");
-      case "provider_set_client_id": case "provider_search": case "provider_enrich_tracks": case "provider_prefetch_stream": case "provider_download_track": case "provider_set_enabled": case "provider_ytdlp_options": case "provider_set_ytdlp_options": case "provider_ytdlp_update": case "provider_discover": case "player_play_provider_track": case "spotify_auth_start": case "spotify_disconnect": case "spotify_remote_state": case "spotify_remote_control": case "integrations_set": case "desktop_backdrop":
+      case "spotify_playback_capabilities": value = { available: false, platformSupported: false, requiresPremium: true, reason: "Spotify playback needs the Veyra desktop or Android app; the browser demo has no native audio engine." }; break;
+      case "spotify_playback_status": value = false; break;
+      case "spotify_playback_disconnect": value = null; break;
+      case "ytmusic_cache_status": case "ytmusic_cache_clear": value = { cached: 0, limit: 10, totalBytes: 0 }; break;
+      case "ytmusic_cache_refresh": value = null; break;
+      case "provider_set_client_id": case "provider_search": case "provider_enrich_tracks": case "provider_prefetch_stream": case "provider_download_track": case "provider_set_enabled": case "provider_ytdlp_options": case "provider_set_ytdlp_options": case "provider_ytdlp_update": case "provider_discover": case "player_play_provider_track": case "spotify_auth_start": case "spotify_disconnect": case "spotify_remote_state": case "spotify_remote_control": case "spotify_playback_login_start": case "integrations_set": case "desktop_backdrop":
         throw new IpcError("UNSUPPORTED", "This needs the desktop app; the browser preview cannot reach providers or the OS.");
       default: { const exhaustive: never = command; throw new IpcError("UNAVAILABLE", `Demo command ${String(exhaustive)} is not implemented.`); }
     }

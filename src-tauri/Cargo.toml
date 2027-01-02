@@ -60,6 +60,7 @@ url = "2"
 regex = "1"
 getrandom = "0.3.4"
 base64 = "0.22"
+flate2 = "1"
 
 # Secure credential storage. There is deliberately no plaintext fallback.
 [target.'cfg(unix)'.dependencies]

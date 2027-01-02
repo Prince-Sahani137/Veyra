@@ -13,7 +13,7 @@ import { useOnlineSearch } from "@/hooks/useOnlineSearch";
 import { useLibraryStore } from "@/stores/libraryStore";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 
-/** Search shows YouTube Music (yt-dlp) results only; the local library is never mixed in. */
+/** Search shows connected online providers; the local library is never mixed in. */
 export function SearchPage() {
   const [params, setParams] = useSearchParams();
   const urlQuery = params.get("q") ?? "";
@@ -79,7 +79,7 @@ export function SearchPage() {
               title={`No results for “${deferred}”`}
               description="Try a different spelling or an artist name."
               className="max-w-[620px]"
-              action={!online.hasConnectedProviders ? <Link to="/settings" className="inline-flex h-8 items-center rounded-[10px] border border-line px-3.5 text-[12px] text-ink hover:bg-hover">Enable YouTube Music in settings</Link> : undefined}
+              action={!online.hasConnectedProviders ? <Link to="/settings" className="inline-flex h-8 items-center rounded-[10px] border border-line px-3.5 text-[12px] text-ink hover:bg-hover">Connect a provider in settings</Link> : undefined}
             />
           )}
           <ProviderResults online={online} />

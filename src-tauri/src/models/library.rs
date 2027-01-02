@@ -23,6 +23,21 @@ pub struct LibraryTrack {
     pub last_played_at: Option<String>,
 }
 
+/// User-editable tags written back to a local audio file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackMetadataUpdate {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub track_number: u32,
+    #[serde(default)]
+    pub disc_number: u32,
+    pub year: Option<u32>,
+    pub genre: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Playlist {
@@ -212,10 +227,35 @@ pub struct ArtistStat {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AlbumStat {
+    pub album: String,
+    pub artist: String,
+    pub artwork_url: Option<String>,
+    pub plays: u64,
+    pub listened_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenreStat {
+    pub genre: String,
+    pub plays: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlayStats {
     pub total_plays: u64,
     pub total_listened_ms: u64,
     pub unique_songs: u64,
     pub songs: Vec<SongStat>,
     pub artists: Vec<ArtistStat>,
+    pub top_albums: Vec<AlbumStat>,
+    pub top_genres: Vec<GenreStat>,
+    /// Rolling windows measured from the moment stats are requested.
+    pub listened_24h_ms: u64,
+    pub listened_7d_ms: u64,
+    pub listened_30d_ms: u64,
+    /// Consecutive UTC calendar days with at least one counted play.
+    pub listening_streak_days: u64,
 }

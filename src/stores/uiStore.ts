@@ -2,13 +2,23 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 export type ThemeMode = "dark" | "light" | "system";
+export type GlassIntensity = "clear" | "balanced" | "frosted";
 export type NowPlayingTab = "queue" | "lyrics";
+
+/**
+ * Private builds can ship with Simple mode already on (`VITE_SIMPLE_MODE=1`);
+ * otherwise it is opt-in from Settings and remembered on the device.
+ */
+const SIMPLE_MODE_DEFAULT = import.meta.env.VITE_SIMPLE_MODE === "1";
 
 interface UiState {
   sidebarCollapsed: boolean;
   theme: ThemeMode;
+  glassIntensity: GlassIntensity;
   artworkAmbientGlow: boolean;
   reduceMotion: boolean;
+  /** Grandparent-friendly phone screen: big controls, large text, one song list. */
+  simpleMode: boolean;
   queueOpen: boolean;
   nowPlayingOpen: boolean;
   nowPlayingTab: NowPlayingTab;
@@ -19,8 +29,10 @@ interface UiState {
   toggleSidebar: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setTheme: (theme: ThemeMode) => void;
+  setGlassIntensity: (intensity: GlassIntensity) => void;
   setArtworkAmbientGlow: (enabled: boolean) => void;
   setReduceMotion: (enabled: boolean) => void;
+  setSimpleMode: (enabled: boolean) => void;
   toggleQueue: () => void;
   setQueueOpen: (open: boolean) => void;
   setNowPlayingOpen: (open: boolean) => void;
@@ -34,8 +46,10 @@ export const useUiStore = create<UiState>()(
     (set) => ({
       sidebarCollapsed: false,
       theme: "dark",
+      glassIntensity: "balanced",
       artworkAmbientGlow: true,
       reduceMotion: false,
+      simpleMode: SIMPLE_MODE_DEFAULT,
       queueOpen: false,
       nowPlayingOpen: false,
       nowPlayingTab: "lyrics",
@@ -45,8 +59,10 @@ export const useUiStore = create<UiState>()(
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       setTheme: (theme) => set({ theme }),
+      setGlassIntensity: (glassIntensity) => set({ glassIntensity }),
       setArtworkAmbientGlow: (artworkAmbientGlow) => set({ artworkAmbientGlow }),
       setReduceMotion: (reduceMotion) => set({ reduceMotion }),
+      setSimpleMode: (simpleMode) => set({ simpleMode, nowPlayingOpen: false }),
       toggleQueue: () => set((state) => ({ queueOpen: !state.queueOpen })),
       setQueueOpen: (queueOpen) => set({ queueOpen }),
       setNowPlayingOpen: (nowPlayingOpen) => set({ nowPlayingOpen }),
@@ -56,13 +72,15 @@ export const useUiStore = create<UiState>()(
     }),
     {
       name: "veyra.ui",
-      version: 4,
+      version: 6,
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<{
           sidebarCollapsed: boolean;
           theme: ThemeMode;
+          glassIntensity: GlassIntensity;
           artworkAmbientGlow: boolean;
           reduceMotion: boolean;
+          simpleMode: boolean;
           volume: number;
           muted: boolean;
         }>;
@@ -70,8 +88,10 @@ export const useUiStore = create<UiState>()(
         return {
           sidebarCollapsed: state.sidebarCollapsed ?? false,
           theme: version < 3 ? "dark" : (state.theme ?? "dark"),
+          glassIntensity: state.glassIntensity ?? "balanced",
           artworkAmbientGlow: state.artworkAmbientGlow ?? true,
           reduceMotion: state.reduceMotion ?? false,
+          simpleMode: state.simpleMode ?? SIMPLE_MODE_DEFAULT,
           volume: state.volume ?? 0.8,
           muted: state.muted ?? false,
         };
@@ -79,8 +99,10 @@ export const useUiStore = create<UiState>()(
       partialize: (state) => ({
         sidebarCollapsed: state.sidebarCollapsed,
         theme: state.theme,
+        glassIntensity: state.glassIntensity,
         artworkAmbientGlow: state.artworkAmbientGlow,
         reduceMotion: state.reduceMotion,
+        simpleMode: state.simpleMode,
         volume: state.volume,
         muted: state.muted,
       }),

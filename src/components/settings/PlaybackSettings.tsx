@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Monitor, TriangleAlert } from "lucide-react";
+import { Monitor, Save, Trash2, TriangleAlert, Wand2 } from "lucide-react";
 import { useState } from "react";
 
 import { VolumeControl } from "@/components/player/VolumeControl";
 import { call } from "@/services/ipc";
 import { lyricsService } from "@/services/lyrics";
-import { playbackSettingsService } from "@/services/playbackSettings";
+import { playbackSettingsService, type ShuffleStyle } from "@/services/playbackSettings";
 import { usePlayerStore } from "@/stores/playerStore";
 import { isDemoEnabled } from "@/utils/env";
 import { cn } from "@/utils/cn";
@@ -21,6 +21,8 @@ export function PlaybackSettings() {
   const [lyricsPending, setLyricsPending] = useState(false);
   const [autoplayPending, setAutoplayPending] = useState(false);
   const [requestedId, setRequestedId] = useState<string | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileStatus, setProfileStatus] = useState<string | null>(null);
   const devices = useQuery({
     queryKey: ["player-devices"],
     queryFn: () => call("player_devices"),
@@ -29,6 +31,16 @@ export function PlaybackSettings() {
   const lyricsOnline = useQuery({
     queryKey: ["lyrics-online"],
     queryFn: () => lyricsService.online(),
+    retry: false,
+  });
+  const audioSettings = useQuery({
+    queryKey: ["audio-settings"],
+    queryFn: () => call("audio_settings"),
+    retry: false,
+  });
+  const profiles = useQuery({
+    queryKey: ["audio-profiles"],
+    queryFn: () => call("audio_profiles"),
     retry: false,
   });
   const playback = useQuery({
@@ -68,6 +80,77 @@ export function PlaybackSettings() {
     }
   };
 
+  const profileKey = activeDevice?.id ?? "default";
+  const savedProfile = profiles.data?.[profileKey];
+
+  const saveDeviceProfile = async () => {
+    if (profileBusy || unsupported) return;
+    setProfileBusy(true);
+    setProfileStatus(null);
+    try {
+      const current = await call("audio_settings");
+      const next = await call("audio_profile_save", { deviceId: activeDevice?.id ?? null, settings: current });
+      queryClient.setQueryData(["audio-profiles"], next);
+      setProfileStatus("Saved for this output.");
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
+  const applyDeviceProfile = async () => {
+    if (!savedProfile || profileBusy || unsupported) return;
+    setProfileBusy(true);
+    setProfileStatus(null);
+    try {
+      const applied = await call("set_audio_settings", { settings: savedProfile });
+      queryClient.setQueryData(["audio-settings"], applied);
+      setProfileStatus("Applied saved sound profile.");
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
+  const deleteDeviceProfile = async () => {
+    if (!savedProfile || profileBusy || unsupported) return;
+    setProfileBusy(true);
+    setProfileStatus(null);
+    try {
+      const next = await call("audio_profile_delete", { deviceId: activeDevice?.id ?? null });
+      queryClient.setQueryData(["audio-profiles"], next);
+      setProfileStatus("Removed the saved profile.");
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
+  const crossfadeMs = audioSettings.data?.crossfadeMs ?? 0;
+  const [crossfadeDraft, setCrossfadeDraft] = useState<number | null>(null);
+  const [crossfadeBusy, setCrossfadeBusy] = useState(false);
+  const shownCrossfade = crossfadeDraft ?? crossfadeMs;
+
+  const commitCrossfade = async (value: number) => {
+    if (!audioSettings.data || crossfadeBusy || unsupported) return;
+    setCrossfadeBusy(true);
+    try {
+      const applied = await call("set_audio_settings", {
+        settings: { ...audioSettings.data, crossfadeMs: value },
+      });
+      queryClient.setQueryData(["audio-settings"], applied);
+      setCrossfadeDraft(null);
+    } catch (error) {
+      reportError(error);
+      setCrossfadeDraft(null);
+    } finally {
+      setCrossfadeBusy(false);
+    }
+  };
+
   const lyricsEnabled = lyricsOnline.data === true;
   const autoplay = playback.data?.autoplay ?? true;
 
@@ -80,6 +163,14 @@ export function PlaybackSettings() {
       reportError(error);
     } finally {
       setAutoplayPending(false);
+    }
+  };
+
+  const chooseShuffleStyle = async (style: ShuffleStyle) => {
+    try {
+      queryClient.setQueryData(["playback-settings"], await playbackSettingsService.setShuffleStyle(style));
+    } catch (error) {
+      reportError(error);
     }
   };
 
@@ -147,6 +238,55 @@ export function PlaybackSettings() {
           </>
         )}
       </div>
+      {!unsupported && (
+        <div className="mt-5 max-w-[440px] border-t border-line/40 pt-4">
+          <span className="text-[12px] text-ink-2">Device sound profile</span>
+          <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">
+            Saves EQ, volume normalisation and crossfade for{" "}
+            <span className="text-ink-2">{activeDevice?.name ?? "the system default output"}</span>. Saved
+            profiles are applied automatically when you switch to that output.
+          </p>
+          {profiles.isError && (
+            <p role="alert" className="mt-1 text-[11.5px] text-warning">
+              Saved sound profiles could not be read.
+            </p>
+          )}
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={profileBusy || !profiles.isSuccess}
+              onClick={() => void saveDeviceProfile()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line px-3 text-[11.5px] text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+            >
+              <Save size={12} aria-hidden />
+              {savedProfile ? "Update profile" : "Save current sound"}
+            </button>
+            {savedProfile && (
+              <>
+                <button
+                  type="button"
+                  disabled={profileBusy}
+                  onClick={() => void applyDeviceProfile()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line px-3 text-[11.5px] text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+                >
+                  <Wand2 size={12} aria-hidden />
+                  Apply saved
+                </button>
+                <button
+                  type="button"
+                  disabled={profileBusy}
+                  onClick={() => void deleteDeviceProfile()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line px-3 text-[11.5px] text-ink-3 transition-colors hover:bg-hover hover:text-warning disabled:opacity-50"
+                >
+                  <Trash2 size={12} aria-hidden />
+                  Remove
+                </button>
+              </>
+            )}
+          </div>
+          {profileStatus && <p className="mt-2 text-[11.5px] text-ink-3">{profileStatus}</p>}
+        </div>
+      )}
       <div className="mt-5 flex max-w-[440px] items-start justify-between gap-6 border-t border-line/40 pt-4">
         <div>
           <span id="gapless-label" className="text-[12px] text-ink-2">Gapless playback</span>
@@ -180,6 +320,40 @@ export function PlaybackSettings() {
           />
         </button>
       </div>
+      <div className="mt-5 max-w-[440px] border-t border-line/40 pt-4">
+        <div className="flex items-center justify-between gap-4">
+          <label htmlFor="crossfade" className="text-[12px] text-ink-2">Crossfade</label>
+          <span className="font-mono text-[11.5px] text-ink-2">
+            {shownCrossfade === 0 ? "Off" : `${(shownCrossfade / 1000).toFixed(1)} s`}
+          </span>
+        </div>
+        <input
+          id="crossfade"
+          type="range"
+          min={0}
+          max={12}
+          step={0.5}
+          value={shownCrossfade / 1000}
+          disabled={unsupported || !audioSettings.isSuccess || crossfadeBusy}
+          onChange={(event) => setCrossfadeDraft(Math.round(Number(event.target.value) * 1000))}
+          onPointerUp={() => {
+            if (crossfadeDraft !== null && crossfadeDraft !== crossfadeMs) void commitCrossfade(crossfadeDraft);
+          }}
+          onKeyUp={() => {
+            if (crossfadeDraft !== null && crossfadeDraft !== crossfadeMs) void commitCrossfade(crossfadeDraft);
+          }}
+          className="mt-2 w-full accent-[var(--ink)] disabled:opacity-50"
+        />
+        <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">
+          Fades the end of each track into the start of the next. Gapless prebuffering keeps the handoff seamless; zero leaves track boundaries untouched.
+          {unsupported ? " Unavailable in the browser demo." : ""}
+        </p>
+        {audioSettings.isError && (
+          <p role="alert" className="mt-1 text-[11.5px] text-warning">
+            Crossfade could not be read.
+          </p>
+        )}
+      </div>
       <div className="mt-5 flex max-w-[440px] items-start justify-between gap-6 border-t border-line/40 pt-4">
         <div>
           <span id="autoplay-label" className="text-[12px] text-ink-2">Autoplay</span>
@@ -212,6 +386,20 @@ export function PlaybackSettings() {
             )}
           />
         </button>
+      </div>
+      <div className="mt-5 max-w-[440px] border-t border-line/40 pt-4">
+        <label htmlFor="shuffle-style" className="text-[12px] text-ink-2">Shuffle style</label>
+        <select
+          id="shuffle-style"
+          value={playback.data?.shuffleStyle ?? "random"}
+          disabled={!playback.isSuccess}
+          onChange={(event) => void chooseShuffleStyle(event.target.value as ShuffleStyle)}
+          className="mt-2 h-9 w-full rounded-lg border border-line bg-surface px-3 text-[12px] text-ink focus:border-line-strong focus:outline-none disabled:opacity-60"
+        >
+          <option value="random">Random</option>
+          <option value="balanced">Balanced: spaces out the same artist</option>
+          <option value="fresh">Fresh: favours songs you haven't played lately</option>
+        </select>
       </div>
       <div className="mt-5 flex max-w-[440px] items-start justify-between gap-6 border-t border-line/40 pt-4">
         <div>

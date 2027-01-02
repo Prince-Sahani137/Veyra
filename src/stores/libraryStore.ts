@@ -5,7 +5,7 @@ import { libraryService } from "@/services/library";
 import { queueService } from "@/services/queue";
 import type { PlayRef } from "@/types/models";
 import { useToastStore } from "@/stores/toastStore";
-import type { Playlist, SearchHistoryEntry } from "@/types/library";
+import type { Playlist, QueueSnapshot, SearchHistoryEntry } from "@/types/library";
 
 export type UserPlaylist = Playlist;
 export const libraryKeys = {
@@ -41,6 +41,7 @@ interface LibraryState {
   clearQueue: () => Promise<void>;
   shuffleQueue: () => Promise<boolean>;
   addRefsToQueue: (refs: PlayRef[]) => Promise<void>;
+  restoreQueueSnapshot: (snapshot: QueueSnapshot) => Promise<void>;
   addRecentSearch: (term: string) => Promise<void>;
   clearRecentSearches: () => Promise<void>;
 }
@@ -127,13 +128,47 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
     catch (error) { reportError(error, "Could not add to queue."); }
   },
   removeFromQueueAt: async (index) => {
-    const previous = get().queue; set({ queue: previous.filter((_, position) => position !== index) });
-    try { const snapshot = await queueService.removeAt(index); set({ queue: snapshot.entries.map((entry) => entry.trackId) }); invalidate(libraryKeys.queue()); }
-    catch (error) { set({ queue: previous }); reportError(error, "Could not update queue."); }
+    const previous = get().queue;
+    set({ queue: previous.filter((_, position) => position !== index) });
+    const undoSnapshot = await queueService.list().catch(() => null);
+    try {
+      const snapshot = await queueService.removeAt(index);
+      set({ queue: snapshot.entries.map((entry) => entry.trackId) });
+      invalidate(libraryKeys.queue());
+      if (undoSnapshot && undoSnapshot.entries.length > index) {
+        const removed = undoSnapshot.entries[index];
+        useToastStore.getState().push(`Removed ${removed?.title ?? "track"} from queue`, {
+          label: "Undo",
+          onClick: () => get().restoreQueueSnapshot(undoSnapshot),
+        });
+      }
+    } catch (error) { set({ queue: previous }); reportError(error, "Could not update queue."); }
   },
   clearQueue: async () => {
-    const previous = get().queue; set({ queue: [] });
-    try { await queueService.clear(); invalidate(libraryKeys.queue()); } catch (error) { set({ queue: previous }); reportError(error, "Could not clear queue."); }
+    const previous = get().queue;
+    set({ queue: [] });
+    const undoSnapshot = await queueService.list().catch(() => null);
+    try {
+      await queueService.clear();
+      invalidate(libraryKeys.queue());
+      if (undoSnapshot && undoSnapshot.entries.length > 0) {
+        useToastStore.getState().push("Queue cleared", {
+          label: "Undo",
+          onClick: () => get().restoreQueueSnapshot(undoSnapshot),
+        });
+      }
+    } catch (error) { set({ queue: previous }); reportError(error, "Could not clear queue."); }
+  },
+  restoreQueueSnapshot: async (snapshot) => {
+    const refs: PlayRef[] = snapshot.entries.flatMap((entry): PlayRef[] => {
+      if (entry.isLocal) return [{ kind: "local", trackId: entry.trackId }];
+      return entry.providerTrack ? [{ kind: "provider", track: entry.providerTrack }] : [];
+    });
+    try {
+      const restored = await queueService.replaceRefs(refs, snapshot.currentIndex);
+      set({ queue: restored.entries.map((entry) => entry.trackId) });
+      invalidate(libraryKeys.queue());
+    } catch (error) { reportError(error, "Could not restore queue."); }
   },
   addRefsToQueue: async (refs) => {
     if (refs.length === 0) return;

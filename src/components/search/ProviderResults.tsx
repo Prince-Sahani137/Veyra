@@ -383,20 +383,22 @@ export function ProviderTrackRow({
         />
       )}
       {canSave && <CreatePlaylistModal open={createOpen} onClose={() => setCreateOpen(false)} />}
-      <TrackPropertiesModal
-        open={propertiesOpen}
-        title={track.title}
-        onClose={() => setPropertiesOpen(false)}
-        properties={[
-          { label: "Title", value: track.title },
-          { label: "Artist", value: track.artist },
-          { label: "Album", value: track.album },
-          { label: "Duration", value: track.durationMs > 0 ? formatDuration(track.durationMs) : null },
-          { label: "Source", value: provider.name },
-          { label: "Track ID", value: backendId },
-          { label: "Link", value: track.externalUrl },
-        ]}
-      />
+      {propertiesOpen && (
+        <TrackPropertiesModal
+          open
+          title={track.title}
+          onClose={() => setPropertiesOpen(false)}
+          properties={[
+            { label: "Title", value: track.title },
+            { label: "Artist", value: track.artist },
+            { label: "Album", value: track.album },
+            { label: "Duration", value: track.durationMs > 0 ? formatDuration(track.durationMs) : null },
+            { label: "Source", value: provider.name },
+            { label: "Track ID", value: backendId },
+            { label: "Link", value: track.externalUrl },
+          ]}
+        />
+      )}
     </>
   );
 }

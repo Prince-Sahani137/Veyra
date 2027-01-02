@@ -93,11 +93,35 @@ fn read_lrc(path: &Path) -> Option<Lyrics> {
     Some(lyrics)
 }
 
+/// Writes a sibling `.lrc` file beside a local audio file and returns the
+/// parsed result. The editor can also create a new file when none existed.
+pub fn save_local(audio_path: &str, raw: &str) -> Result<Lyrics, AppError> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(AppError::invalid_input("Lyrics text must not be empty"));
+    }
+    let path = Path::new(audio_path);
+    if !path.is_file() {
+        return Err(AppError::not_found("The audio file is no longer available"));
+    }
+    let parsed = parse_lrc(raw)
+        .ok_or_else(|| AppError::invalid_input("Add at least one lyric line or LRC timestamp"))?;
+    let target = path.with_extension("lrc");
+    let mut content = raw.to_owned();
+    if !content.ends_with('\n') {
+        content.push('\n');
+    }
+    fs::write(&target, content)
+        .map_err(|error| AppError::io(format!("Could not save {}: {error}", target.display())))?;
+    Ok(parsed)
+}
+
 /// Parses LRC timestamps. Unknown bracket tags are treated as text, so section
-/// markers such as `[Chorus]` survive in plain lyrics.
+/// markers such as `[Chorus]` survive in plain lyrics. Enhanced LRC word tags
+/// (`<mm:ss.xx>`) are parsed into per-line `words` as well.
 pub fn parse_lrc(raw: &str) -> Option<Lyrics> {
     let mut offset_ms = 0i64;
-    let mut timed: Vec<(u64, String)> = Vec::new();
+    let mut timed: Vec<(u64, String, Vec<crate::models::lyrics::LyricWord>)> = Vec::new();
     let mut plain: Vec<String> = Vec::new();
 
     for line in raw.lines() {
@@ -112,22 +136,34 @@ pub fn parse_lrc(raw: &str) -> Option<Lyrics> {
         if text.is_empty() {
             continue;
         }
+        let (display, words) = parse_words(&text, stamps.first().copied());
+        let display = if display.is_empty() { text } else { display };
+        if display.is_empty() {
+            continue;
+        }
         if stamps.is_empty() {
-            plain.push(text);
+            plain.push(display);
         } else {
             for stamp in stamps {
-                timed.push((stamp, text.clone()));
+                timed.push((stamp, display.clone(), words.clone()));
             }
         }
     }
 
     if !timed.is_empty() {
-        timed.sort_by_key(|(time, _)| *time);
+        timed.sort_by_key(|(time, _, _)| *time);
         let lines = timed
             .into_iter()
-            .map(|(time, text)| LyricLine {
+            .map(|(time, text, words)| LyricLine {
                 time_ms: Some(shift(time, offset_ms)),
                 text,
+                words: words
+                    .into_iter()
+                    .map(|word| crate::models::lyrics::LyricWord {
+                        time_ms: shift(word.time_ms, offset_ms),
+                        text: word.text,
+                    })
+                    .collect(),
             })
             .collect();
         return Some(Lyrics {
@@ -146,11 +182,96 @@ pub fn parse_lrc(raw: &str) -> Option<Lyrics> {
                 .map(|text| LyricLine {
                     time_ms: None,
                     text,
+                    words: Vec::new(),
                 })
                 .collect(),
         });
     }
     None
+}
+
+/// Splits an enhanced-LRC line into plain display text and timed word chunks.
+/// Text before the first `<...>` word tag uses the line timestamp.
+fn parse_words(
+    input: &str,
+    fallback_time: Option<u64>,
+) -> (String, Vec<crate::models::lyrics::LyricWord>) {
+    use crate::models::lyrics::LyricWord;
+
+    let mut display = String::with_capacity(input.len());
+    let mut words: Vec<LyricWord> = Vec::new();
+    let mut active: Option<LyricWord> = fallback_time.map(|time_ms| LyricWord {
+        time_ms,
+        text: String::new(),
+    });
+    let mut saw_tag = false;
+    let mut rest = input;
+
+    while let Some(open) = rest.find('<') {
+        let before = &rest[..open];
+        display.push_str(before);
+        if let Some(word) = active.as_mut() {
+            word.text.push_str(before);
+        }
+        let after = &rest[open + 1..];
+        if let Some(close) = after.find('>') {
+            let tag = &after[..close];
+            if let Some(time_ms) = parse_timestamp(tag) {
+                if let Some(word) = active.take() {
+                    if !word.text.is_empty() {
+                        if word.text.trim().is_empty() {
+                            if let Some(previous) = words.last_mut() {
+                                previous.text.push_str(&word.text);
+                            }
+                        } else {
+                            words.push(word);
+                        }
+                    }
+                }
+                active = Some(LyricWord {
+                    time_ms,
+                    text: String::new(),
+                });
+                saw_tag = true;
+                rest = &after[close + 1..];
+                continue;
+            }
+        }
+        display.push('<');
+        if let Some(word) = active.as_mut() {
+            word.text.push('<');
+        }
+        rest = &rest[open + 1..];
+    }
+
+    display.push_str(rest);
+    if let Some(word) = active.as_mut() {
+        word.text.push_str(rest);
+    }
+    if let Some(word) = active.take() {
+        if !word.text.is_empty() {
+            if word.text.trim().is_empty() {
+                if let Some(previous) = words.last_mut() {
+                    previous.text.push_str(&word.text);
+                }
+            } else {
+                words.push(word);
+            }
+        }
+    }
+
+    let display = display.trim().to_string();
+    if !saw_tag {
+        return (display, Vec::new());
+    }
+    if let Some(first) = words.first_mut() {
+        first.text = first.text.trim_start().to_string();
+    }
+    if let Some(last) = words.last_mut() {
+        last.text = last.text.trim_end().to_string();
+    }
+    words.retain(|word| !word.text.is_empty());
+    (display, words)
 }
 
 fn parse_line(line: &str) -> (Vec<u64>, String, Option<i64>) {
@@ -482,6 +603,7 @@ fn plain_from_entry(entry: &Value) -> Option<Lyrics> {
         .map(|text| LyricLine {
             time_ms: None,
             text: text.to_owned(),
+            words: Vec::new(),
         })
         .collect();
     (!lines.is_empty()).then_some(Lyrics {
@@ -733,6 +855,49 @@ mod tests {
         assert!(!recent_miss_with(dir.path(), "missing", Duration::ZERO));
         clear_miss(dir.path(), "missing");
         assert!(!recent_miss(dir.path(), "missing"));
+    }
+
+    #[test]
+    fn parses_enhanced_lrc_word_timings_and_offsets() {
+        let lyrics =
+            parse_lrc("[offset:500]\n[00:02.00]<00:02.00>Hello <00:02.40>world <00:02.90>again\n")
+                .expect("enhanced lyrics");
+        assert!(lyrics.synced);
+        let line = &lyrics.lines[0];
+        assert_eq!(line.time_ms, Some(2_500));
+        assert_eq!(line.text, "Hello world again");
+        assert_eq!(
+            line.words
+                .iter()
+                .map(|word| (word.time_ms, word.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(2_500, "Hello "), (2_900, "world "), (3_400, "again"),]
+        );
+    }
+
+    #[test]
+    fn literal_angle_brackets_stay_in_plain_lyrics() {
+        let lyrics = parse_lrc("[00:01.00]x < y > z").expect("lyrics");
+        assert_eq!(lyrics.lines[0].text, "x < y > z");
+        assert!(lyrics.lines[0].words.is_empty());
+    }
+
+    #[test]
+    fn saves_a_local_lrc_beside_the_audio_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let audio = dir.path().join("song.flac");
+        fs::write(&audio, b"not audio, only the path matters").expect("fixture");
+        let saved = save_local(
+            audio.to_str().expect("utf8 path"),
+            "[00:01.00]<00:01.00>Hello <00:01.50>there",
+        )
+        .expect("saved");
+        assert_eq!(saved.source, LyricsSource::Local);
+        assert_eq!(saved.lines[0].words.len(), 2);
+        let written = fs::read_to_string(dir.path().join("song.lrc")).expect("lrc");
+        assert!(written.contains("<00:01.50>there"));
+        assert!(local_for(audio.to_str().expect("utf8 path")).is_some());
+        assert!(save_local(audio.to_str().expect("utf8 path"), "  ").is_err());
     }
 
     #[test]

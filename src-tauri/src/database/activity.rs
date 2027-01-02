@@ -8,8 +8,8 @@ use crate::database::queries::{row_u64, timestamp, TRACK_COLUMNS};
 use crate::database::social::{new_playlist_id, playlist_by_id, precise_timestamp};
 use crate::database::Database;
 use crate::models::library::{
-    ArtistStat, LibraryTrack, PlayHistoryEntry, PlayStats, PlaybackQueue, Playlist, QueueEntry,
-    SearchHistoryEntry, SongStat,
+    AlbumStat, ArtistStat, GenreStat, LibraryTrack, PlayHistoryEntry, PlayStats, PlaybackQueue,
+    Playlist, QueueEntry, SearchHistoryEntry, SongStat,
 };
 use crate::models::player::{PlayRef, TrackSummary};
 use crate::providers::types::ProviderTrack;
@@ -481,13 +481,100 @@ impl Database {
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
+            let mut albums = db.prepare(
+                "SELECT album, MAX(artist), MAX(artwork_url), COUNT(*), COALESCE(SUM(ms_played), 0) \
+                 FROM play_history WHERE completed = 1 AND TRIM(album) != '' \
+                 GROUP BY lower(album), lower(artist) ORDER BY COUNT(*) DESC, MAX(played_at) DESC LIMIT 10",
+            )?;
+            let top_albums = albums
+                .query_map([], |row| {
+                    Ok(AlbumStat {
+                        album: row.get(0)?,
+                        artist: row.get(1)?,
+                        artwork_url: row.get(2)?,
+                        plays: row_u64(row, 3)?,
+                        listened_ms: row_u64(row, 4)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut genres = db.prepare(
+                "SELECT COALESCE(NULLIF(TRIM(t.genre), ''), 'Unspecified') AS genre, COUNT(*) \
+                 FROM play_history h LEFT JOIN tracks t ON t.id = h.track_id \
+                 WHERE h.completed = 1 GROUP BY genre ORDER BY COUNT(*) DESC, genre COLLATE NOCASE LIMIT 8",
+            )?;
+            let top_genres = genres
+                .query_map([], |row| {
+                    Ok(GenreStat {
+                        genre: row.get(0)?,
+                        plays: row_u64(row, 1)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            let day = 86_400i64;
+            let (listened_24h, listened_7d, listened_30d): (i64, i64, i64) = db.query_row(
+                "SELECT COALESCE(SUM(CASE WHEN CAST(played_at AS INTEGER) >= ?1 THEN ms_played ELSE 0 END), 0), \
+                        COALESCE(SUM(CASE WHEN CAST(played_at AS INTEGER) >= ?2 THEN ms_played ELSE 0 END), 0), \
+                        COALESCE(SUM(CASE WHEN CAST(played_at AS INTEGER) >= ?3 THEN ms_played ELSE 0 END), 0) \
+                 FROM play_history WHERE completed = 1",
+                params![now - day, now - 7 * day, now - 30 * day],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            let mut streak_statement = db.prepare(
+                "SELECT DISTINCT CAST(played_at AS INTEGER) / 86400 AS day \
+                 FROM play_history WHERE completed = 1 AND CAST(played_at AS INTEGER) > 0 \
+                 ORDER BY day DESC LIMIT 400",
+            )?;
+            let play_days = streak_statement
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let today = now / day;
+            let mut cursor = if play_days.first() == Some(&today) {
+                today
+            } else {
+                today - 1
+            };
+            let mut listening_streak_days = 0u64;
+            for played_day in play_days {
+                if played_day == cursor {
+                    listening_streak_days += 1;
+                    cursor -= 1;
+                } else if played_day < cursor {
+                    break;
+                }
+            }
+
             Ok(PlayStats {
                 total_plays: u64::try_from(total_plays).unwrap_or(0),
                 total_listened_ms: u64::try_from(total_listened_ms).unwrap_or(0),
                 unique_songs: u64::try_from(unique_songs).unwrap_or(0),
                 songs,
                 artists,
+                top_albums,
+                top_genres,
+                listened_24h_ms: u64::try_from(listened_24h).unwrap_or(0),
+                listened_7d_ms: u64::try_from(listened_7d).unwrap_or(0),
+                listened_30d_ms: u64::try_from(listened_30d).unwrap_or(0),
+                listening_streak_days,
             })
+        })
+    }
+
+    /// `title␟artist` keys of the latest plays, newest first, for Fresh shuffle.
+    pub fn recent_play_keys(&self) -> Result<Vec<String>, AppError> {
+        self.with_read_connection(|db| {
+            let mut statement = db.prepare(
+                "SELECT title || char(31) || artist FROM play_history ORDER BY played_at DESC, id DESC LIMIT 500",
+            )?;
+            let keys = statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .map(|key| key.map(|key| key.to_lowercase()))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(keys)
         })
     }
 

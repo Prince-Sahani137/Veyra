@@ -2,13 +2,16 @@ use tauri::{AppHandle, Manager};
 
 use crate::audio::backend::AudioDeviceInfo;
 use crate::audio::engine::PlaybackTrack;
+use crate::database::Database;
 use crate::models::audio::AudioSettings;
 use crate::models::library::LibraryTrack;
-use crate::models::player::{PlayRef, PlayerSnapshot, RepeatMode};
+use crate::models::player::{PlayRef, PlayerSnapshot, RepeatMode, ShuffleStyle};
 use crate::providers::jamendo::JamendoProvider;
 use crate::providers::types::{ProviderId, ProviderTrack};
 use crate::state::{AppState, AUDIO_SETTINGS_KEY};
 use crate::util::error::AppError;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Refreshes a provider stream URL when the CDN answers 403/410.
 type ResolveStream = std::sync::Arc<dyn Fn() -> Result<String, AppError> + Send + Sync>;
@@ -282,9 +285,33 @@ pub(crate) fn resolve_provider_playback(
                 ))
             }
         }
-        ProviderId::Spotify => Err(AppError::unsupported(
-            "Spotify audio cannot play in Veyra; use remote control instead.",
-        )),
+        ProviderId::Spotify => {
+            let store = state.credentials.clone();
+            let cache_dir = state.paths.cache_dir.clone();
+            let device_id = crate::providers::spotify_playback::read_device_id(&state.database)?;
+            let track_id = track.id.clone();
+            if eager {
+                let path = crate::providers::spotify_playback::fetch_track_to_cache(
+                    &store,
+                    &cache_dir,
+                    &device_id,
+                    &track_id,
+                )?;
+                Ok(PlaybackTrack::new(summary, path))
+            } else {
+                Ok(PlaybackTrack::lazy_local(
+                    summary,
+                    Arc::new(move || {
+                        crate::providers::spotify_playback::fetch_track_to_cache(
+                            &store,
+                            &cache_dir,
+                            &device_id,
+                            &track_id,
+                        )
+                    }),
+                ))
+            }
+        }
     }
 }
 
@@ -515,10 +542,24 @@ pub async fn player_set_device(
     device_id: Option<String>,
 ) -> Result<PlayerSnapshot, AppError> {
     blocking(move || {
-        app.state::<AppState>()
-            .player
-            .engine()?
-            .set_device(device_id)
+        let state = app.state::<AppState>();
+        let engine = state.player.engine()?;
+        let snapshot = engine.set_device(device_id)?;
+        // Apply the saved sound profile for the output that actually became
+        // active, so headphones and speakers can keep different EQ curves.
+        let key = snapshot
+            .output_device
+            .as_ref()
+            .map(|device| device.id.clone())
+            .unwrap_or_else(|| "default".to_owned());
+        if let Some(profile) = read_audio_profiles(&state)?.get(&key).copied() {
+            if let Ok(applied) = engine.set_audio_settings(profile) {
+                if let Ok(raw) = serde_json::to_string(&applied) {
+                    let _ = state.database.set_setting(AUDIO_SETTINGS_KEY, &raw);
+                }
+            }
+        }
+        Ok(snapshot)
     })
     .await
 }
@@ -545,6 +586,13 @@ pub async fn audio_settings(app: AppHandle) -> Result<AudioSettings, AppError> {
         .unwrap_or_default())
 }
 
+/// Live equaliser/visualiser band levels. Reads atomics only, so this can be
+/// polled while the UI animates without touching the playback thread.
+#[tauri::command]
+pub fn audio_spectrum(app: AppHandle) -> Result<Vec<f32>, AppError> {
+    Ok(app.state::<AppState>().player.engine()?.spectrum().to_vec())
+}
+
 /// Applies equaliser and normalisation settings to the live DSP chain and
 /// persists them so the next launch starts with the same sound.
 #[tauri::command]
@@ -569,6 +617,93 @@ pub async fn set_audio_settings(
     .await
 }
 
+const AUDIO_PROFILES_KEY: &str = "audio.device_profiles";
+
+fn read_audio_profiles(state: &AppState) -> Result<BTreeMap<String, AudioSettings>, AppError> {
+    let Some(raw) = state.database.setting(AUDIO_PROFILES_KEY)? else {
+        return Ok(BTreeMap::new());
+    };
+    if raw.trim().is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    serde_json::from_str(&raw)
+        .map_err(|error| AppError::internal(format!("Could not read audio profiles: {error}")))
+}
+
+fn write_audio_profiles(
+    state: &AppState,
+    profiles: &BTreeMap<String, AudioSettings>,
+) -> Result<(), AppError> {
+    let raw = serde_json::to_string(profiles)
+        .map_err(|error| AppError::internal(format!("Could not save audio profiles: {error}")))?;
+    state.database.set_setting(AUDIO_PROFILES_KEY, &raw)?;
+    Ok(())
+}
+
+fn profile_key(state: &AppState, device_id: Option<String>) -> Result<String, AppError> {
+    if let Some(id) = device_id.filter(|id| !id.trim().is_empty()) {
+        return Ok(id);
+    }
+    Ok(state
+        .player
+        .engine()?
+        .snapshot()?
+        .output_device
+        .map(|device| device.id)
+        .unwrap_or_else(|| "default".to_owned()))
+}
+
+/// Saved equaliser/normalisation curves keyed by audio output id.
+#[tauri::command]
+pub async fn audio_profiles(app: AppHandle) -> Result<BTreeMap<String, AudioSettings>, AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        read_audio_profiles(&state)
+    })
+    .await
+}
+
+/// Saves the supplied sound settings as the profile for `device_id`, or for
+/// the active output when omitted.
+#[tauri::command]
+pub async fn audio_profile_save(
+    app: AppHandle,
+    device_id: Option<String>,
+    mut settings: AudioSettings,
+) -> Result<BTreeMap<String, AudioSettings>, AppError> {
+    if !settings.sanitize() {
+        return Err(AppError::invalid_input(
+            "Equaliser values must be finite numbers",
+        ));
+    }
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let key = profile_key(&state, device_id)?;
+        let mut profiles = read_audio_profiles(&state)?;
+        profiles.insert(key, settings);
+        write_audio_profiles(&state, &profiles)?;
+        Ok(profiles)
+    })
+    .await
+}
+
+/// Removes the saved profile for `device_id` (or the active output).
+#[tauri::command]
+pub async fn audio_profile_delete(
+    app: AppHandle,
+    device_id: Option<String>,
+) -> Result<BTreeMap<String, AudioSettings>, AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let key = profile_key(&state, device_id)?;
+        let mut profiles = read_audio_profiles(&state)?;
+        profiles.remove(&key);
+        write_audio_profiles(&state, &profiles)?;
+        Ok(profiles)
+    })
+    .await
+}
+
 /// Autoplay appends local recommendations when a queue ends naturally.
 pub const AUTOPLAY_KEY: &str = "playback.autoplay";
 
@@ -576,6 +711,18 @@ pub const AUTOPLAY_KEY: &str = "playback.autoplay";
 #[serde(rename_all = "camelCase")]
 pub struct PlaybackSettings {
     pub autoplay: bool,
+    pub shuffle_style: ShuffleStyle,
+}
+
+pub const SHUFFLE_STYLE_KEY: &str = "playback.shuffle_style";
+
+pub fn stored_shuffle_style(database: &Database) -> ShuffleStyle {
+    database
+        .setting(SHUFFLE_STYLE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
 }
 
 fn read_playback_settings(state: &AppState) -> Result<PlaybackSettings, AppError> {
@@ -585,6 +732,7 @@ fn read_playback_settings(state: &AppState) -> Result<PlaybackSettings, AppError
             .setting(AUTOPLAY_KEY)?
             .as_deref()
             .is_none_or(|value| value != "false"),
+        shuffle_style: stored_shuffle_style(&state.database),
     })
 }
 
@@ -607,6 +755,26 @@ pub async fn set_playback_autoplay(
         state
             .database
             .set_setting(AUTOPLAY_KEY, if enabled { "true" } else { "false" })?;
+        read_playback_settings(&state)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_playback_shuffle_style(
+    app: AppHandle,
+    style: ShuffleStyle,
+) -> Result<PlaybackSettings, AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let raw = serde_json::to_string(&style)
+            .map_err(|_| AppError::internal("Could not save the shuffle style"))?;
+        state.database.set_setting(SHUFFLE_STYLE_KEY, &raw)?;
+        let database = Arc::clone(&state.database);
+        state.player.engine()?.set_shuffle_style(
+            style,
+            Arc::new(move || database.recent_play_keys().unwrap_or_default()),
+        )?;
         read_playback_settings(&state)
     })
     .await

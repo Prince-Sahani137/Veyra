@@ -1,19 +1,20 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Loader2, PlugZap, ShieldCheck, TriangleAlert, Unplug } from "lucide-react";
-import { useCallback, useState, type ReactNode } from "react";
+import { Database, ExternalLink, Loader2, PlugZap, RefreshCw, ShieldCheck, TriangleAlert, Unplug } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/common/Button";
 import { YtdlpCookies } from "@/components/settings/YtdlpCookies";
 import { YtdlpUpdater } from "@/components/settings/YtdlpUpdater";
 import { toIpcError, type IpcError } from "@/services/ipc";
+import { onSpotifyAuth, onSpotifyPlaybackAuth } from "@/services/events";
 import { providers } from "@/services/providers";
 import { useToastStore } from "@/stores/toastStore";
-import type { ProviderId, ProviderStatus } from "@/types/providers";
+import type { ProviderId, ProviderStatus, SpotifyPlaybackLogin } from "@/types/providers";
 import { cn } from "@/utils/cn";
 
 const CAPABILITY_COPY: Record<ProviderId, string> = {
   jamendo: "Search a free Creative Commons catalogue and stream licensed tracks in Veyra.",
-  spotify: "",
+  spotify: "Search Spotify and play songs inside Veyra after connecting Spotify playback. A Spotify account is required; some features may need Premium.",
   ytmusic: "Unofficial YouTube Music integration powered by yt-dlp. Intended for personal use; not affiliated with YouTube. Availability may change.",
 };
 
@@ -186,10 +187,53 @@ function JamendoCard({ provider, onSaved }: { provider: ProviderStatus; onSaved:
 }
 
 
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
+  if (bytes >= 1_073_741_824) return `${(bytes / 1_073_741_824).toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(bytes / 1_048_576))} MB`;
+}
+
 function YtMusicCard({ provider, onChanged }: { provider: ProviderStatus; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [cacheBusy, setCacheBusy] = useState(false);
   const [error, setError] = useState<IpcError | null>(null);
+  const [cacheError, setCacheError] = useState<IpcError | null>(null);
   const pushToast = useToastStore((state) => state.push);
+  const queryClient = useQueryClient();
+  const cache = useQuery({
+    queryKey: ["ytmusic-cache-status"],
+    queryFn: () => providers.ytmusicCache.status(),
+    retry: false,
+    staleTime: 15_000,
+  });
+  const refreshCache = async () => {
+    if (cacheBusy) return;
+    setCacheBusy(true);
+    setCacheError(null);
+    try {
+      await providers.ytmusicCache.refresh();
+      pushToast("Refreshing the YouTube Music offline cache");
+      setTimeout(() => void cache.refetch(), 1500);
+    } catch (caught) {
+      setCacheError(toIpcError(caught));
+    } finally {
+      setCacheBusy(false);
+    }
+  };
+  const clearCache = async () => {
+    if (cacheBusy) return;
+    setCacheBusy(true);
+    setCacheError(null);
+    try {
+      const next = await providers.ytmusicCache.clear();
+      queryClient.setQueryData(["ytmusic-cache-status"], next);
+      pushToast("YouTube Music offline cache cleared");
+    } catch (caught) {
+      setCacheError(toIpcError(caught));
+    } finally {
+      setCacheBusy(false);
+    }
+  };
   const toggle = async () => {
     if (busy) return;
     setBusy(true);
@@ -224,6 +268,29 @@ function YtMusicCard({ provider, onChanged }: { provider: ProviderStatus; onChan
       <Notice error={error} />
       {provider.configured && <YtdlpCookies />}
       {provider.configured && <YtdlpUpdater />}
+      <div className="mt-4 rounded-[10px] border border-line/60 px-3 py-3">
+        <p className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
+          <Database size={13} aria-hidden /> Offline cache for your top 10
+        </p>
+        <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
+          Your ten most-played YouTube Music tracks are downloaded in the background so they start instantly and keep playing through network drops.
+        </p>
+        {cache.isSuccess && (
+          <p className="mt-2 text-[11.5px] text-ink-2">
+            {cache.data.cached} of {cache.data.limit} cached · {formatBytes(cache.data.totalBytes)}
+          </p>
+        )}
+        {cache.isError && <Notice error={toIpcError(cache.error)} />}
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" disabled={cacheBusy} onClick={() => void refreshCache()} icon={<RefreshCw size={12} />}>
+            Refresh cache
+          </Button>
+          <Button size="sm" variant="ghost" disabled={cacheBusy || (cache.data?.cached ?? 0) === 0} onClick={() => void clearCache()}>
+            Clear cache
+          </Button>
+        </div>
+        <Notice error={cacheError} />
+      </div>
       <p className="mt-3 flex items-start gap-1.5 rounded-[10px] border border-amber-300/20 bg-amber-300/[0.05] px-3 py-2 text-[11px] leading-relaxed text-ink-2">
         <TriangleAlert size={12} className="mt-0.5 shrink-0 text-amber-300/80" aria-hidden />
         <span>
@@ -231,6 +298,234 @@ function YtMusicCard({ provider, onChanged }: { provider: ProviderStatus; onChan
           Veyra is not affiliated with YouTube. Availability may change.
         </span>
       </p>
+    </ProviderCard>
+  );
+}
+
+function SpotifyCard({
+  provider,
+  redirectUri,
+  onChanged,
+}: {
+  provider: ProviderStatus;
+  redirectUri: string;
+  onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<IpcError | null>(null);
+  const [playbackBusy, setPlaybackBusy] = useState(false);
+  const [playbackError, setPlaybackError] = useState<IpcError | null>(null);
+  const [playbackLogin, setPlaybackLogin] = useState<SpotifyPlaybackLogin | null>(null);
+  const pushToast = useToastStore((state) => state.push);
+  const queryClient = useQueryClient();
+  const capabilities = useQuery({
+    queryKey: ["spotify-playback-capabilities"],
+    queryFn: () => providers.spotify.playbackCapabilities(),
+    retry: false,
+    staleTime: Infinity,
+  });
+  const playback = useQuery({
+    queryKey: ["spotify-playback-status"],
+    queryFn: () => providers.spotify.playbackStatus(),
+    retry: false,
+    staleTime: 10_000,
+  });
+
+  useEffect(() => {
+    let disposed = false;
+    let stopAuth: (() => void) | undefined;
+    let stopPlaybackAuth: (() => void) | undefined;
+    void onSpotifyAuth((result) => {
+      pushToast(result.connected ? "Spotify connected" : result.message ?? "Spotify sign-in failed");
+      onChanged();
+    }).then((stop) => {
+      if (disposed) stop();
+      else stopAuth = stop;
+    });
+    void onSpotifyPlaybackAuth((result) => {
+      setPlaybackLogin(null);
+      if (result.connected) {
+        setPlaybackError(null);
+        queryClient.setQueryData(["spotify-playback-status"], true);
+        void queryClient.invalidateQueries({ queryKey: ["spotify-playback-status"] });
+        pushToast("Spotify playback connected");
+      } else {
+        const failure = toIpcError({
+          code: "UNAUTHORIZED",
+          message: result.message ?? "Spotify playback sign-in failed.",
+        });
+        setPlaybackError(failure);
+        pushToast(failure.message);
+      }
+    }).then((stop) => {
+      if (disposed) stop();
+      else stopPlaybackAuth = stop;
+    });
+    return () => {
+      disposed = true;
+      stopAuth?.();
+      stopPlaybackAuth?.();
+    };
+  }, [onChanged, pushToast, queryClient]);
+
+  const connect = async () => {
+    if (busy || !provider.configured) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await providers.spotify.connect();
+      pushToast("Finish signing in to Spotify in your browser");
+    } catch (caught) {
+      setError(toIpcError(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const disconnect = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await providers.spotify.disconnect();
+      pushToast("Spotify disconnected");
+      onChanged();
+    } catch (caught) {
+      setError(toIpcError(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const connectPlayback = async () => {
+    if (playbackBusy) return;
+    setPlaybackBusy(true);
+    setPlaybackError(null);
+    try {
+      const login = await providers.spotify.playbackLogin();
+      setPlaybackLogin(login);
+      pushToast("Approve Spotify playback in your browser");
+    } catch (caught) {
+      setPlaybackError(toIpcError(caught));
+    } finally {
+      setPlaybackBusy(false);
+    }
+  };
+  const disconnectPlayback = async () => {
+    if (playbackBusy) return;
+    setPlaybackBusy(true);
+    setPlaybackError(null);
+    try {
+      await providers.spotify.playbackDisconnect();
+      setPlaybackLogin(null);
+      queryClient.setQueryData(["spotify-playback-status"], false);
+      pushToast("Spotify playback disconnected");
+    } catch (caught) {
+      setPlaybackError(toIpcError(caught));
+    } finally {
+      setPlaybackBusy(false);
+    }
+  };
+
+  const playbackConnected = playback.data === true;
+  const signInUrl = playbackLogin?.verificationUriComplete || playbackLogin?.verificationUri || "";
+
+  return (
+    <ProviderCard provider={provider}>
+      <ClientIdForm provider={provider} onSaved={onChanged} />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {provider.connected ? (
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void disconnect()} icon={<Unplug size={13} />}>
+            Disconnect Spotify
+          </Button>
+        ) : (
+          <Button size="sm" variant="primary" disabled={busy || !provider.configured} onClick={() => void connect()} icon={busy ? <Loader2 size={13} className="animate-spin" /> : <PlugZap size={13} />}>
+            {busy ? "Opening browser…" : "Connect Spotify"}
+          </Button>
+        )}
+        <span className="text-[11px] text-ink-3">
+          {provider.connected ? "Connected for search, imports, playback and remote control." : "Uses OAuth PKCE in your default browser."}
+        </span>
+      </div>
+      <p className="mt-2 break-all text-[11px] leading-relaxed text-ink-3">
+        Redirect URI registered in your Spotify app: <code className="font-mono text-ink-2">{redirectUri}</code>
+      </p>
+      <Notice error={error} />
+      <div className="mt-3 rounded-[10px] border border-line/60 px-3 py-2.5 text-[11px] leading-relaxed text-ink-3">
+        <p className="flex flex-wrap items-center gap-1.5 font-medium text-ink-2">
+          <ShieldCheck size={12} aria-hidden /> Spotify playback
+          <span className="rounded-full border border-line px-2 py-0.5 text-[10px] font-normal">
+            {capabilities.isError
+              ? "Unknown"
+              : playback.isPending
+                ? "Checking…"
+                : playbackConnected
+                  ? "Connected"
+                  : capabilities.data?.available
+                    ? "Ready to connect"
+                    : "Not available"}
+          </span>
+        </p>
+        <p className="mt-1">
+          {capabilities.isError
+            ? "Playback support could not be checked."
+            : capabilities.data?.reason ?? "Checking playback support…"}
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {playbackConnected ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={playbackBusy}
+              onClick={() => void disconnectPlayback()}
+              icon={<Unplug size={13} />}
+            >
+              Disconnect playback
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={playbackBusy || capabilities.data?.available === false}
+              onClick={() => void connectPlayback()}
+              icon={playbackBusy ? <Loader2 size={13} className="animate-spin" /> : <PlugZap size={13} />}
+            >
+              {playbackBusy ? "Starting…" : "Connect playback"}
+            </Button>
+          )}
+          <span className="text-[11px] text-ink-3">
+            {playbackConnected
+              ? "Spotify songs can play inside Veyra."
+              : "Opens a Spotify one-time code page in your browser."}
+          </span>
+        </div>
+        {playbackLogin ? (
+          <div role="status" className="mt-2 rounded-[8px] border border-line bg-surface px-3 py-2 text-ink-2">
+            <p>
+              Approve this one-time code on Spotify:{" "}
+              <code className="font-mono text-[13px] font-semibold text-ink">{playbackLogin.userCode}</code>
+            </p>
+            <p className="mt-1">
+              Waiting for approval…{" "}
+              {signInUrl && (
+                <a
+                  href={signInUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="inline-flex items-center gap-1 text-ink underline decoration-white/20 underline-offset-2 hover:text-ink-2"
+                >
+                  Open Spotify sign-in
+                  <ExternalLink size={10} aria-hidden />
+                </a>
+              )}
+            </p>
+          </div>
+        ) : null}
+        <Notice error={playbackError} />
+        {capabilities.data?.requiresPremium && (
+          <p className="mt-1 text-ink-3">
+            Spotify Premium may be required. Intended for personal use; availability depends on Spotify&apos;s service.
+          </p>
+        )}
+      </div>
     </ProviderCard>
   );
 }
@@ -286,6 +581,16 @@ export function ProviderSettings() {
           }
           if (provider.id === "ytmusic") {
             return <YtMusicCard key={provider.id} provider={provider} onChanged={refresh} />;
+          }
+          if (provider.id === "spotify") {
+            return (
+              <SpotifyCard
+                key={provider.id}
+                provider={provider}
+                redirectUri={overview.data.spotifyRedirectUri}
+                onChanged={refresh}
+              />
+            );
           }
           return null;
         })}

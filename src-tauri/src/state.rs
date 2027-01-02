@@ -186,6 +186,7 @@ impl PlayerHandle {
             .and_then(|raw| serde_json::from_str::<AudioSettings>(&raw).ok())
             .unwrap_or_default();
         let settings = Arc::clone(&database);
+        let history_database = Arc::clone(&database);
         let engine = crate::audio::engine::AudioEngine::start_with_history_and_device(
             sink,
             Arc::new(move |report| {
@@ -217,6 +218,11 @@ impl PlayerHandle {
         )?;
         engine.set_gapless(gapless)?;
         engine.set_audio_settings(audio_settings)?;
+        let history = Arc::clone(&history_database);
+        engine.set_shuffle_style(
+            crate::commands::stored_shuffle_style(&history_database),
+            Arc::new(move || history.recent_play_keys().unwrap_or_default()),
+        )?;
         self.engine.set(engine).map_err(|_| {
             crate::util::error::AppError::internal("The playback engine was initialized twice")
         })

@@ -12,6 +12,8 @@ pub const EQ_FREQUENCIES: [u32; EQ_BAND_COUNT] =
     [31, 62, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000];
 pub const EQ_MAX_DB: f32 = 12.0;
 pub const EQ_MIN_DB: f32 = -12.0;
+/// Longest track-to-track fade, in milliseconds.
+pub const CROSSFADE_MAX_MS: u32 = 12_000;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -33,6 +35,10 @@ pub struct AudioSettings {
     pub eq_bands: [f32; EQ_BAND_COUNT],
     #[serde(default)]
     pub normalization: NormalizationMode,
+    /// Fade-out at the end of a track and fade-in at the start of the next.
+    /// Zero disables it and keeps sample-accurate gapless transitions.
+    #[serde(default)]
+    pub crossfade_ms: u32,
 }
 
 fn flat_bands() -> [f32; EQ_BAND_COUNT] {
@@ -46,6 +52,7 @@ impl Default for AudioSettings {
             eq_preamp_db: 0.0,
             eq_bands: flat_bands(),
             normalization: NormalizationMode::Off,
+            crossfade_ms: 0,
         }
     }
 }
@@ -62,6 +69,7 @@ impl AudioSettings {
         for gain in &mut self.eq_bands {
             *gain = gain.clamp(EQ_MIN_DB, EQ_MAX_DB);
         }
+        self.crossfade_ms = self.crossfade_ms.min(CROSSFADE_MAX_MS);
         true
     }
 }
@@ -86,6 +94,7 @@ mod tests {
             ..AudioSettings::default()
         };
         assert!(settings.sanitize());
+        assert_eq!(settings.crossfade_ms, 0);
         assert_eq!(settings.eq_preamp_db, EQ_MAX_DB);
         assert!(settings.eq_bands.iter().all(|gain| *gain == EQ_MAX_DB));
 
@@ -97,12 +106,23 @@ mod tests {
     }
 
     #[test]
+    fn crossfade_is_clamped_to_the_supported_window() {
+        let mut settings = AudioSettings {
+            crossfade_ms: 99_000,
+            ..AudioSettings::default()
+        };
+        assert!(settings.sanitize());
+        assert_eq!(settings.crossfade_ms, CROSSFADE_MAX_MS);
+    }
+
+    #[test]
     fn settings_round_trip_through_json() {
         let settings = AudioSettings {
             eq_enabled: true,
             eq_preamp_db: -2.5,
             eq_bands: [1.0, 2.0, 3.0, 4.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0],
             normalization: NormalizationMode::Track,
+            crossfade_ms: 4_000,
         };
         let json = serde_json::to_string(&settings).expect("serialize");
         let decoded: AudioSettings = serde_json::from_str(&json).expect("deserialize");
@@ -116,6 +136,7 @@ mod tests {
             serde_json::from_str(r#"{"eqEnabled":true}"#).expect("deserialize");
         assert!(decoded.eq_enabled);
         assert_eq!(decoded.eq_bands, [0.0; EQ_BAND_COUNT]);
+        assert_eq!(decoded.crossfade_ms, 0);
         assert_eq!(decoded.normalization, NormalizationMode::Off);
     }
 }

@@ -41,6 +41,15 @@ pub enum RepeatMode {
     One,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ShuffleStyle {
+    #[default]
+    Random,
+    Balanced,
+    Fresh,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackSummary {

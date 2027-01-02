@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AppInfo, AppPaths, AudioSettings, DesktopBackdrop, PlayerSnapshot, PlayRef } from "@/types/models";
-import type { AlbumSummary, ArtistSummary, LibraryFolder, LibraryStats, LibraryTrack, PlayHistoryEntry, PlayStats, Playlist, QueueSnapshot, SearchHistoryEntry, TrackQuery } from "@/types/library";
+import type { AlbumSummary, ArtistSummary, LibraryFolder, LibraryStats, LibraryTrack, PlayHistoryEntry, PlayStats, Playlist, QueueSnapshot, SearchHistoryEntry, TrackMetadataUpdate, TrackQuery } from "@/types/library";
 import type { ErrorCode } from "@/types/errors";
-import type { DiscoverSeed, IntegrationsStatus, ProviderId, ProviderOverview, ProviderSearchResults, ProviderShelf, ProviderTrack, RemoteAction, RemoteState, YtdlpOptions } from "@/types/providers";
+import type { DiscoverSeed, IntegrationsStatus, ProviderId, ProviderOverview, ProviderSearchResults, ProviderShelf, ProviderTrack, RemoteAction, RemoteState, SpotifyPlaybackCapabilities, SpotifyPlaybackLogin, YtdlpOptions, YtMusicCacheStatus } from "@/types/providers";
 import type { Lyrics } from "@/types/lyrics";
 import type { RecommendStatus, Shelves } from "@/types/recommend";
 import type {
@@ -41,13 +41,18 @@ export interface CommandMap {
   player_set_device: { args: { deviceId: string | null }; result: PlayerSnapshot };
   player_set_gapless: { args: { gapless: boolean }; result: PlayerSnapshot };
   audio_settings: { args: Record<string, never>; result: AudioSettings };
+  audio_spectrum: { args: Record<string, never>; result: number[] };
+  audio_profiles: { args: Record<string, never>; result: Record<string, AudioSettings> };
+  audio_profile_save: { args: { deviceId: string | null; settings: AudioSettings }; result: Record<string, AudioSettings> };
+  audio_profile_delete: { args: { deviceId: string | null }; result: Record<string, AudioSettings> };
   set_audio_settings: { args: { settings: AudioSettings }; result: AudioSettings };
-  playback_settings: { args: Record<string, never>; result: { autoplay: boolean } };
-  set_playback_autoplay: { args: { enabled: boolean }; result: { autoplay: boolean } };
+  playback_settings: { args: Record<string, never>; result: { autoplay: boolean; shuffleStyle: "random" | "balanced" | "fresh" } };
+  set_playback_autoplay: { args: { enabled: boolean }; result: { autoplay: boolean; shuffleStyle: "random" | "balanced" | "fresh" } };
+  set_playback_shuffle_style: { args: { style: "random" | "balanced" | "fresh" }; result: { autoplay: boolean; shuffleStyle: "random" | "balanced" | "fresh" } };
   player_play_context: { args: { trackIds: string[]; index: number }; result: PlayerSnapshot };
   /** Plays a mixed local/provider context; unplayable rows are skipped. */
   player_play_refs: { args: { refs: PlayRef[]; index: number }; result: PlayerSnapshot };
-  /** Plays a provider track through Veyra's engine (Jamendo today; Spotify is rejected). */
+  /** Plays a provider track through Veyra's engine (Jamendo, YouTube Music or Spotify). */
   player_play_provider_track: { args: { track: ProviderTrack }; result: PlayerSnapshot };
   library_stats: { args: Record<string, never>; result: LibraryStats };
   library_folders: { args: Record<string, never>; result: LibraryFolder[] };
@@ -61,6 +66,7 @@ export interface CommandMap {
   library_scan_start: { args: { path: string }; result: null };
   library_scan_cancel: { args: Record<string, never>; result: null };
   library_artwork: { args: { hash: string }; result: number[] };
+  library_update_track: { args: { trackId: string; update: TrackMetadataUpdate }; result: LibraryTrack };
   liked_list: { args: Record<string, never>; result: LibraryTrack[] };
   liked_toggle: { args: { trackId: string }; result: boolean };
   playlist_list: { args: Record<string, never>; result: Playlist[] };
@@ -74,6 +80,7 @@ export interface CommandMap {
   queue_list: { args: Record<string, never>; result: QueueSnapshot };
   queue_add: { args: { trackIds: string[] }; result: QueueSnapshot };
   queue_add_refs: { args: { refs: PlayRef[] }; result: QueueSnapshot };
+  queue_replace_refs: { args: { refs: PlayRef[]; currentIndex: number | null }; result: QueueSnapshot };
   queue_remove_at: { args: { index: number }; result: QueueSnapshot };
   queue_clear: { args: Record<string, never>; result: QueueSnapshot };
   queue_play_next: { args: { trackIds: string[] }; result: QueueSnapshot };
@@ -110,12 +117,21 @@ export interface CommandMap {
   spotify_disconnect: { args: Record<string, never>; result: null };
   spotify_remote_state: { args: Record<string, never>; result: RemoteState | null };
   spotify_remote_control: { args: { action: RemoteAction }; result: null };
+  spotify_playback_capabilities: { args: Record<string, never>; result: SpotifyPlaybackCapabilities };
+  /** Starts device-code sign-in for native Spotify playback; emits `provider:spotify-playback-auth`. */
+  spotify_playback_login_start: { args: Record<string, never>; result: SpotifyPlaybackLogin };
+  spotify_playback_status: { args: Record<string, never>; result: boolean };
+  spotify_playback_disconnect: { args: Record<string, never>; result: null };
+  ytmusic_cache_status: { args: Record<string, never>; result: YtMusicCacheStatus };
+  ytmusic_cache_clear: { args: Record<string, never>; result: YtMusicCacheStatus };
+  ytmusic_cache_refresh: { args: Record<string, never>; result: null };
   integrations_status: { args: Record<string, never>; result: IntegrationsStatus };
   integrations_set: { args: { discordEnabled?: boolean; closeToTray?: boolean }; result: null };
   /** Local `.lrc` first, then cached/opt-in LRCLIB lookup. */
   lyrics_get: { args: { query: { trackId: string | null; cacheKey: string | null; force: boolean; title: string; artist: string; album: string | null; durationMs: number | null } }; result: Lyrics };
   lyrics_online: { args: Record<string, never>; result: boolean };
   lyrics_set_online: { args: { enabled: boolean }; result: boolean };
+  lyrics_save_local: { args: { trackId: string; raw: string }; result: Lyrics };
   recommend_shelves: { args: Record<string, never>; result: Shelves };
   recommend_refresh: { args: { force: boolean }; result: RecommendStatus };
   recommend_status: { args: Record<string, never>; result: RecommendStatus };

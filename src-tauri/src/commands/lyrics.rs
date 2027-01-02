@@ -78,6 +78,21 @@ pub async fn lyrics_get(app: AppHandle, query: LyricsQuery) -> Result<Lyrics, Ap
     .map_err(|error| AppError::internal(format!("Lyrics worker failed: {error}")))?
 }
 
+/// Saves a user-edited (or brand-new) sibling `.lrc` file for a local track.
+#[tauri::command]
+pub async fn lyrics_save_local(
+    app: AppHandle,
+    track_id: String,
+    raw: String,
+) -> Result<Lyrics, AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let track = state.database.track(track_id.trim())?;
+        lyrics::save_local(&track.path, &raw)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn lyrics_online(app: AppHandle) -> Result<bool, AppError> {
     blocking(move || lyrics::online_enabled(&app.state::<AppState>().database)).await

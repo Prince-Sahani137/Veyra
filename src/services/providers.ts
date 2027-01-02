@@ -15,7 +15,7 @@ export const providers = {
     void call("provider_prefetch_stream", { provider, id }).catch(() => undefined),
   /** Saves a YouTube Music track into Veyra's data folder and adds it to the library. */
   downloadTrack: (track: ProviderTrack) => call("provider_download_track", { track }),
-  /** Plays a provider track in Veyra itself. Only Jamendo can stream today. */
+  /** Plays a provider track in Veyra itself (Jamendo, YouTube Music or Spotify). */
   playTrack: (track: ProviderTrack) => call("player_play_provider_track", { track }),
   /** Plays a whole result list (local + provider) from the clicked row. */
   playRefs: (refs: PlayRef[], index: number) => call("player_play_refs", { refs, index }),
@@ -33,6 +33,16 @@ export const providers = {
     disconnect: () => call("spotify_disconnect"),
     remoteState: () => call("spotify_remote_state"),
     control: (action: RemoteAction) => call("spotify_remote_control", { action }),
+    playbackCapabilities: () => call("spotify_playback_capabilities"),
+    playbackLogin: () => call("spotify_playback_login_start"),
+    playbackStatus: () => call("spotify_playback_status"),
+    playbackDisconnect: () => call("spotify_playback_disconnect"),
+  },
+  /** Inspect, clear or refresh the YouTube Music top-ten offline cache. */
+  ytmusicCache: {
+    status: () => call("ytmusic_cache_status"),
+    clear: () => call("ytmusic_cache_clear"),
+    refresh: () => call("ytmusic_cache_refresh"),
   },
 };
 

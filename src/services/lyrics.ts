@@ -27,4 +27,7 @@ export const lyricsService = {
     }),
   online: () => call("lyrics_online"),
   setOnline: (enabled: boolean) => call("lyrics_set_online", { enabled }),
+  /** Writes an edited or brand-new `.lrc` beside a local audio file. */
+  saveLocal: (trackId: string, raw: string) =>
+    call("lyrics_save_local", { trackId, raw }),
 };

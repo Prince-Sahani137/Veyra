@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::PictureType;
-use lofty::tag::{Accessor, ItemKey};
+use lofty::tag::{Accessor, ItemKey, TagExt};
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 use crate::database::Database;
-use crate::models::library::{LibraryTrack, ScanProgress, ScanReport};
+use crate::models::library::{LibraryTrack, ScanProgress, ScanReport, TrackMetadataUpdate};
 use crate::util::error::AppError;
 
 const EXTENSIONS: &[&str] = &[
@@ -711,6 +712,160 @@ pub fn import_file(
     })?;
     let id = hex::encode(Sha256::digest(path_string.as_bytes()));
     db.track(&id)
+}
+
+/// Validates user-edited tags, writes them into the audio file with lofty,
+/// then refreshes the library row and embedded-artwork cache from disk.
+pub fn edit_tags(
+    db: &Database,
+    track_id: &str,
+    update: &TrackMetadataUpdate,
+    cache_dir: &Path,
+) -> Result<LibraryTrack, AppError> {
+    let title = update.title.trim();
+    let artist = update.artist.trim();
+    let album = update.album.trim();
+    let album_artist = update.album_artist.trim();
+    let genre = update
+        .genre
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if title.is_empty() {
+        return Err(AppError::invalid_input("Title must not be empty"));
+    }
+    if artist.is_empty() {
+        return Err(AppError::invalid_input("Artist must not be empty"));
+    }
+    if album.is_empty() {
+        return Err(AppError::invalid_input("Album must not be empty"));
+    }
+    if title.chars().count() > 500 || artist.chars().count() > 500 || album.chars().count() > 500 {
+        return Err(AppError::invalid_input(
+            "Title, artist and album must be at most 500 characters",
+        ));
+    }
+    if album_artist.chars().count() > 500 || genre.is_some_and(|value| value.chars().count() > 200)
+    {
+        return Err(AppError::invalid_input("Tag value is too long"));
+    }
+    if update.track_number > 9_999 || update.disc_number > 9_999 {
+        return Err(AppError::invalid_input(
+            "Track and disc numbers must be between 0 and 9999",
+        ));
+    }
+    if update.year.is_some_and(|year| year > 9_999) {
+        return Err(AppError::invalid_input("Year must be between 0 and 9999"));
+    }
+
+    let track = db.track(track_id)?;
+    let path = Path::new(&track.path);
+    if !path.is_file() {
+        return Err(AppError::not_found(
+            "The audio file is no longer available on disk",
+        ));
+    }
+    let mut tagged = lofty::read_from_path(path)
+        .map_err(|error| AppError::internal(format!("Could not read audio metadata: {error}")))?;
+    let tag_type = tagged.primary_tag_type();
+    if tagged.primary_tag_mut().is_none() {
+        tagged.insert_tag(lofty::tag::Tag::new(tag_type));
+    }
+    let tag = tagged
+        .primary_tag_mut()
+        .ok_or_else(|| AppError::unsupported("This audio format does not support editable tags"))?;
+    tag.set_title(title.to_owned());
+    tag.set_artist(artist.to_owned());
+    tag.set_album(album.to_owned());
+    tag.insert_text(
+        ItemKey::AlbumArtist,
+        if album_artist.is_empty() {
+            artist.to_owned()
+        } else {
+            album_artist.to_owned()
+        },
+    );
+    if update.track_number == 0 {
+        tag.remove_track();
+    } else {
+        tag.set_track(update.track_number);
+    }
+    if update.disc_number == 0 {
+        tag.remove_disk();
+    } else {
+        tag.set_disk(update.disc_number);
+    }
+    match update.year {
+        Some(year) => {
+            tag.insert_text(ItemKey::Year, year.to_string());
+        }
+        None => {
+            tag.remove_key(ItemKey::Year);
+        }
+    }
+    match genre {
+        Some(genre) => tag.set_genre(genre.to_owned()),
+        None => tag.remove_genre(),
+    }
+    tag.save_to_path(path, WriteOptions::default())
+        .map_err(|error| AppError::internal(format!("Could not write audio tags: {error}")))?;
+
+    refresh_track(db, track_id, cache_dir)
+}
+
+/// Re-reads a single library file into SQLite after an external or tag edit.
+fn refresh_track(
+    db: &Database,
+    track_id: &str,
+    cache_dir: &Path,
+) -> Result<LibraryTrack, AppError> {
+    let (path, folder_path) = db.with_connection(|connection| {
+        connection
+            .query_row(
+                "SELECT path, folder_path FROM tracks WHERE id = ?1",
+                [track_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => AppError::not_found("Track not found"),
+                error => error.into(),
+            })
+    })?;
+    let path = PathBuf::from(&path);
+    let metadata = std::fs::metadata(&path)?;
+    let (file_size, modified_ns) = file_size_and_modified(&metadata)?;
+    let artwork_dir = cache_dir.join("artwork");
+    std::fs::create_dir_all(&artwork_dir)?;
+    let artwork_cache = ArtworkCache::new(artwork_dir);
+    let parsed = parse_scanned_file(
+        &path,
+        path.to_string_lossy().into_owned(),
+        file_size,
+        modified_ns,
+        &artwork_cache,
+    )?;
+    db.with_connection(|connection| {
+        let transaction = connection.transaction()?;
+        let timestamp = crate::database::timestamp();
+        let mut seen_artwork = HashSet::new();
+        {
+            let mut exists = transaction.prepare(EXISTS_TRACK_SQL)?;
+            let mut insert = transaction.prepare(UPSERT_TRACK_SQL)?;
+            let mut artwork = transaction.prepare(UPSERT_ARTWORK_SQL)?;
+            write_scanned_file(
+                &mut exists,
+                &mut insert,
+                &mut artwork,
+                &parsed,
+                &folder_path,
+                &mut seen_artwork,
+                &timestamp,
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    })?;
+    db.track(track_id)
 }
 
 #[cfg(test)]

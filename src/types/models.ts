@@ -40,6 +40,8 @@ export interface AudioSettings {
   /** Ten gains in dB, ordered 31 Hz → 16 kHz. */
   eqBands: number[];
   normalization: NormalizationMode;
+  /** Fade-out/fade-in at track boundaries, 0–12000 ms. */
+  crossfadeMs: number;
 }
 
 export interface PlayerSnapshot {

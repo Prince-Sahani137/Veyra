@@ -15,6 +15,7 @@ export const EVENTS = {
   libraryScan: "library:scan",
   libraryChanged: "library:changed",
   spotifyAuth: "provider:spotify-auth",
+  spotifyPlaybackAuth: "provider:spotify-playback-auth",
   providerDownload: "provider:download",
   recommendUpdated: "recommend:updated",
   importProgress: "import:progress",
@@ -75,6 +76,12 @@ export async function onQueueEnded(
 export async function onSpotifyAuth(handler: (result: SpotifyAuthResult) => void): Promise<UnlistenFn> {
   if (!isTauri()) return () => undefined;
   return listen<SpotifyAuthResult>(EVENTS.spotifyAuth, (event) => handler(event.payload));
+}
+
+/** Fires once when the Spotify playback device-code sign-in finishes or fails. */
+export async function onSpotifyPlaybackAuth(handler: (result: SpotifyAuthResult) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return () => undefined;
+  return listen<SpotifyAuthResult>(EVENTS.spotifyPlaybackAuth, (event) => handler(event.payload));
 }
 
 /** Progress for a provider download (`provider:download`). */

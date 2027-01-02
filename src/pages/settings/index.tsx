@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, Moon, Sun, TriangleAlert } from "lucide-react";
+import { CheckCircle2, Loader2, Monitor, Moon, Sun, TriangleAlert } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import appIcon from "@/assets/brand/app-icon.svg";
@@ -69,11 +69,24 @@ function Row({ label, value, mono = false }: { label: string; value: string; mon
 const THEMES = [
   { value: "dark", label: "Dark", icon: Moon },
   { value: "light", label: "Light", icon: Sun },
+  { value: "system", label: "System", icon: Monitor },
+] as const;
+
+const GLASS_LEVELS = [
+  { value: "clear", label: "Clear" },
+  { value: "balanced", label: "Balanced" },
+  { value: "frosted", label: "Frosted" },
 ] as const;
 
 export function SettingsPage() {
   const theme = useUiStore((state) => state.theme);
   const setTheme = useUiStore((state) => state.setTheme);
+  const glassIntensity = useUiStore((state) => state.glassIntensity);
+  const setGlassIntensity = useUiStore((state) => state.setGlassIntensity);
+  const artworkAmbientGlow = useUiStore((state) => state.artworkAmbientGlow);
+  const setArtworkAmbientGlow = useUiStore((state) => state.setArtworkAmbientGlow);
+  const reduceMotion = useUiStore((state) => state.reduceMotion);
+  const setReduceMotion = useUiStore((state) => state.setReduceMotion);
 
   const { data: info } = useQuery({
     queryKey: ["app-info"],
@@ -144,7 +157,9 @@ export function SettingsPage() {
                 onKeyDown={(event) => {
                   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                   event.preventDefault();
-                  const next = theme === "dark" ? "light" : "dark";
+                  const index = THEMES.findIndex((item) => item.value === theme);
+                  const step = event.key === "ArrowRight" ? 1 : -1;
+                  const next = THEMES[(index + step + THEMES.length) % THEMES.length]?.value ?? "dark";
                   setTheme(next);
                   document.getElementById(`theme-${next}`)?.focus();
                 }}
@@ -166,6 +181,89 @@ export function SettingsPage() {
         <p className="mt-2.5 text-[11.5px] text-ink-3">
           Reduced motion and reduced transparency are honoured from your desktop settings.
         </p>
+        <div className="mt-5 space-y-4">
+          <div>
+            <span id="glass-level-label" className="text-[12px] text-ink-2">Liquid Glass intensity</span>
+            <div
+              role="radiogroup"
+              aria-labelledby="glass-level-label"
+              className="mt-2 inline-flex gap-1 rounded-full border border-line bg-surface p-1"
+            >
+              {GLASS_LEVELS.map((level) => (
+                <button
+                  key={level.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={glassIntensity === level.value}
+                  onClick={() => setGlassIntensity(level.value)}
+                  className={cn(
+                    "h-8 rounded-full px-3.5 text-[12px] transition-colors",
+                    glassIntensity === level.value
+                      ? "bg-nav-active text-ink"
+                      : "text-ink-3 hover:bg-hover hover:text-ink-2",
+                  )}
+                >
+                  {level.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-3">
+              Controls how much of the wallpaper and artwork shows through panes. Clear is airier; Frosted keeps dense pages more legible.
+            </p>
+          </div>
+          <div className="flex max-w-[440px] items-start justify-between gap-6">
+            <div>
+              <span id="ambient-art-label" className="text-[12px] text-ink-2">Artwork ambience</span>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">
+                Tints the glass with the current cover. Turn off for a calmer, wallpaper-only stage.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={artworkAmbientGlow}
+              aria-labelledby="ambient-art-label"
+              onClick={() => setArtworkAmbientGlow(!artworkAmbientGlow)}
+              className={cn(
+                "relative h-6 w-11 shrink-0 rounded-full border transition-colors",
+                artworkAmbientGlow ? "border-line-strong bg-nav-active" : "border-line bg-hover",
+              )}
+            >
+              <span
+                className={cn(
+                  "absolute top-1/2 left-[3px] h-4 w-4 -translate-y-1/2 rounded-full bg-ink transition-transform",
+                  artworkAmbientGlow ? "translate-x-5" : "translate-x-0",
+                )}
+              />
+            </button>
+          </div>
+          <div className="flex max-w-[440px] items-start justify-between gap-6">
+            <div>
+              <span id="reduce-motion-label" className="text-[12px] text-ink-2">Reduce motion</span>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">
+                Stops drifting ambience and shortens transitions across the app.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={reduceMotion}
+              aria-labelledby="reduce-motion-label"
+              onClick={() => setReduceMotion(!reduceMotion)}
+              className={cn(
+                "relative h-6 w-11 shrink-0 rounded-full border transition-colors",
+                reduceMotion ? "border-line-strong bg-nav-active" : "border-line bg-hover",
+              )}
+            >
+              <span
+                className={cn(
+                  "absolute top-1/2 left-[3px] h-4 w-4 -translate-y-1/2 rounded-full bg-ink transition-transform",
+                  reduceMotion ? "translate-x-5" : "translate-x-0",
+                )}
+              />
+            </button>
+          </div>
+        </div>
       </Section>
 
       <Section

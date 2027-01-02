@@ -49,6 +49,7 @@ function flat(): AudioSettings {
     eqPreampDb: 0,
     eqBands: FREQUENCIES.map(() => 0),
     normalization: "off",
+    crossfadeMs: 0,
   };
 }
 
@@ -91,6 +92,53 @@ function Toggle({
         )}
       />
     </button>
+  );
+}
+
+function SpectrumBars({ active }: { active: boolean }) {
+  const [levels, setLevels] = useState<number[]>(() => Array.from({ length: 16 }, () => 0));
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      void call("audio_spectrum")
+        .then((next) => {
+          if (!cancelled) setLevels(Array.isArray(next) ? next : []);
+        })
+        .catch(() => {
+          if (!cancelled) setLevels(Array.from({ length: 16 }, () => 0));
+        })
+        .finally(() => {
+          if (!cancelled) timer = setTimeout(tick, 70);
+        });
+    };
+    timer = setTimeout(tick, 0);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [active]);
+  return (
+    <div className="mt-5 border-t border-line/40 pt-4">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] uppercase tracking-[0.12em] text-ink-3">Live spectrum</span>
+        {!active && <span className="text-[11px] text-ink-3">Desktop playback only</span>}
+      </div>
+      <div
+        aria-hidden
+        data-testid="spectrum-visualizer"
+        className="mt-2 flex h-24 max-w-[560px] items-end gap-[3px] overflow-hidden rounded-[10px] border border-line bg-canvas/50 px-2 pt-3 pb-2"
+      >
+        {levels.map((level, index) => (
+          <span
+            key={index}
+            className="min-w-0 flex-1 rounded-t-[3px] bg-gradient-to-t from-[color-mix(in_srgb,var(--ink)_30%,transparent)] to-ink transition-[height] duration-75 ease-out"
+            style={{ height: `${Math.max(3, Math.round(Math.min(1, Math.max(0, level)) * 100))}%` }}
+          />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -249,6 +297,8 @@ export function EqualizerSettings() {
           })}
         </div>
       </div>
+
+      <SpectrumBars active={!unsupported} />
 
       <div className="mt-5 border-t border-line/40 pt-4">
         <label htmlFor="normalization" className="text-[12.5px] text-ink">

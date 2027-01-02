@@ -10,6 +10,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rtrb::Consumer;
 use serde::Serialize;
 
+use super::dsp::SPECTRUM_BANDS;
 use crate::util::error::AppError;
 
 pub const MAX_CHANNELS: usize = 8;
@@ -95,6 +96,11 @@ pub struct StreamShared {
     pub playing: AtomicBool,
     pub volume_bits: AtomicU32,
     pub muted: AtomicBool,
+    /// Latest smoothed visualiser levels published by the decoder thread.
+    pub spectrum: [AtomicU32; SPECTRUM_BANDS],
+    /// Length of the fade-out/fade-in envelope, in output frames. Zero means
+    /// no envelope (bit-exact gapless).
+    pub crossfade_frames: AtomicU64,
 }
 
 impl StreamShared {
@@ -116,6 +122,8 @@ impl StreamShared {
             playing: AtomicBool::new(false),
             volume_bits: AtomicU32::new(volume.to_bits()),
             muted: AtomicBool::new(muted),
+            spectrum: std::array::from_fn(|_| AtomicU32::new(0)),
+            crossfade_frames: AtomicU64::new(0),
         }
     }
 
@@ -127,6 +135,15 @@ impl StreamShared {
 
     /// Position advanced through audible output, excluding frames rendered
     /// while muted. The seek offset is the baseline for the current generation.
+    /// Lock-free snapshot for the visualiser; silent whenever playback is not
+    /// actively producing audible frames.
+    pub fn spectrum_levels(&self) -> [f32; SPECTRUM_BANDS] {
+        if !self.playing.load(Ordering::Acquire) || self.muted.load(Ordering::Relaxed) {
+            return [0.0; SPECTRUM_BANDS];
+        }
+        std::array::from_fn(|index| f32::from_bits(self.spectrum[index].load(Ordering::Relaxed)))
+    }
+
     pub fn audible_position_ms(&self, sample_rate: u32) -> u64 {
         let base = self.seek_offset_ms.load(Ordering::Relaxed);
         let frames = self.audible_frames.load(Ordering::Acquire);
@@ -275,6 +292,21 @@ fn render(
             shared
                 .active_generation
                 .store(frame.generation, Ordering::Release);
+            let fade_frames = shared.crossfade_frames.load(Ordering::Relaxed);
+            let mut envelope = 1.0f32;
+            if fade_frames > 0 {
+                let consumed = shared.consumed_frames.load(Ordering::Acquire);
+                if consumed < fade_frames {
+                    envelope *= consumed as f32 / fade_frames as f32;
+                }
+                let total = shared.track_frames.load(Ordering::Acquire);
+                if total > 0 {
+                    let remaining = total.saturating_sub(consumed);
+                    if remaining <= fade_frames {
+                        envelope *= remaining as f32 / fade_frames as f32;
+                    }
+                }
+            }
             shared.consumed_frames.fetch_add(1, Ordering::AcqRel);
             if target_gain > 0.0 {
                 shared
@@ -282,13 +314,14 @@ fn render(
                     .store(frame.generation, Ordering::Release);
                 shared.audible_frames.fetch_add(1, Ordering::AcqRel);
             }
+            let gain = state.gain * envelope;
             for (channel, sample) in device_frame.iter_mut().enumerate() {
                 let input = if frame.channels == 0 {
                     0.0
                 } else {
                     frame.samples[channel % usize::from(frame.channels)]
                 };
-                *sample = input * state.gain;
+                *sample = input * gain;
             }
         } else {
             device_frame.fill(0.0);
@@ -976,6 +1009,47 @@ mod tests {
         assert_eq!(shared.consumed_frames.load(Ordering::Acquire), 1);
         assert_eq!(shared.position_ms(1_000), 1);
         assert_eq!(shared.audible_position_ms(1_000), 1);
+    }
+
+    #[test]
+    fn crossfade_envelope_fades_track_edges_without_touching_the_middle() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<AudioFrame>::new(16);
+        let shared = StreamShared::new(1.0, false);
+        shared.generation.store(3, Ordering::Release);
+        shared.prepared_generation.store(3, Ordering::Release);
+        shared.playing.store(true, Ordering::Release);
+        shared.track_frames.store(10, Ordering::Release);
+        shared.crossfade_frames.store(4, Ordering::Release);
+        for _ in 0..10 {
+            producer
+                .push(AudioFrame {
+                    generation: 3,
+                    channels: 1,
+                    track_frames: 10,
+                    seek_offset_ms: 0,
+                    buffer_target_frames: 0,
+                    samples: [1.0; MAX_CHANNELS],
+                })
+                .expect("frame");
+        }
+        let mut state = CallbackState {
+            generation: 3,
+            track_generation: 3,
+            gain: 1.0,
+            buffering: false,
+            pending_frame: None,
+        };
+        let expected = [0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, 0.75, 0.5, 0.25];
+        for value in expected {
+            let mut output = [0.0; 2];
+            render(&mut consumer, &mut output, 2, &shared, &mut state);
+            assert!(
+                (output[0] - value).abs() < 1e-4,
+                "expected {value}, got {}",
+                output[0]
+            );
+            assert_eq!(output[0], output[1]);
+        }
     }
 
     #[test]

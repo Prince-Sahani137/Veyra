@@ -2,7 +2,7 @@
 //!
 //! - `jamendo`: Creative Commons catalogue with licensed streaming.
 //! - `spotify`: metadata plus remote control of an existing Spotify session.
-//!   Spotify audio is never played by Veyra.
+//!   Native playback uses the PlayPlay module in `spotify_playback`.
 //!
 //! YouTube Music is included in normal builds and enabled by default for new
 //! installs. It relies on undocumented endpoints and yt-dlp, so users should
@@ -18,6 +18,7 @@ pub mod innertube_parse;
 pub mod jamendo;
 pub mod spotify;
 pub mod spotify_import;
+pub mod spotify_playback;
 pub mod spotify_public;
 pub mod stream_headers;
 #[cfg(test)]

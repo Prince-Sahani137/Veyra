@@ -13,6 +13,7 @@ export const libraryService = {
   removeFolder: (path: string) => call("library_remove_folder", { path }),
   scanStart: (path: string) => call("library_scan_start", { path }),
   scanCancel: () => call("library_scan_cancel"),
+  updateTrack: (trackId: string, update: import("@/types/library").TrackMetadataUpdate) => call("library_update_track", { trackId, update }),
   likedList: () => call("liked_list"),
   likedToggle: (trackId: string) => call("liked_toggle", { trackId }),
   playlistList: () => call("playlist_list"),

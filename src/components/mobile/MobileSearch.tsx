@@ -98,10 +98,20 @@ export function MobileSearchScreen({ query, onChange, onSubmit, onPickSearch, on
     };
   }, [searching, localSearching, localTracks.data, albumsQuery.data, artistsQuery.data, playlists, needle]);
 
-  const onlineEntry = online.entries[0] ?? null;
-  const onlineTracks = useMemo(() => (source === "local" ? [] : onlineEntry?.tracks ?? []), [onlineEntry, source]);
-  const onlineAlbums = useMemo(() => (source === "local" ? [] : onlineEntry?.albums ?? []), [onlineEntry, source]);
-  const onlineArtists = useMemo(() => (source === "local" ? [] : onlineEntry?.artists ?? []), [onlineEntry, source]);
+  const onlineTracks = useMemo(
+    () => (source === "local" ? [] : online.entries.flatMap((entry) => entry.tracks)),
+    [online.entries, source],
+  );
+  const onlineAlbums = useMemo(
+    () => (source === "local" ? [] : online.entries.flatMap((entry) => entry.albums ?? [])),
+    [online.entries, source],
+  );
+  const onlineArtists = useMemo(
+    () => (source === "local" ? [] : online.entries.flatMap((entry) => entry.artists ?? [])),
+    [online.entries, source],
+  );
+  const onlineProviderName = (provider: string) =>
+    online.entries.find((entry) => entry.provider.id === provider)?.provider.name ?? provider;
   const localContext = useMemo(
     () => localMatches.tracks.map((entry) => ({ kind: "local" as const, trackId: entry.id })),
     [localMatches.tracks],
@@ -284,7 +294,7 @@ export function MobileSearchScreen({ query, onChange, onSubmit, onPickSearch, on
                         <OnlineSongRow
                           key={`${track.provider}:${track.id}`}
                           track={track}
-                          providerName={onlineEntry?.provider.name ?? track.provider}
+                          providerName={onlineProviderName(track.provider)}
                           context={onlineContext}
                           contextIndex={index}
                         />
@@ -367,7 +377,7 @@ export function MobileSearchScreen({ query, onChange, onSubmit, onPickSearch, on
                             <Artwork src={artist.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-full" />
                             <span className="min-w-0 flex-1">
                               <span className="stitch-title-md block truncate">{artist.name}</span>
-                              <span className="stitch-body-sm block truncate">Artist · {onlineEntry?.provider.name}</span>
+                              <span className="stitch-body-sm block truncate">Artist · {onlineProviderName(artist.provider)}</span>
                             </span>
                             <SymbolIcon name="chevron_right" className="shrink-0 text-[20px] text-ink-2" />
                           </button>

@@ -165,3 +165,27 @@
     0 2px 8px rgba(30, 41, 59, 0.08),
     0 20px 50px -14px rgba(30, 41, 59, 0.28);
 }
+
+
+/* Liquid Glass intensity presets, applied by the Appearance settings. */
+html[data-glass="clear"] {
+  --glass-opacity: 0.18;
+  --glass-rim: 0.7;
+  --glass-window-blur: 34px;
+}
+html[data-glass="clear"][data-theme="light"] {
+  --glass-1: rgba(255, 255, 255, 0.22);
+  --glass-2: rgba(255, 255, 255, 0.32);
+  --glass-3: rgba(255, 255, 255, 0.46);
+}
+html[data-glass="frosted"] {
+  --glass-opacity: 0.38;
+  --glass-rim: 0.56;
+  --glass-window-blur: 48px;
+  --glass-grain: 0.02;
+}
+html[data-glass="frosted"][data-theme="light"] {
+  --glass-1: rgba(255, 255, 255, 0.46);
+  --glass-2: rgba(255, 255, 255, 0.58);
+  --glass-3: rgba(255, 255, 255, 0.72);
+}

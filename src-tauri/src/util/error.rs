@@ -62,6 +62,10 @@ impl AppError {
         Self::Internal(message.into())
     }
 
+    pub fn io(message: impl Into<String>) -> Self {
+        Self::Io(std::io::Error::other(message.into()))
+    }
+
     pub fn audio_device(message: impl Into<String>) -> Self {
         Self::AudioDevice(message.into())
     }

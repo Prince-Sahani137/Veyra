@@ -65,7 +65,7 @@ const last: TrackSummary = {
 
 describe("autoplayCandidates", () => {
   beforeEach(() => {
-    vi.mocked(playbackSettingsService.get).mockReset().mockResolvedValue({ autoplay: true });
+    vi.mocked(playbackSettingsService.get).mockReset().mockResolvedValue({ autoplay: true, shuffleStyle: "random" });
     vi.mocked(historyService.played).mockReset().mockResolvedValue([]);
     vi.mocked(recommendService.shelves).mockReset();
     vi.mocked(libraryService.tracks).mockReset().mockResolvedValue([
@@ -87,7 +87,7 @@ describe("autoplayCandidates", () => {
   });
 
   it("returns nothing when autoplay is off", async () => {
-    vi.mocked(playbackSettingsService.get).mockResolvedValue({ autoplay: false });
+    vi.mocked(playbackSettingsService.get).mockResolvedValue({ autoplay: false, shuffleStyle: "random" });
     expect(await autoplayCandidates(last)).toEqual([]);
   });
 });
@@ -143,7 +143,7 @@ function shelves(tracks: RecommendedTrack[]): Shelves {
 
 describe("autoplayRefs", () => {
   beforeEach(() => {
-    vi.mocked(playbackSettingsService.get).mockReset().mockResolvedValue({ autoplay: true });
+    vi.mocked(playbackSettingsService.get).mockReset().mockResolvedValue({ autoplay: true, shuffleStyle: "random" });
     vi.mocked(historyService.played).mockReset().mockResolvedValue([]);
     vi.mocked(recommendService.shelves).mockReset();
     vi.mocked(libraryService.tracks).mockReset().mockResolvedValue([
@@ -173,7 +173,7 @@ describe("autoplayRefs", () => {
   });
 
   it("does nothing when autoplay is off", async () => {
-    vi.mocked(playbackSettingsService.get).mockResolvedValue({ autoplay: false });
+    vi.mocked(playbackSettingsService.get).mockResolvedValue({ autoplay: false, shuffleStyle: "random" });
     expect(await autoplayRefs(last)).toEqual([]);
     expect(recommendService.shelves).not.toHaveBeenCalled();
   });

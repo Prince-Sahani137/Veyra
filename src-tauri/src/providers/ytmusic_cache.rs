@@ -170,6 +170,63 @@ pub fn cached_file(cache_dir: &Path, video_id: &str) -> Option<PathBuf> {
     None
 }
 
+/// Summary shown in Settings so the offline cache is inspectable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheStatus {
+    pub cached: usize,
+    pub limit: usize,
+    pub total_bytes: u64,
+}
+
+/// Reports the validated, playable offline cache entries.
+pub fn status(cache_dir: &Path) -> CacheStatus {
+    let root = cache_dir.join(CACHE_DIR_NAME);
+    let entries = scan_entries(&root);
+    CacheStatus {
+        cached: entries.len(),
+        limit: CACHE_LIMIT,
+        total_bytes: entries.values().map(|path| file_len(path)).sum(),
+    }
+}
+
+/// Removes every cached file except the currently playing track (keeping it
+/// avoids yanking a file out from under the decoder) and resets failure state.
+pub fn clear(cache_dir: &Path) -> Result<CacheStatus, AppError> {
+    let root = cache_dir.join(CACHE_DIR_NAME);
+    std::fs::create_dir_all(&root)?;
+    let pinned = active_id();
+    for (id, path) in scan_entries(&root) {
+        if id != pinned {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    // Failed entries should be retried after an explicit clear.
+    let mut index = load_index(&root);
+    index.version = INDEX_VERSION;
+    index.failed.clear();
+    let remaining = scan_entries(&root);
+    index.entries = remaining
+        .iter()
+        .map(|(id, path)| {
+            (
+                id.clone(),
+                IndexEntry {
+                    file: path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    bytes: file_len(path),
+                    completed_at: now_secs(),
+                },
+            )
+        })
+        .collect();
+    save_index(&root, &index)?;
+    Ok(status(cache_dir))
+}
+
 fn ranked_ytmusic_ids(songs: &[SongStat]) -> Vec<String> {
     let mut candidates: Vec<(u64, u64, String)> = songs
         .iter()

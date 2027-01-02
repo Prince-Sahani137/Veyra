@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::commands::player::blocking;
 use crate::models::library::{
     AlbumDetails, AlbumSummary, ArtistDetails, ArtistSummary, LibraryFolder, LibraryStats,
-    LibraryTrack, Playlist, ScanProgress, TrackFilter,
+    LibraryTrack, Playlist, ScanProgress, TrackFilter, TrackMetadataUpdate,
 };
 use crate::scanner;
 use crate::state::AppState;
@@ -362,6 +362,31 @@ pub fn library_scan_start(
 #[tauri::command]
 pub fn library_scan_cancel(state: State<'_, AppState>) {
     state.scan.cancel();
+}
+
+/// Writes edited metadata tags into a local audio file and returns the
+/// refreshed library row. Provider tracks have no local file to edit.
+#[tauri::command]
+pub async fn library_update_track(
+    app: AppHandle,
+    track_id: String,
+    update: TrackMetadataUpdate,
+) -> Result<LibraryTrack, AppError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if track_id.trim().is_empty() {
+            return Err(AppError::invalid_input(
+                "Track identifier must not be empty",
+            ));
+        }
+        crate::scanner::edit_tags(
+            &state.database,
+            track_id.trim(),
+            &update,
+            &state.paths.cache_dir,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
