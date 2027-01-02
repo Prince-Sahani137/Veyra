@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AppInfo, AppPaths, AudioSettings, DesktopBackdrop, PlayerSnapshot, PlayRef } from "@/types/models";
 import type { AlbumSummary, ArtistSummary, LibraryFolder, LibraryStats, LibraryTrack, PlayHistoryEntry, PlayStats, Playlist, QueueSnapshot, SearchHistoryEntry, TrackMetadataUpdate, TrackQuery } from "@/types/library";
 import type { ErrorCode } from "@/types/errors";
-import type { DiscoverSeed, IntegrationsStatus, ProviderId, ProviderOverview, ProviderSearchResults, ProviderShelf, ProviderTrack, RemoteAction, RemoteState, SpotifyPlaybackCapabilities, SpotifyPlaybackLogin, YtdlpOptions, YtMusicCacheStatus } from "@/types/providers";
+import type { DiscoverSeed, IntegrationsStatus, ProviderId, ProviderOverview, ProviderSearchResults, ProviderShelf, ProviderTrack, RemoteAction, RemoteState, YtdlpOptions, YtMusicCacheStatus } from "@/types/providers";
 import type { Lyrics } from "@/types/lyrics";
 import type { RecommendStatus, Shelves } from "@/types/recommend";
 import type {
@@ -117,11 +117,7 @@ export interface CommandMap {
   spotify_disconnect: { args: Record<string, never>; result: null };
   spotify_remote_state: { args: Record<string, never>; result: RemoteState | null };
   spotify_remote_control: { args: { action: RemoteAction }; result: null };
-  spotify_playback_capabilities: { args: Record<string, never>; result: SpotifyPlaybackCapabilities };
   /** Starts device-code sign-in for native Spotify playback; emits `provider:spotify-playback-auth`. */
-  spotify_playback_login_start: { args: Record<string, never>; result: SpotifyPlaybackLogin };
-  spotify_playback_status: { args: Record<string, never>; result: boolean };
-  spotify_playback_disconnect: { args: Record<string, never>; result: null };
   ytmusic_cache_status: { args: Record<string, never>; result: YtMusicCacheStatus };
   ytmusic_cache_clear: { args: Record<string, never>; result: YtMusicCacheStatus };
   ytmusic_cache_refresh: { args: Record<string, never>; result: null };

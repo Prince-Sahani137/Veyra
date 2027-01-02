@@ -32,30 +32,6 @@ export interface OnlineProviderResult {
 }
 
 /**
- * Providers whose results can be searched and played right now. YouTube Music
- * streams directly; Spotify needs both its search login and native playback.
- */
-export function searchableOnlineProviders(
-  all: ProviderStatus[],
-  spotifyPlaybackConnected: boolean,
-): ProviderStatus[] {
-  return all.filter((provider) => {
-    if (!provider.connected) return false;
-    if (provider.id === "ytmusic") {
-      return (
-        provider.capabilities.searchTracks ||
-        provider.capabilities.searchAlbums ||
-        provider.capabilities.searchArtists
-      );
-    }
-    if (provider.id === "spotify") {
-      return spotifyPlaybackConnected && provider.capabilities.searchTracks;
-    }
-    return false;
-  });
-}
-
-/**
  * Searches every provider the user has actually connected. A client ID alone is
  * not enough for Spotify: the account must be linked, otherwise every search
  * would fail with `UNAUTHORIZED`.
@@ -72,20 +48,15 @@ export function useOnlineSearch(rawQuery: string) {
     staleTime: 30_000,
   });
 
-  const providerList = overview.data?.providers ?? [];
-  const spotifyConnected = providerList.some(
-    (provider) => provider.id === "spotify" && provider.connected && provider.capabilities.searchTracks,
+  const available = (overview.data?.providers ?? []).filter(
+    (provider) =>
+      // Search shows YouTube Music (yt-dlp) results only.
+      provider.id === "ytmusic" &&
+      provider.connected &&
+      (provider.capabilities.searchTracks ||
+        provider.capabilities.searchAlbums ||
+        provider.capabilities.searchArtists),
   );
-  // Spotify rows are only playable once native playback is connected, so keep
-  // the login check separate from the regular OAuth search connection.
-  const spotifyPlayback = useQuery({
-    queryKey: ["spotify-playback-status"],
-    queryFn: () => providers.spotify.playbackStatus(),
-    enabled: spotifyConnected,
-    retry: false,
-    staleTime: 30_000,
-  });
-  const available = searchableOnlineProviders(providerList, spotifyPlayback.data === true);
 
   // Songs, albums and artists are separate requests: songs are what people
   // want first, and a slow artist lookup must not hold their rows back.

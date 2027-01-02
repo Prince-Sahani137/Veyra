@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Artwork } from "@/components/artwork/Artwork";
@@ -79,25 +79,6 @@ export function SimpleMode() {
   const [results, setResults] = useState<SimpleItem[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [spotifyReady, setSpotifyReady] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const overview = await providers.overview();
-        const spotify = overview.providers.find((provider) => provider.id === "spotify");
-        if (!spotify?.connected || !spotify.capabilities.searchTracks) return;
-        const playbackConnected = await providers.spotify.playbackStatus();
-        if (!cancelled) setSpotifyReady(playbackConnected);
-      } catch {
-        // Searching still works with YouTube Music when Spotify setup cannot be read.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const playing = status === "playing" || status === "buffering";
   const percent = durationMs > 0 ? Math.min(100, Math.max(0, (positionMs / durationMs) * 100)) : 0;
@@ -121,16 +102,6 @@ export function SimpleMode() {
           12,
         ),
       ];
-      if (spotifyReady) {
-        requests.push(
-          providers.search(
-            "spotify",
-            text,
-            { tracks: true, albums: false, artists: false },
-            12,
-          ),
-        );
-      }
       const settled = await Promise.allSettled(requests);
       const found: SimpleItem[] = [];
       const seen = new Set<string>();

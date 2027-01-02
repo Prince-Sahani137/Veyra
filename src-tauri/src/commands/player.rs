@@ -285,33 +285,9 @@ pub(crate) fn resolve_provider_playback(
                 ))
             }
         }
-        ProviderId::Spotify => {
-            let store = state.credentials.clone();
-            let cache_dir = state.paths.cache_dir.clone();
-            let device_id = crate::providers::spotify_playback::read_device_id(&state.database)?;
-            let track_id = track.id.clone();
-            if eager {
-                let path = crate::providers::spotify_playback::fetch_track_to_cache(
-                    &store,
-                    &cache_dir,
-                    &device_id,
-                    &track_id,
-                )?;
-                Ok(PlaybackTrack::new(summary, path))
-            } else {
-                Ok(PlaybackTrack::lazy_local(
-                    summary,
-                    Arc::new(move || {
-                        crate::providers::spotify_playback::fetch_track_to_cache(
-                            &store,
-                            &cache_dir,
-                            &device_id,
-                            &track_id,
-                        )
-                    }),
-                ))
-            }
-        }
+        ProviderId::Spotify => Err(AppError::unsupported(
+            "Spotify tracks play in the Spotify app. Veyra can control it remotely.",
+        )),
     }
 }
 

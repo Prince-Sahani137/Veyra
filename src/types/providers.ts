@@ -124,22 +124,6 @@ export interface SpotifyAuthResult {
   message: string | null;
 }
 
-/** Mirrors `commands::providers::SpotifyPlaybackCapabilities`. */
-export interface SpotifyPlaybackCapabilities {
-  available: boolean;
-  platformSupported: boolean;
-  requiresPremium: boolean;
-  reason: string;
-}
-
-/** The code to approve while a Spotify device-code sign-in is waiting. */
-export interface SpotifyPlaybackLogin {
-  userCode: string;
-  verificationUri: string;
-  verificationUriComplete: string;
-  expiresIn: number;
-}
-
 /** Summary of the YouTube Music top-ten offline cache. */
 export interface YtMusicCacheStatus {
   cached: number;

@@ -1,7 +1,9 @@
 //! Spotify: metadata search and remote control of an *existing* Spotify session.
 //!
-//! Native audio playback lives in `spotify_playback` and uses its own official
-//! client device-flow session. `remote_state()` describes another player.
+//! What this deliberately does not do: stream or decode Spotify audio, bypass
+//! DRM, or present Spotify's playback as Veyra playback. `stream_audio` is
+//! `false`, and `remote_state()` describes another player.
+//!
 //! Terms (checked 2026-11-28; Spotify's February 2026 Developer Mode changes):
 //! - An app in Development Mode needs its owner to have Spotify Premium, allows
 //!   at most five authorised users and a reduced set of endpoints. Extended
@@ -444,8 +446,8 @@ impl MusicProvider for SpotifyProvider {
             search_albums: true,
             search_artists: true,
             artwork: true,
-            // Native playback runs through spotify_playback when connected.
-            stream_audio: true,
+            // Spotify audio is never decoded or played by Veyra.
+            stream_audio: false,
             licensing_info: false,
             attribution_required: true,
             remote_control: true,
@@ -898,11 +900,11 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_claim_streaming_and_remote_control() {
+    fn capabilities_never_claim_streaming() {
         let server = MockServer::start(vec![]);
         let spotify = provider(&server, Arc::new(MemoryStore::default()));
         let caps = spotify.capabilities();
-        assert!(caps.stream_audio && caps.remote_control);
+        assert!(!caps.stream_audio && caps.remote_control);
         assert!(validate_client_id("short").is_err());
         assert!(validate_client_id(CLIENT_ID).is_ok());
     }

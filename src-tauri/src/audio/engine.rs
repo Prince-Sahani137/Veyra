@@ -64,26 +64,10 @@ const RECOVERY_BACKOFF: [Duration; 5] = if cfg!(test) {
     ]
 };
 
-/// A local file prepared on demand (for example a Spotify track decrypted to
-/// the cache the first time that queue row opens).
-#[derive(Clone)]
-pub struct LocalResolver {
-    pub resolve: Arc<dyn Fn() -> Result<PathBuf, AppError> + Send + Sync>,
-}
-
-impl std::fmt::Debug for LocalResolver {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("LocalResolver(<lazy>)")
-    }
-}
-
 /// Where the bytes for a queued track come from.
 #[derive(Debug, Clone)]
 pub enum TrackSource {
     Local(PathBuf),
-    /// Local bytes fetched/decrypted when the track actually opens, so a
-    /// queue of provider rows does not download every track up front.
-    Prepared(LocalResolver),
     Remote(RemoteTrack),
 }
 
@@ -91,7 +75,7 @@ impl TrackSource {
     pub fn local_path(&self) -> Option<&Path> {
         match self {
             Self::Local(path) => Some(path),
-            Self::Prepared(_) | Self::Remote(_) => None,
+            Self::Remote(_) => None,
         }
     }
 }
@@ -148,17 +132,6 @@ impl PlaybackTrack {
         }
     }
 
-    /// A local track whose path is produced when the engine opens it.
-    pub fn lazy_local(
-        summary: TrackSummary,
-        resolve: Arc<dyn Fn() -> Result<PathBuf, AppError> + Send + Sync>,
-    ) -> Self {
-        Self {
-            summary,
-            source: TrackSource::Prepared(LocalResolver { resolve }),
-        }
-    }
-
     pub fn remote(
         summary: TrackSummary,
         url: impl Into<String>,
@@ -208,7 +181,7 @@ impl PlaybackTrack {
     }
 
     pub fn is_local(&self) -> bool {
-        matches!(self.source, TrackSource::Local(_) | TrackSource::Prepared(_))
+        matches!(self.source, TrackSource::Local(_))
     }
 }
 
@@ -2545,15 +2518,6 @@ fn symphonia_factory() -> DecoderFactory {
                 channels,
                 seek_ms,
             )?)),
-            TrackSource::Prepared(resolver) => {
-                let path = (resolver.resolve)()?;
-                Ok(Box::new(SymphoniaDecoder::open(
-                    &path,
-                    output_rate,
-                    channels,
-                    seek_ms,
-                )?))
-            }
             TrackSource::Remote(remote) => {
                 let open =
                     |url: String,

@@ -139,12 +139,9 @@ export function createDemoIpcTransport(): IpcTransport {
       case "import_cancel":
       case "import_rematch":
         throw new IpcError("UNSUPPORTED", "Playlist import needs the desktop app.");
-      case "spotify_playback_capabilities": value = { available: false, platformSupported: false, requiresPremium: true, reason: "Spotify playback needs the Veyra desktop or Android app; the browser demo has no native audio engine." }; break;
-      case "spotify_playback_status": value = false; break;
-      case "spotify_playback_disconnect": value = null; break;
       case "ytmusic_cache_status": case "ytmusic_cache_clear": value = { cached: 0, limit: 10, totalBytes: 0 }; break;
       case "ytmusic_cache_refresh": value = null; break;
-      case "provider_set_client_id": case "provider_search": case "provider_enrich_tracks": case "provider_prefetch_stream": case "provider_download_track": case "provider_set_enabled": case "provider_ytdlp_options": case "provider_set_ytdlp_options": case "provider_ytdlp_update": case "provider_discover": case "player_play_provider_track": case "spotify_auth_start": case "spotify_disconnect": case "spotify_remote_state": case "spotify_remote_control": case "spotify_playback_login_start": case "integrations_set": case "desktop_backdrop":
+      case "provider_set_client_id": case "provider_search": case "provider_enrich_tracks": case "provider_prefetch_stream": case "provider_download_track": case "provider_set_enabled": case "provider_ytdlp_options": case "provider_set_ytdlp_options": case "provider_ytdlp_update": case "provider_discover": case "player_play_provider_track": case "spotify_auth_start": case "spotify_disconnect": case "spotify_remote_state": case "spotify_remote_control": case "integrations_set": case "desktop_backdrop":
         throw new IpcError("UNSUPPORTED", "This needs the desktop app; the browser preview cannot reach providers or the OS.");
       default: { const exhaustive: never = command; throw new IpcError("UNAVAILABLE", `Demo command ${String(exhaustive)} is not implemented.`); }
     }

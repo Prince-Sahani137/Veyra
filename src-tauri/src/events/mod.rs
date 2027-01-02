@@ -15,7 +15,6 @@ pub const PLAYER_ERROR: &str = "player:error";
 /// Emitted once when a non-repeating queue reaches its natural end.
 pub const PLAYER_QUEUE_ENDED: &str = "player:queue-ended";
 pub const PROVIDER_SPOTIFY_AUTH: &str = "provider:spotify-auth";
-pub const PROVIDER_SPOTIFY_PLAYBACK_AUTH: &str = "provider:spotify-playback-auth";
 /// Progress for a provider download: `{ id, state, percent, message }`.
 pub const PROVIDER_DOWNLOAD: &str = "provider:download";
 /// Emitted when a recommendation refresh finishes; carries the new shelves.

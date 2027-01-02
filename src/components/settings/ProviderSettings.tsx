@@ -6,10 +6,10 @@ import { Button } from "@/components/common/Button";
 import { YtdlpCookies } from "@/components/settings/YtdlpCookies";
 import { YtdlpUpdater } from "@/components/settings/YtdlpUpdater";
 import { toIpcError, type IpcError } from "@/services/ipc";
-import { onSpotifyAuth, onSpotifyPlaybackAuth } from "@/services/events";
+import { onSpotifyAuth } from "@/services/events";
 import { providers } from "@/services/providers";
 import { useToastStore } from "@/stores/toastStore";
-import type { ProviderId, ProviderStatus, SpotifyPlaybackLogin } from "@/types/providers";
+import type { ProviderId, ProviderStatus } from "@/types/providers";
 import { cn } from "@/utils/cn";
 
 const CAPABILITY_COPY: Record<ProviderId, string> = {
@@ -313,28 +313,10 @@ function SpotifyCard({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<IpcError | null>(null);
-  const [playbackBusy, setPlaybackBusy] = useState(false);
-  const [playbackError, setPlaybackError] = useState<IpcError | null>(null);
-  const [playbackLogin, setPlaybackLogin] = useState<SpotifyPlaybackLogin | null>(null);
   const pushToast = useToastStore((state) => state.push);
-  const queryClient = useQueryClient();
-  const capabilities = useQuery({
-    queryKey: ["spotify-playback-capabilities"],
-    queryFn: () => providers.spotify.playbackCapabilities(),
-    retry: false,
-    staleTime: Infinity,
-  });
-  const playback = useQuery({
-    queryKey: ["spotify-playback-status"],
-    queryFn: () => providers.spotify.playbackStatus(),
-    retry: false,
-    staleTime: 10_000,
-  });
-
   useEffect(() => {
     let disposed = false;
     let stopAuth: (() => void) | undefined;
-    let stopPlaybackAuth: (() => void) | undefined;
     void onSpotifyAuth((result) => {
       pushToast(result.connected ? "Spotify connected" : result.message ?? "Spotify sign-in failed");
       onChanged();
@@ -342,31 +324,11 @@ function SpotifyCard({
       if (disposed) stop();
       else stopAuth = stop;
     });
-    void onSpotifyPlaybackAuth((result) => {
-      setPlaybackLogin(null);
-      if (result.connected) {
-        setPlaybackError(null);
-        queryClient.setQueryData(["spotify-playback-status"], true);
-        void queryClient.invalidateQueries({ queryKey: ["spotify-playback-status"] });
-        pushToast("Spotify playback connected");
-      } else {
-        const failure = toIpcError({
-          code: "UNAUTHORIZED",
-          message: result.message ?? "Spotify playback sign-in failed.",
-        });
-        setPlaybackError(failure);
-        pushToast(failure.message);
-      }
-    }).then((stop) => {
-      if (disposed) stop();
-      else stopPlaybackAuth = stop;
-    });
     return () => {
       disposed = true;
       stopAuth?.();
-      stopPlaybackAuth?.();
     };
-  }, [onChanged, pushToast, queryClient]);
+  }, [onChanged, pushToast]);
 
   const connect = async () => {
     if (busy || !provider.configured) return;
@@ -395,39 +357,6 @@ function SpotifyCard({
       setBusy(false);
     }
   };
-  const connectPlayback = async () => {
-    if (playbackBusy) return;
-    setPlaybackBusy(true);
-    setPlaybackError(null);
-    try {
-      const login = await providers.spotify.playbackLogin();
-      setPlaybackLogin(login);
-      pushToast("Approve Spotify playback in your browser");
-    } catch (caught) {
-      setPlaybackError(toIpcError(caught));
-    } finally {
-      setPlaybackBusy(false);
-    }
-  };
-  const disconnectPlayback = async () => {
-    if (playbackBusy) return;
-    setPlaybackBusy(true);
-    setPlaybackError(null);
-    try {
-      await providers.spotify.playbackDisconnect();
-      setPlaybackLogin(null);
-      queryClient.setQueryData(["spotify-playback-status"], false);
-      pushToast("Spotify playback disconnected");
-    } catch (caught) {
-      setPlaybackError(toIpcError(caught));
-    } finally {
-      setPlaybackBusy(false);
-    }
-  };
-
-  const playbackConnected = playback.data === true;
-  const signInUrl = playbackLogin?.verificationUriComplete || playbackLogin?.verificationUri || "";
-
   return (
     <ProviderCard provider={provider}>
       <ClientIdForm provider={provider} onSaved={onChanged} />
@@ -442,90 +371,13 @@ function SpotifyCard({
           </Button>
         )}
         <span className="text-[11px] text-ink-3">
-          {provider.connected ? "Connected for search, imports, playback and remote control." : "Uses OAuth PKCE in your default browser."}
+          {provider.connected ? "Connected for search, imports and remote control." : "Uses OAuth PKCE in your default browser."}
         </span>
       </div>
       <p className="mt-2 break-all text-[11px] leading-relaxed text-ink-3">
         Redirect URI registered in your Spotify app: <code className="font-mono text-ink-2">{redirectUri}</code>
       </p>
       <Notice error={error} />
-      <div className="mt-3 rounded-[10px] border border-line/60 px-3 py-2.5 text-[11px] leading-relaxed text-ink-3">
-        <p className="flex flex-wrap items-center gap-1.5 font-medium text-ink-2">
-          <ShieldCheck size={12} aria-hidden /> Spotify playback
-          <span className="rounded-full border border-line px-2 py-0.5 text-[10px] font-normal">
-            {capabilities.isError
-              ? "Unknown"
-              : playback.isPending
-                ? "Checking…"
-                : playbackConnected
-                  ? "Connected"
-                  : capabilities.data?.available
-                    ? "Ready to connect"
-                    : "Not available"}
-          </span>
-        </p>
-        <p className="mt-1">
-          {capabilities.isError
-            ? "Playback support could not be checked."
-            : capabilities.data?.reason ?? "Checking playback support…"}
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {playbackConnected ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={playbackBusy}
-              onClick={() => void disconnectPlayback()}
-              icon={<Unplug size={13} />}
-            >
-              Disconnect playback
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={playbackBusy || capabilities.data?.available === false}
-              onClick={() => void connectPlayback()}
-              icon={playbackBusy ? <Loader2 size={13} className="animate-spin" /> : <PlugZap size={13} />}
-            >
-              {playbackBusy ? "Starting…" : "Connect playback"}
-            </Button>
-          )}
-          <span className="text-[11px] text-ink-3">
-            {playbackConnected
-              ? "Spotify songs can play inside Veyra."
-              : "Opens a Spotify one-time code page in your browser."}
-          </span>
-        </div>
-        {playbackLogin ? (
-          <div role="status" className="mt-2 rounded-[8px] border border-line bg-surface px-3 py-2 text-ink-2">
-            <p>
-              Approve this one-time code on Spotify:{" "}
-              <code className="font-mono text-[13px] font-semibold text-ink">{playbackLogin.userCode}</code>
-            </p>
-            <p className="mt-1">
-              Waiting for approval…{" "}
-              {signInUrl && (
-                <a
-                  href={signInUrl}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="inline-flex items-center gap-1 text-ink underline decoration-white/20 underline-offset-2 hover:text-ink-2"
-                >
-                  Open Spotify sign-in
-                  <ExternalLink size={10} aria-hidden />
-                </a>
-              )}
-            </p>
-          </div>
-        ) : null}
-        <Notice error={playbackError} />
-        {capabilities.data?.requiresPremium && (
-          <p className="mt-1 text-ink-3">
-            Spotify Premium may be required. Intended for personal use; availability depends on Spotify&apos;s service.
-          </p>
-        )}
-      </div>
     </ProviderCard>
   );
 }

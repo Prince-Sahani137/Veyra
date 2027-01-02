@@ -16,10 +16,6 @@ vi.mock("@/services/providers", () => ({
     spotify: {
       connect: vi.fn(),
       disconnect: vi.fn(),
-      playbackCapabilities: vi.fn(),
-      playbackLogin: vi.fn(),
-      playbackStatus: vi.fn(),
-      playbackDisconnect: vi.fn(),
     },
     ytmusicCache: {
       status: vi.fn(),
@@ -41,23 +37,6 @@ const jamendo: ProviderStatus = {
     licensingInfo: true,
     attributionRequired: true,
     remoteControl: false,
-  },
-  configured: true,
-  connected: true,
-};
-
-const spotify: ProviderStatus = {
-  id: "spotify",
-  name: "Spotify",
-  capabilities: {
-    searchTracks: true,
-    searchAlbums: true,
-    searchArtists: true,
-    artwork: true,
-    streamAudio: true,
-    licensingInfo: false,
-    attributionRequired: false,
-    remoteControl: true,
   },
   configured: true,
   connected: true,
@@ -105,20 +84,6 @@ describe("ProviderSettings", () => {
     vi.mocked(providers.ytmusicCache.status).mockResolvedValue({ cached: 4, limit: 10, totalBytes: 50 * 1024 * 1024 });
     vi.mocked(providers.ytmusicCache.clear).mockResolvedValue({ cached: 1, limit: 10, totalBytes: 10 * 1024 * 1024 });
     vi.mocked(providers.ytmusicCache.refresh).mockResolvedValue(null);
-    vi.mocked(providers.spotify.playbackCapabilities).mockResolvedValue({
-      available: true,
-      platformSupported: true,
-      requiresPremium: true,
-      reason: "Veyra can play Spotify tracks after you connect playback.",
-    });
-    vi.mocked(providers.spotify.playbackStatus).mockResolvedValue(false);
-    vi.mocked(providers.spotify.playbackLogin).mockResolvedValue({
-      userCode: "ABCD-1234",
-      verificationUri: "https://www.spotify.com/pair",
-      verificationUriComplete: "https://www.spotify.com/pair?code=ABCD-1234",
-      expiresIn: 300,
-    });
-    vi.mocked(providers.spotify.playbackDisconnect).mockResolvedValue(null);
   });
 
   it("lists providers with honest setup states", async () => {
@@ -149,24 +114,6 @@ describe("ProviderSettings", () => {
     await waitFor(() => expect(providers.setEnabled).toHaveBeenCalledWith("ytmusic", true));
   });
 
-
-  it("connects native Spotify playback with a one-time code", async () => {
-    const user = userEvent.setup();
-    vi.mocked(providers.overview).mockResolvedValue({
-      ...overview(),
-      providers: [...overview().providers, spotify],
-    });
-    renderSettings();
-    const card = (await screen.findByText("Spotify")).closest("li");
-    expect(card).not.toBeNull();
-    await user.click(within(card as HTMLElement).getByRole("button", { name: "Connect playback" }));
-    await waitFor(() => expect(providers.spotify.playbackLogin).toHaveBeenCalled());
-    expect(await within(card as HTMLElement).findByText("ABCD-1234")).toBeInTheDocument();
-    expect(within(card as HTMLElement).getByRole("link", { name: /Open Spotify sign-in/ })).toHaveAttribute(
-      "href",
-      "https://www.spotify.com/pair?code=ABCD-1234",
-    );
-  });
 
   it("shows provider errors instead of silently failing", async () => {
     const user = userEvent.setup();

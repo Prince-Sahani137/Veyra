@@ -33,10 +33,6 @@ export const providers = {
     disconnect: () => call("spotify_disconnect"),
     remoteState: () => call("spotify_remote_state"),
     control: (action: RemoteAction) => call("spotify_remote_control", { action }),
-    playbackCapabilities: () => call("spotify_playback_capabilities"),
-    playbackLogin: () => call("spotify_playback_login_start"),
-    playbackStatus: () => call("spotify_playback_status"),
-    playbackDisconnect: () => call("spotify_playback_disconnect"),
   },
   /** Inspect, clear or refresh the YouTube Music top-ten offline cache. */
   ytmusicCache: {

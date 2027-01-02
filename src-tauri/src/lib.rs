@@ -21,7 +21,6 @@ pub mod lyrics;
 ))]
 pub mod media;
 pub mod models;
-pub mod playplay;
 mod platform;
 pub mod providers;
 pub mod recommend;
@@ -278,10 +277,6 @@ pub fn run() {
             commands::spotify_disconnect,
             commands::spotify_remote_state,
             commands::spotify_remote_control,
-            commands::spotify_playback_capabilities,
-            commands::spotify_playback_login_start,
-            commands::spotify_playback_status,
-            commands::spotify_playback_disconnect,
             commands::ytmusic_cache_status,
             commands::ytmusic_cache_clear,
             commands::ytmusic_cache_refresh,
