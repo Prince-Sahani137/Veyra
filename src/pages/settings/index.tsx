@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { MobileSettingsScreen } from "@/components/mobile/MobileSettings";
 import { LibraryFolders } from "@/components/settings/LibraryFolders";
 import { IntegrationSettings } from "@/components/settings/IntegrationSettings";
+import { AppearanceSettings } from "@/components/settings/AppearanceSettings";
 import { EqualizerSettings } from "@/components/settings/EqualizerSettings";
 import { PlaybackSettings } from "@/components/settings/PlaybackSettings";
 import { ProviderSettings } from "@/components/settings/ProviderSettings";
@@ -183,7 +184,7 @@ export function SettingsPage() {
         </p>
         <div className="mt-5 space-y-4">
           <div>
-            <span id="glass-level-label" className="text-[12px] text-ink-2">Liquid Glass intensity</span>
+            <span id="glass-level-label" className="block text-[12px] text-ink-2">Liquid Glass intensity</span>
             <div
               role="radiogroup"
               aria-labelledby="glass-level-label"
@@ -263,6 +264,7 @@ export function SettingsPage() {
               />
             </button>
           </div>
+          <AppearanceSettings />
         </div>
       </Section>
 

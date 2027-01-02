@@ -268,7 +268,7 @@
   .dock, footer.app-dock {
     margin: 0 14px 14px;
     border: 1px solid var(--glass-border);
-    border-radius: 26px;
+    border-radius: var(--pane-radius, 26px);
     background-color: var(--glass-2);
     background-image: var(--glass-sheen);
     box-shadow:
@@ -297,7 +297,7 @@
 
   .glass-panel {
     border: 1px solid var(--glass-border);
-    border-radius: 26px;
+    border-radius: var(--pane-radius, 26px);
     background-color: var(--glass-3);
     background-image: var(--glass-sheen);
     box-shadow:
@@ -468,7 +468,7 @@
   .now-playing-dock {
     margin: 0 14px 14px;
     border: 1px solid var(--glass-border);
-    border-radius: 26px;
+    border-radius: var(--pane-radius, 26px);
     background-color: var(--glass-2);
     background-image: var(--glass-sheen);
     box-shadow:
@@ -494,7 +494,7 @@
     filter: drop-shadow(0 26px 44px rgba(30, 38, 60, 0.2));
   }
   .np-panel {
-    border-radius: 26px;
+    border-radius: var(--pane-radius, 26px);
     background-color: var(--glass-1);
     box-shadow: inset 0 1px 0 var(--glass-highlight), 0 18px 50px -32px rgba(0, 0, 0, 0.5);
   }
@@ -753,4 +753,44 @@ html[data-reduce-motion="true"] *::after {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
+}
+
+/* Background drift repaints every blurred pane each frame, so it is opt-in. */
+html:not([data-motion="on"]) .ambient-orb { animation: none; will-change: auto; }
+
+/* Performance mode: solid panes and no live blur. */
+@media (min-width: 768px) {
+  html[data-performance="true"] *,
+  html[data-performance="true"] *::before,
+  html[data-performance="true"] *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html[data-performance="true"] .ambient-orbs,
+  html[data-performance="true"] .ambient-wallpaper,
+  html[data-performance="true"] .ambient-wallpaper-rim { display: none; }
+  html[data-performance="true"] :is(.app-sidebar, .app-dock, .glass-1, .glass-2, .glass-3, .glass-panel, .settings-shell, [role="menu"]) {
+    background-color: var(--glass-solid) !important;
+  }
+  html[data-performance="true"] .app-shell { background: var(--canvas); }
+
+  /* Colour themes: a tint over the wallpaper plus a matching accent. */
+  html[data-palette="ocean"] { --tint: 47, 143, 216; }
+  html[data-palette="forest"] { --tint: 47, 166, 106; }
+  html[data-palette="sunset"] { --tint: 232, 116, 59; }
+  html[data-palette="rose"] { --tint: 217, 84, 126; }
+  html[data-palette="violet"] { --tint: 139, 108, 240; }
+  html:is([data-palette="ocean"], [data-palette="forest"], [data-palette="sunset"], [data-palette="rose"], [data-palette="violet"]) {
+    --accent: rgb(var(--tint));
+    --accent-hover: rgba(var(--tint), 0.85);
+    --accent-soft: rgba(var(--tint), 0.25);
+  }
+  html:is([data-palette="ocean"], [data-palette="forest"], [data-palette="sunset"], [data-palette="rose"], [data-palette="violet"]) .ambient-fallback {
+    background:
+      radial-gradient(70% 70% at 10% 5%, rgba(var(--tint), 0.38), transparent 70%),
+      radial-gradient(60% 65% at 95% 85%, rgba(var(--tint), 0.24), transparent 70%),
+      linear-gradient(rgba(var(--tint), 0.08), rgba(var(--tint), 0.08));
+  }
+  html[data-palette="oled"][data-theme="dark"] .app-shell { background: #000; }
+  html[data-palette="oled"][data-theme="dark"] :is(.ambient-orbs, .ambient-wallpaper, .ambient-wallpaper-rim, .ambient-fallback, .ambient-cover) { display: none; }
 }

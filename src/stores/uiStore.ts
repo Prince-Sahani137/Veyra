@@ -3,6 +3,34 @@ import { persist } from "zustand/middleware";
 
 export type ThemeMode = "dark" | "light" | "system";
 export type GlassIntensity = "clear" | "balanced" | "frosted";
+export const PALETTES = [
+  { value: "default", label: "Graphite", swatch: "#3a3a42" },
+  { value: "ocean", label: "Ocean", swatch: "#2f8fd8" },
+  { value: "forest", label: "Forest", swatch: "#2fa66a" },
+  { value: "sunset", label: "Sunset", swatch: "#e8743b" },
+  { value: "rose", label: "Rose", swatch: "#d9547e" },
+  { value: "violet", label: "Violet", swatch: "#8b6cf0" },
+  { value: "oled", label: "Black", swatch: "#000000" },
+] as const;
+export type Palette = (typeof PALETTES)[number]["value"];
+
+export interface Appearance {
+  palette: Palette;
+  /** `null` follows the Liquid Glass preset. */
+  blurPx: number | null;
+  cornerPx: number;
+  backgroundMotion: boolean;
+  performanceMode: boolean;
+}
+
+export const DEFAULT_APPEARANCE: Appearance = {
+  palette: "default",
+  blurPx: null,
+  cornerPx: 26,
+  backgroundMotion: false,
+  performanceMode: false,
+};
+
 export type NowPlayingTab = "queue" | "lyrics";
 
 /**
@@ -26,6 +54,8 @@ interface UiState {
   volume: number;
   muted: boolean;
 
+  appearance: Appearance;
+  setAppearance: (change: Partial<Appearance>) => void;
   toggleSidebar: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setTheme: (theme: ThemeMode) => void;
@@ -56,6 +86,8 @@ export const useUiStore = create<UiState>()(
       volume: 0.8,
       muted: false,
 
+      appearance: DEFAULT_APPEARANCE,
+      setAppearance: (change) => set((state) => ({ appearance: { ...state.appearance, ...change } })),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       setTheme: (theme) => set({ theme }),
@@ -86,6 +118,7 @@ export const useUiStore = create<UiState>()(
         }>;
         // Black is the default; older saved preferences are reset once.
         return {
+          appearance: DEFAULT_APPEARANCE,
           sidebarCollapsed: state.sidebarCollapsed ?? false,
           theme: version < 3 ? "dark" : (state.theme ?? "dark"),
           glassIntensity: state.glassIntensity ?? "balanced",
@@ -97,6 +130,7 @@ export const useUiStore = create<UiState>()(
         };
       },
       partialize: (state) => ({
+        appearance: state.appearance,
         sidebarCollapsed: state.sidebarCollapsed,
         theme: state.theme,
         glassIntensity: state.glassIntensity,

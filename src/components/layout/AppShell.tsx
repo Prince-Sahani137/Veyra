@@ -46,6 +46,7 @@ export function AppShell() {
   const theme = useUiStore((state) => state.theme);
   const reduceMotion = useUiStore((state) => state.reduceMotion);
   const glassIntensity = useUiStore((state) => state.glassIntensity);
+  const appearance = useUiStore((state) => state.appearance);
   const simpleMode = useUiStore((state) => state.simpleMode);
   const main = useRef<HTMLElement>(null);
   const location = useLocation();
@@ -84,6 +85,16 @@ export function AppShell() {
   useEffect(() => {
     document.documentElement.dataset.glass = glassIntensity;
   }, [glassIntensity]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.palette = appearance.palette;
+    root.dataset.motion = appearance.backgroundMotion ? "on" : "off";
+    root.dataset.performance = appearance.performanceMode ? "true" : "false";
+    root.style.setProperty("--pane-radius", `${appearance.cornerPx}px`);
+    if (appearance.blurPx === null) root.style.removeProperty("--glass-window-blur");
+    else root.style.setProperty("--glass-window-blur", `${appearance.blurPx}px`);
+  }, [appearance]);
 
   useEffect(() => installExternalLinkHandler(), []);
 
