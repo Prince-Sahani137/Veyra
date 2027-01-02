@@ -4,6 +4,22 @@ import { fetchNotifications, type AppNotification } from "@/services/notificatio
 
 const DISMISSED_KEY = "veyra.notifications.dismissed";
 const MAX_DISMISSED = 200;
+const INSTALLED_KEY = "veyra.notifications.installedAt";
+
+let sessionInstalledAt: number | undefined;
+
+/** When this install first checked for broadcasts. Older ones are not for it. */
+function installedAt(): number {
+  try {
+    const saved = Number(localStorage.getItem(INSTALLED_KEY));
+    if (saved > 0) return saved;
+    sessionInstalledAt ??= Date.now();
+    localStorage.setItem(INSTALLED_KEY, String(sessionInstalledAt));
+  } catch {
+    sessionInstalledAt ??= Date.now();
+  }
+  return sessionInstalledAt;
+}
 
 function loadDismissed(): string[] {
   if (typeof localStorage === "undefined") return [];
@@ -42,9 +58,15 @@ export const useNotificationStore = create<NotificationState>()((set, get) => ({
 
   refresh: async () => {
     try {
+      // Read before fetching, so a broadcast published meanwhile still shows.
+      const since = installedAt();
       const items = await fetchNotifications();
       const dismissed = new Set(get().dismissedIds);
-      set({ notifications: items.filter((item) => !dismissed.has(item.id)) });
+      set({
+        notifications: items.filter(
+          (item) => !dismissed.has(item.id) && !(Date.parse(item.createdAt ?? "") < since),
+        ),
+      });
     } catch {
       // Broadcasts are best-effort: an offline launch must not show an error.
     }

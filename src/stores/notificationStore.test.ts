@@ -45,4 +45,12 @@ describe("notification store", () => {
     await useNotificationStore.getState().refresh();
     expect(useNotificationStore.getState().notifications).toEqual([]);
   });
+
+  it("hides broadcasts published before the app was installed", async () => {
+    const old = { ...ITEM, id: "old", createdAt: "2020-01-01T00:00:00Z" };
+    const fresh = { ...ITEM, id: "fresh", createdAt: "2099-01-01T00:00:00Z" };
+    vi.mocked(fetchNotifications).mockResolvedValue([old, fresh]);
+    await useNotificationStore.getState().refresh();
+    expect(useNotificationStore.getState().notifications).toEqual([fresh]);
+  });
 });
