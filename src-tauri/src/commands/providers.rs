@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::player::blocking;
-use crate::events::{PROVIDER_SPOTIFY_AUTH};
+use crate::events::PROVIDER_SPOTIFY_AUTH;
 use crate::models::library::LibraryTrack;
 use crate::providers::jamendo::JamendoProvider;
 use crate::providers::registry::ProviderRegistry;

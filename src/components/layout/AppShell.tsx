@@ -141,6 +141,7 @@ export function AppShell() {
               </ErrorBoundary>
             </div>
           </main>
+          {!mobile && <PlayerBar />}
         </section>
       </div>
 
@@ -151,7 +152,6 @@ export function AppShell() {
         </>
       ) : (
         <>
-          <PlayerBar />
           <QueuePanel />
           <NowPlaying />
         </>
